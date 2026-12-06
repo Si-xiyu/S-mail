@@ -1,6 +1,9 @@
 package com.smartmail.mailbox.dto;
 
+import com.smartmail.workspace.dto.MailItemBriefResponse;
+
 import java.time.LocalDateTime;
+import java.util.List;
 
 public record MailboxItemResponse(
         Long itemId,
@@ -13,6 +16,7 @@ public record MailboxItemResponse(
         Boolean starred,
         String priority,
         Boolean hasAttachment,
-        LocalDateTime receivedAt
+        LocalDateTime receivedAt,
+        List<MailItemBriefResponse.CategoryBrief> categories
 ) {
 }

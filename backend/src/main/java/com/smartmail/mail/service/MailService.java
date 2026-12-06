@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smartmail.ai.mapper.MailAiResultMapper;
 import com.smartmail.analysis.service.AnalysisService;
 import com.smartmail.attachment.service.AttachmentService;
+import com.smartmail.category.service.CategoryService;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.security.CurrentUser;
 import com.smartmail.common.security.UserContext;
@@ -19,6 +20,10 @@ import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import com.smartmail.user.entity.SysUser;
 import com.smartmail.user.mapper.SysUserMapper;
+import com.smartmail.user.service.UserSettingService;
+import com.smartmail.workspace.dto.MailItemBriefResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +46,9 @@ public class MailService {
     private final MailAiResultMapper aiResultMapper;
     private final AttachmentService attachmentService;
     private final AnalysisService analysisService;
+    private final UserSettingService userSettingService;
+    private final CategoryService categoryService;
+    private final boolean aiEnabled;
 
     public MailService(
             MailMessageMapper mailMapper,
@@ -51,6 +59,23 @@ public class MailService {
             AttachmentService attachmentService,
             AnalysisService analysisService
     ) {
+        this(mailMapper, recipientMapper, mailboxMapper, userMapper, aiResultMapper,
+                attachmentService, analysisService, null, null, true);
+    }
+
+    @Autowired
+    public MailService(
+            MailMessageMapper mailMapper,
+            MailRecipientMapper recipientMapper,
+            MailboxItemMapper mailboxMapper,
+            SysUserMapper userMapper,
+            MailAiResultMapper aiResultMapper,
+            AttachmentService attachmentService,
+            AnalysisService analysisService,
+            UserSettingService userSettingService,
+            CategoryService categoryService,
+            @Value("${smartmail.ai.enabled:true}") boolean aiEnabled
+    ) {
         this.mailMapper = mailMapper;
         this.recipientMapper = recipientMapper;
         this.mailboxMapper = mailboxMapper;
@@ -58,6 +83,9 @@ public class MailService {
         this.aiResultMapper = aiResultMapper;
         this.attachmentService = attachmentService;
         this.analysisService = analysisService;
+        this.userSettingService = userSettingService;
+        this.categoryService = categoryService;
+        this.aiEnabled = aiEnabled;
     }
 
     @Transactional
@@ -109,7 +137,9 @@ public class MailService {
             recipientMapper.insert(recipient);
             if (recipientUser != null) {
                 MailboxItem item = createMailboxItem(recipientUser.getId(), message.getId(), "INBOX", false, now);
-                analysisService.createTask(item.getId(), message.getId(), recipientUser.getId());
+                if (shouldCreateAnalysisTask(recipientUser.getId())) {
+                    analysisService.createTask(item.getId(), message.getId(), recipientUser.getId());
+                }
                 delivered.add(email);
             } else {
                 failed.add(email);
@@ -124,11 +154,28 @@ public class MailService {
         if (item == null) {
             throw new BusinessException(404, "邮件不存在或无权访问");
         }
+        return buildDetailResponse(item, userId);
+    }
+
+    public MailDetailResponse detailByItemId(Long itemId) {
+        Long userId = UserContext.requireUserId();
+        MailboxItem item = mailboxMapper.selectById(itemId);
+        if (item == null || !userId.equals(item.getUserId()) || Boolean.TRUE.equals(item.getDeletedFlag())) {
+            throw new BusinessException(404, "邮件不存在或无权访问");
+        }
+        return buildDetailResponse(item, userId);
+    }
+
+    private MailDetailResponse buildDetailResponse(MailboxItem item, Long userId) {
+        Long mailId = item.getMailId();
         MailMessage message = mailMapper.selectById(mailId);
+        if (message == null) {
+            throw new BusinessException(404, "邮件原文不存在");
+        }
         boolean senderView = message.getSenderId().equals(userId);
         List<String> recipients = recipientMapper.selectList(
-                new QueryWrapper<MailRecipient>().eq("mail_id", mailId)
-        ).stream()
+                        new QueryWrapper<MailRecipient>().eq("mail_id", mailId)
+                ).stream()
                 .filter(recipient -> senderView || !"BCC".equals(recipient.getRecipientType()))
                 .map(MailRecipient::getRecipientEmail)
                 .toList();
@@ -143,6 +190,11 @@ public class MailService {
                     return row;
                 })
                 .toList();
+        List<MailItemBriefResponse.CategoryBrief> categories = categoryService == null
+                ? List.of()
+                : categoryService.listCategoriesForMail(mailId, userId).stream()
+                        .map(c -> new MailItemBriefResponse.CategoryBrief(c.getId(), c.getName(), c.getColor()))
+                        .toList();
         return new MailDetailResponse(
                 message.getId(),
                 item.getId(),
@@ -158,8 +210,19 @@ public class MailService {
                 message.getSentAt(),
                 recipients,
                 aiResults,
-                attachmentService.getAttachmentsForMail(mailId)
+                attachmentService.getAttachmentsForMail(mailId),
+                categories
         );
+    }
+
+    private boolean shouldCreateAnalysisTask(Long recipientUserId) {
+        if (!aiEnabled) {
+            return false;
+        }
+        if (userSettingService == null) {
+            return true;
+        }
+        return Boolean.TRUE.equals(userSettingService.ensure(recipientUserId).getAiEnabled());
     }
 
     private MailboxItem createMailboxItem(Long userId, Long mailId, String folder, boolean read, LocalDateTime now) {
@@ -177,9 +240,6 @@ public class MailService {
         return item;
     }
 
-    /**
-     * 获取邮件所属的线程
-     */
     @Transactional(readOnly = true)
     public List<ThreadMessageResponse> getThread(Long mailId) {
         Long userId = UserContext.requireUserId();
@@ -199,12 +259,6 @@ public class MailService {
                 .toList();
     }
 
-    /**
-     * 获取邮件的对话路径（从第一封到当前邮件）
-     *
-     * 功能：用于前端展示"对话链"UI
-     * 通过回溯 parentMailId 获取从链起点到当前邮件的所有邮件
-     */
     @Transactional(readOnly = true)
     public List<ThreadMessageResponse> getMailPath(Long mailId) {
         Long userId = UserContext.requireUserId();

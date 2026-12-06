@@ -26,9 +26,29 @@ public record MailItemDetailResponse(
             String status,
             List<String> summary,
             MailItemBriefResponse.CategoryBrief category,
+            List<MailItemBriefResponse.CategoryBrief> categories,
             Boolean junk,
-            List<String> riskHints
-    ) {}
+            String riskLevel,
+            List<String> riskHints,
+            Integer priorityScore,
+            String mode,
+            String provider,
+            String model,
+            String fallbackReason
+    ) {
+        public AnalysisSummary(
+                String status,
+                List<String> summary,
+                MailItemBriefResponse.CategoryBrief category,
+                List<MailItemBriefResponse.CategoryBrief> categories,
+                Boolean junk,
+                String riskLevel,
+                List<String> riskHints,
+                Integer priorityScore
+        ) {
+            this(status, summary, category, categories, junk, riskLevel, riskHints, priorityScore, null, null, null, null);
+        }
+    }
 
     public record AgentAvailability(boolean currentMailAgentAvailable) {}
 }

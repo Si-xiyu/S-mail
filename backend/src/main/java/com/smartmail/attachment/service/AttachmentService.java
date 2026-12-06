@@ -53,18 +53,25 @@ public class AttachmentService {
         if (file.getSize() > storageConfig.getMaxFileSizeBytes()) {
             throw new BusinessException(400, "附件大小超过限制");
         }
-        String originalName = file.getOriginalFilename();
-        if (originalName == null || originalName.isBlank()) {
+        String rawName = file.getOriginalFilename();
+        if (rawName == null || rawName.isBlank()) {
+            throw new BusinessException(400, "文件名不能为空");
+        }
+        String originalName = Path.of(rawName.replace('\\', '/')).getFileName().toString();
+        if (originalName.isBlank()) {
             throw new BusinessException(400, "文件名不能为空");
         }
 
         String ext = "";
         int dot = originalName.lastIndexOf('.');
         if (dot >= 0) {
-            ext = originalName.substring(dot);
+            ext = originalName.substring(dot).replaceAll("[^a-zA-Z0-9._-]", "");
         }
         String storedName = UUID.randomUUID().toString() + ext;
-        Path dest = storageConfig.getStoragePath().resolve(storedName);
+        Path dest = storageConfig.getStoragePath().resolve(storedName).normalize();
+        if (!dest.startsWith(storageConfig.getStoragePath())) {
+            throw new BusinessException(400, "非法附件路径");
+        }
 
         try {
             Files.copy(file.getInputStream(), dest, StandardCopyOption.REPLACE_EXISTING);
@@ -152,6 +159,8 @@ public class AttachmentService {
             if (item == null) {
                 throw new BusinessException(403, "无权下载该附件");
             }
+        } else if (!userId.equals(attachment.getUploaderId())) {
+            throw new BusinessException(403, "无权下载该附件");
         }
         Path filePath = Path.of(attachment.getStoragePath());
         if (!Files.exists(filePath)) {

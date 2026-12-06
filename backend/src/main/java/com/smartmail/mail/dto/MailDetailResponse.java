@@ -1,6 +1,7 @@
 package com.smartmail.mail.dto;
 
 import com.smartmail.attachment.dto.AttachmentResponse;
+import com.smartmail.workspace.dto.MailItemBriefResponse;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -21,6 +22,7 @@ public record MailDetailResponse(
         LocalDateTime sentAt,
         List<String> recipients,
         List<Map<String, Object>> aiResults,
-        List<AttachmentResponse> attachments
+        List<AttachmentResponse> attachments,
+        List<MailItemBriefResponse.CategoryBrief> categories
 ) {
 }

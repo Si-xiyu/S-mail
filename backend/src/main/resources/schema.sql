@@ -27,6 +27,10 @@ CREATE TABLE user_setting (
     user_id BIGINT NOT NULL UNIQUE,
     ai_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     agent_auto_write_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    llm_provider VARCHAR(40),
+    llm_base_url VARCHAR(255),
+    llm_model VARCHAR(128),
+    llm_api_key_encrypted VARCHAR(1024),
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

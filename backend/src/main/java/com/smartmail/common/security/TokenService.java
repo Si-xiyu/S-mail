@@ -30,6 +30,10 @@ public class TokenService {
     }
 
     public Long verify(String token) {
+        return parseClaims(token).userId();
+    }
+
+    public TokenClaims parseClaims(String token) {
         try {
             String decoded = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
             String[] parts = decoded.split(":");
@@ -40,14 +44,17 @@ public class TokenService {
             if (!sign(payload).equals(parts[2])) {
                 throw new BusinessException(401, "无效 token");
             }
-            if (Long.parseLong(parts[1]) < Instant.now().getEpochSecond()) {
+            long expiresAt = Long.parseLong(parts[1]);
+            if (expiresAt < Instant.now().getEpochSecond()) {
                 throw new BusinessException(401, "token 已过期");
             }
-            return Long.parseLong(parts[0]);
+            return new TokenClaims(Long.parseLong(parts[0]), expiresAt);
         } catch (IllegalArgumentException ex) {
             throw new BusinessException(401, "无效 token");
         }
     }
+
+    public record TokenClaims(Long userId, long expiresAtEpochSeconds) {}
 
     private String sign(String payload) {
         try {

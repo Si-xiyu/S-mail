@@ -12,6 +12,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -91,13 +93,29 @@ class MailboxServiceStateTransitionTest {
         when(mailboxMapper.selectById(5L)).thenReturn(item);
         when(categoryService.findDefaultCategory(1L, CategoryService.DEFAULT_JUNK)).thenReturn(junk);
         when(categoryService.findDefaultCategory(1L, CategoryService.DEFAULT_OTHER)).thenReturn(other);
-        when(categoryService.getCategoryForMail(item.getMailId(), 1L)).thenReturn(other);
+        when(categoryService.listCategoriesForMail(item.getMailId(), 1L)).thenReturn(List.of());
 
         service.move(5L, "INBOX");
 
         assertThat(item.getFolder()).isEqualTo("INBOX");
         verify(categoryService).removeCategoryForUser(item.getMailId(), 1L, 40L);
-        verify(categoryService, never()).assignCategory(item.getMailId(), 41L, "MANUAL");
+        verify(categoryService).assignCategory(item.getMailId(), 41L, "MANUAL");
+    }
+
+    @Test
+    void batchReadAndDeleteOperateOnAllItems() {
+        MailboxItem item1 = item(10L, "INBOX");
+        MailboxItem item2 = item(11L, "INBOX");
+        when(mailboxMapper.selectById(10L)).thenReturn(item1);
+        when(mailboxMapper.selectById(11L)).thenReturn(item2);
+
+        service.batchRead(List.of(10L, 11L), true);
+        assertThat(item1.getReadFlag()).isTrue();
+        assertThat(item2.getReadFlag()).isTrue();
+
+        service.batchDelete(List.of(10L, 11L));
+        assertThat(item1.getFolder()).isEqualTo("TRASH");
+        assertThat(item2.getFolder()).isEqualTo("TRASH");
     }
 
     private MailboxItem item(Long id, String folder) {

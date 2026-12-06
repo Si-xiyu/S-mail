@@ -1,0 +1,34 @@
+# MySQL 8 生产/持久化部署配置
+# 启动方式: mvn spring-boot:run -Dspring-boot.run.profiles=mysql
+spring:
+  datasource:
+    url: ${SMARTMAIL_DB_URL:jdbc:mysql://localhost:3306/smartmail?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${SMARTMAIL_DB_USERNAME:root}
+    password: ${SMARTMAIL_DB_PASSWORD:123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: never
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+smartmail:
+  auth:
+    token-secret: ${SMARTMAIL_TOKEN_SECRET:smartmail-prod-secret-change-me}
+    token-ttl-seconds: 86400
+  internal-token: ${SMARTMAIL_INTERNAL_TOKEN:smartmail-internal-dev-token}
+  demo-seed:
+    enabled: ${SMARTMAIL_DEMO_SEED:false}
+  ai:
+    enabled: ${SMARTMAIL_AI_ENABLED:true}
+    llm-enabled: ${SMARTMAIL_LLM_ENABLED:true}
+    agent-base-url: ${SMARTMAIL_AGENT_BASE_URL:http://localhost:8000}
+    plugin-token: ${SMARTMAIL_AGENT_PLUGIN_TOKEN:smartmail-agent-plugin-dev-token}
+    timeout-seconds: 30
+  storage:
+    attachment-path: ${SMARTMAIL_STORAGE_PATH:./storage/attachments}
