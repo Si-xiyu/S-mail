@@ -1,7 +1,11 @@
 package com.smartmail.workspace.service;
 
+import com.smartmail.ai.entity.MailAiResult;
 import com.smartmail.ai.mapper.MailAiResultMapper;
+import com.smartmail.analysis.entity.AiAnalysisTask;
+import com.smartmail.analysis.mapper.AiAnalysisTaskMapper;
 import com.smartmail.attachment.mapper.MailAttachmentMapper;
+import com.smartmail.category.entity.MailCategory;
 import com.smartmail.category.mapper.MailCategoryAssignmentMapper;
 import com.smartmail.category.mapper.MailCategoryMapper;
 import com.smartmail.common.exception.BusinessException;
@@ -12,6 +16,8 @@ import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mail.mapper.MailRecipientMapper;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.user.entity.UserSetting;
+import com.smartmail.user.service.UserSettingService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -98,6 +104,71 @@ class WorkspaceServiceBehaviorTest {
 
         assertThatThrownBy(() -> workspaceService.getMailItemDetail(9L))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void getMailItemDetailParsesAnalysisResultTypeAndRiskHints() {
+        AiAnalysisTaskMapper taskMapper = mock(AiAnalysisTaskMapper.class);
+        UserSettingService settingService = mock(UserSettingService.class);
+        UserSetting setting = new UserSetting();
+        setting.setAiEnabled(true);
+        when(settingService.ensure(1L)).thenReturn(setting);
+
+        WorkspaceService richService = new WorkspaceService(
+                mailboxItemMapper,
+                mailMessageMapper,
+                recipientMapper,
+                aiResultMapper,
+                categoryMapper,
+                assignmentMapper,
+                attachmentMapper,
+                taskMapper,
+                settingService
+        );
+
+        var item = mailboxItem(15L, 200L);
+        when(mailboxItemMapper.selectById(15L)).thenReturn(item);
+        when(mailMessageMapper.selectById(200L)).thenReturn(mailMessage(200L, "Verify account"));
+        when(recipientMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
+        when(attachmentMapper.listByMailId(200L)).thenReturn(List.of());
+        MailCategory cat = new MailCategory();
+        cat.setId(5L);
+        cat.setName("课程");
+        cat.setColor("#4f46e5");
+        when(assignmentMapper.listCategoriesByMailAndUser(200L, 1L)).thenReturn(List.of(cat));
+
+        MailAiResult aiResult = new MailAiResult();
+        aiResult.setResultType("ANALYSIS");
+        aiResult.setStatus("SUCCEEDED");
+        aiResult.setResultJson("{\"summary\":[\"要点一\",\"要点二\"],\"riskLevel\":\"HIGH\",\"riskHints\":[\"包含外部链接\"],\"junk\":false,\"priorityScore\":88}");
+        when(aiResultMapper.listByMailAndUser(200L, 1L)).thenReturn(List.of(aiResult));
+        AiAnalysisTask task = new AiAnalysisTask();
+        task.setStatus("SUCCEEDED");
+        when(taskMapper.findLatestByItemAndUser(15L, 1L)).thenReturn(task);
+
+        var detail = richService.getMailItemDetail(15L);
+
+        assertThat(detail.analysis().status()).isEqualTo("SUCCEEDED");
+        assertThat(detail.analysis().summary()).containsExactly("要点一", "要点二");
+        assertThat(detail.analysis().riskLevel()).isEqualTo("HIGH");
+        assertThat(detail.analysis().riskHints()).containsExactly("包含外部链接");
+        assertThat(detail.analysis().priorityScore()).isEqualTo(88);
+        assertThat(detail.analysis().categories()).extracting("name").containsExactly("课程");
+    }
+
+    @Test
+    void listMailItemsWithKeywordQueriesAllFolderItemsBeforePaging() {
+        var item1 = mailboxItem(1L, 101L);
+        var item2 = mailboxItem(2L, 102L);
+        when(mailboxItemMapper.listAllByFolder(1L, "INBOX")).thenReturn(List.of(item1, item2));
+        when(mailMessageMapper.selectById(101L)).thenReturn(mailMessage(101L, "Regular mail"));
+        when(mailMessageMapper.selectById(102L)).thenReturn(mailMessage(102L, "Target keyword mail"));
+        when(mailMessageMapper.selectBatchIds(anySet())).thenReturn(List.of(mailMessage(102L, "Target keyword mail")));
+
+        var page = workspaceService.listMailItems("inbox", null, "target", 1, 1);
+
+        assertThat(page.total()).isEqualTo(1L);
+        assertThat(page.records()).extracting("itemId").containsExactly(2L);
     }
 
     private MailboxItem mailboxItem(Long itemId, Long mailId) {

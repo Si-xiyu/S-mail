@@ -1,27 +1,47 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
-import type { Mail, MailItem, User, Label } from '../types'
+import { computed, ref } from 'vue'
+import * as apiClient from '../api/client'
+import type { Label, Mail, MailItem, User } from '../types'
 import type {
+  AdvancedSearchParams,
+  AgentHealthResponse,
+  DailyBriefingResponse,
   MailboxItem,
   MailDetail,
   MailSendResponse,
   NotificationPollResponse,
   SendMailPayload,
   ThreadMessage,
-  UserProfile
+  UpdateUserSettingsPayload,
+  UserSettings,
+  WorkspaceMailDetail,
+  WorkspaceView
 } from '../types/mail'
-import * as apiClient from '../api/client'
+
+export const STANDARD_FOLDER_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'TRASH', 'JUNK']
+export const SMART_VIEW_IDS = ['VIEW_TODAY', 'VIEW_IMPORTANT', 'VIEW_UNREAD', 'VIEW_JUNK']
+
+const SMART_VIEW_MAP: Record<string, string> = {
+  VIEW_TODAY: 'today',
+  VIEW_IMPORTANT: 'important',
+  VIEW_UNREAD: 'unread',
+  VIEW_JUNK: 'junk'
+}
 
 export const useMailStore = defineStore('mail', () => {
   // ============ 状态 ============
-
-  // 当前用户
   const user = ref<User | null>(null)
+  const userSettings = ref<UserSettings>({
+    aiEnabled: true,
+    agentAutoWriteEnabled: false,
+    preSendCheckEnabled: true
+  })
+  const agentHealth = ref<AgentHealthResponse | null>(null)
+  const dailyBriefing = ref<DailyBriefingResponse | null>(null)
+  const briefingLoading = ref(false)
 
-  // 当前选择的标签/文件夹
   const currentLabel = ref<string>('INBOX')
 
-  // 所有标签
   const labels = ref<Label[]>([
     { id: 'INBOX', name: '收件箱', count: 0, color: '#1f2937' },
     { id: 'STARRED', name: '标星', count: 0, color: '#f59e0b' },
@@ -31,45 +51,42 @@ export const useMailStore = defineStore('mail', () => {
     { id: 'JUNK', name: '垃圾邮件', count: 0, color: '#6b7280' }
   ])
 
-  // 真实邮件数据：从后端获取的 MailboxItem
+  const workspaceViews = ref<WorkspaceView[]>([
+    { key: 'today', label: '今日邮件', count: 0 },
+    { key: 'important', label: '重要优先', count: 0 },
+    { key: 'unread', label: '未读待办', count: 0 },
+    { key: 'junk', label: 'AI 垃圾过滤', count: 0 }
+  ])
+
   const mailboxItems = ref<MailboxItem[]>([])
-
-  // 单个邮件详情缓存
+  const selectedItemIds = ref<number[]>([])
   const mailDetailCache = ref<Map<number, MailDetail>>(new Map())
-
-  // 邮件线程缓存
+  const workspaceDetailCache = ref<Map<number, WorkspaceMailDetail>>(new Map())
   const mailThreadCache = ref<Map<number, ThreadMessage[]>>(new Map())
 
-  // 加载状态
   const isLoading = ref(false)
   const error = ref<string | null>(null)
   const total = ref(0)
   const page = ref(1)
   const pageSize = ref(20)
   const searchQuery = ref('')
+  const advancedFilters = ref<AdvancedSearchParams>({})
   const unreadCount = ref(0)
 
   // ============ 计算属性 ============
+  const aiEnabled = computed(() => userSettings.value.aiEnabled)
 
-  // 获取当前标签的邮件列表
   const currentMailItems = computed((): MailboxItem[] => {
-    // STARRED 是虚拟视图，由前端过滤
-    if (currentLabel.value === 'STARRED') {
-      return mailboxItems.value.filter(m => m.starred)
-    }
-    // 其他情况（标准文件夹或自定义分类），从后端已经过滤好的 mailboxItems 中直接使用
-    // 因为 loadMailbox() 会根据 folder 或 categoryId 从后端加载正确的邮件
     return mailboxItems.value
   })
 
-  // 转换为旧格式的 MailItem 用于向后兼容
   const mailItems = computed((): MailItem[] => {
     return currentMailItems.value.map(item => ({
-      id: item.mailId.toString(),
+      id: item.itemId.toString(),
       subject: item.subject,
-      senderName: '', // 后端没有提供 senderName，使用 senderEmail 代替
+      senderName: '',
       senderEmail: item.senderEmail,
-      preview: item.preview,
+      preview: item.summaryPreview || item.preview,
       timestamp: new Date(item.receivedAt).getTime(),
       read: item.read,
       starred: item.starred,
@@ -78,11 +95,65 @@ export const useMailStore = defineStore('mail', () => {
     } as MailItem))
   })
 
-  // ============ 方法 ============
+  const hasActiveFilters = computed(() => {
+    const f = advancedFilters.value
+    return Boolean(
+      searchQuery.value.trim() ||
+      f.sender?.trim() ||
+      f.folder ||
+      f.categoryId !== undefined ||
+      f.read !== undefined ||
+      f.dateFrom ||
+      f.dateTo
+    )
+  })
 
-  /**
-   * 登录
-   */
+  // ============ 内部辅助 ============
+  const syncUserSettings = async () => {
+    try {
+      const profile = await apiClient.getCurrentUser()
+      user.value = {
+        id: profile.id.toString(),
+        email: profile.email,
+        name: profile.username
+      }
+      if (profile.settings) {
+        userSettings.value = { ...profile.settings }
+      }
+      localStorage.setItem('smartmail_user', JSON.stringify(user.value))
+    } catch {
+      // ignore if called immediately after login failure
+    }
+  }
+
+  const refreshWorkspaceViews = async (): Promise<void> => {
+    if (!aiEnabled.value) return
+    try {
+      const res = await apiClient.getWorkspaceViews()
+      const viewNameMap: Record<string, string> = {
+        today: '今日邮件',
+        important: '重要优先',
+        unread: '未读待办',
+        junk: 'AI 垃圾过滤'
+      }
+      workspaceViews.value = res.views.map(v => ({
+        ...v,
+        label: viewNameMap[v.key] || v.label
+      }))
+    } catch (err) {
+      console.error('Failed to load workspace views:', err)
+    }
+  }
+
+  const refreshAgentHealth = async (): Promise<void> => {
+    try {
+      agentHealth.value = await apiClient.getAgentHealth()
+    } catch {
+      agentHealth.value = null
+    }
+  }
+
+  // ============ 认证 ============
   const login = async (email: string, password: string): Promise<void> => {
     isLoading.value = true
     error.value = null
@@ -94,9 +165,13 @@ export const useMailStore = defineStore('mail', () => {
         name: userProfile.username
       }
       localStorage.setItem('smartmail_user', JSON.stringify(user.value))
-      await loadMailbox('INBOX')
-      // 加载分类
-      await initializeCategories()
+      await syncUserSettings()
+      await Promise.all([
+        loadMailbox('INBOX'),
+        initializeCategories(),
+        refreshWorkspaceViews(),
+        refreshUnreadCounts()
+      ])
     } catch (err) {
       error.value = err instanceof Error ? err.message : '登录失败'
       throw err
@@ -105,9 +180,6 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 注册
-   */
   const register = async (email: string, username: string, password: string): Promise<void> => {
     isLoading.value = true
     error.value = null
@@ -119,9 +191,13 @@ export const useMailStore = defineStore('mail', () => {
         name: userProfile.username
       }
       localStorage.setItem('smartmail_user', JSON.stringify(user.value))
-      await loadMailbox('INBOX')
-      // 加载分类
-      await initializeCategories()
+      await syncUserSettings()
+      await Promise.all([
+        loadMailbox('INBOX'),
+        initializeCategories(),
+        refreshWorkspaceViews(),
+        refreshUnreadCounts()
+      ])
     } catch (err) {
       error.value = err instanceof Error ? err.message : '注册失败'
       throw err
@@ -130,22 +206,25 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 登出
-   */
-  const logout = (): void => {
+  const logout = (callServer: boolean = false): void => {
+    if (callServer && localStorage.getItem('smartmail_token')) {
+      void apiClient.logoutServer()
+    }
     localStorage.removeItem('smartmail_token')
     localStorage.removeItem('smartmail_user')
     user.value = null
     mailboxItems.value = []
+    selectedItemIds.value = []
     mailDetailCache.value.clear()
+    workspaceDetailCache.value.clear()
+    mailThreadCache.value.clear()
+    dailyBriefing.value = null
     currentLabel.value = 'INBOX'
+    searchQuery.value = ''
+    advancedFilters.value = {}
     error.value = null
   }
 
-  /**
-   * 初始化用户状态（从 localStorage 恢复）
-   */
   const initializeUser = async (): Promise<boolean> => {
     const token = localStorage.getItem('smartmail_token')
     if (!token) {
@@ -160,13 +239,21 @@ export const useMailStore = defineStore('mail', () => {
         email: profile.email,
         name: profile.username
       }
+      if (profile.settings) {
+        userSettings.value = { ...profile.settings }
+      }
       localStorage.setItem('smartmail_user', JSON.stringify(user.value))
-      await Promise.all([loadMailbox('INBOX', 1, 20, true), initializeCategories()])
+      await Promise.all([
+        loadMailbox('INBOX', 1, 20, true),
+        initializeCategories(),
+        refreshWorkspaceViews(),
+        refreshUnreadCounts()
+      ])
       return true
     } catch (err) {
       console.error('Failed to restore authenticated session:', err)
       if (err instanceof apiClient.ApiError && err.status === 401) {
-        logout()
+        logout(false)
         return false
       }
 
@@ -184,25 +271,43 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 加载邮箱列表
-   */
+  // ============ 邮箱加载与搜索 ============
   const loadMailbox = async (
-    folder: string = 'INBOX',
+    labelOrView: string = 'INBOX',
     requestedPage: number = 1,
     requestedPageSize: number = 20,
     propagateError: boolean = false
   ): Promise<void> => {
     isLoading.value = true
     error.value = null
+    selectedItemIds.value = []
     try {
-      const result = await apiClient.listMailbox(folder, requestedPage, requestedPageSize)
+      let result: apiClient.PageResponse<MailboxItem>
+      if (aiEnabled.value) {
+        if (labelOrView in SMART_VIEW_MAP) {
+          result = await apiClient.listWorkspaceMailItems(
+            SMART_VIEW_MAP[labelOrView], undefined, undefined, requestedPage, requestedPageSize
+          )
+        } else if (/^\d+$/.test(labelOrView)) {
+          result = await apiClient.listWorkspaceMailItems(
+            'all', Number(labelOrView), undefined, requestedPage, requestedPageSize
+          )
+        } else {
+          result = await apiClient.listWorkspaceMailItems(
+            labelOrView.toLowerCase(), undefined, undefined, requestedPage, requestedPageSize
+          )
+        }
+      } else {
+        const target = labelOrView in SMART_VIEW_MAP ? 'INBOX' : labelOrView
+        result = await apiClient.listMailbox(target, requestedPage, requestedPageSize)
+        labelOrView = target
+      }
+
       mailboxItems.value = result.records
       total.value = result.total
       pageSize.value = result.pageSize
       page.value = result.page
-      currentLabel.value = folder
-
+      currentLabel.value = labelOrView
     } catch (err) {
       error.value = err instanceof Error ? err.message : '加载邮箱失败'
       if (propagateError) {
@@ -213,16 +318,14 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 加载所有标星邮件
-   */
   const loadStarredMails = async (requestedPage: number = 1): Promise<void> => {
     isLoading.value = true
     error.value = null
+    selectedItemIds.value = []
     try {
-      const result = await apiClient.searchMailbox(
-        '', undefined, undefined, true, requestedPage, pageSize.value
-      )
+      const result = aiEnabled.value
+        ? await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, pageSize.value)
+        : await apiClient.searchMailbox({ starred: true, page: requestedPage, pageSize: pageSize.value })
       mailboxItems.value = result.records
       total.value = result.total
       page.value = result.page
@@ -235,21 +338,93 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 获取邮件详情
-   */
-  const getMailDetail = async (mailId: number): Promise<MailDetail | null> => {
-    // 先检查缓存
-    const cached = mailDetailCache.value.get(mailId)
-    if (cached) {
-      return cached
+  const searchMailbox = async (
+    keywordOrParams: string | AdvancedSearchParams,
+    requestedPage: number = 1
+  ): Promise<void> => {
+    const params: AdvancedSearchParams = typeof keywordOrParams === 'string'
+      ? { ...advancedFilters.value, keyword: keywordOrParams.trim() }
+      : { ...keywordOrParams }
+    searchQuery.value = (params.keyword || '').trim()
+    advancedFilters.value = {
+      sender: params.sender,
+      folder: params.folder,
+      categoryId: params.categoryId,
+      read: params.read,
+      dateFrom: params.dateFrom,
+      dateTo: params.dateTo
+    }
+
+    if (!hasActiveFilters.value) {
+      if (currentLabel.value === 'STARRED') {
+        await loadStarredMails(requestedPage)
+      } else {
+        await loadMailbox(currentLabel.value, requestedPage, pageSize.value)
+      }
+      return
     }
 
     isLoading.value = true
     error.value = null
+    selectedItemIds.value = []
     try {
-      const detail = await apiClient.getMailDetail(mailId)
-      mailDetailCache.value.set(mailId, detail)
+      const fallbackFolder = !params.folder && STANDARD_FOLDER_IDS.includes(currentLabel.value) && currentLabel.value !== 'STARRED'
+        ? currentLabel.value
+        : params.folder
+      const fallbackCategoryId = params.categoryId ?? (/^\d+$/.test(currentLabel.value) ? Number(currentLabel.value) : undefined)
+      const fallbackStarred = params.starred ?? (currentLabel.value === 'STARRED' ? true : undefined)
+
+      const result = await apiClient.searchMailbox({
+        keyword: searchQuery.value,
+        folder: fallbackFolder,
+        categoryId: fallbackCategoryId,
+        starred: fallbackStarred,
+        sender: params.sender,
+        read: params.read,
+        dateFrom: params.dateFrom,
+        dateTo: params.dateTo,
+        page: requestedPage,
+        pageSize: pageSize.value
+      })
+      mailboxItems.value = result.records
+      total.value = result.total
+      page.value = result.page
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '搜索邮件失败'
+      throw err
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  const clearSearch = async (): Promise<void> => {
+    searchQuery.value = ''
+    advancedFilters.value = {}
+    await selectLabel(currentLabel.value)
+  }
+
+  const refreshCurrent = async (): Promise<void> => {
+    if (hasActiveFilters.value) {
+      await searchMailbox({ ...advancedFilters.value, keyword: searchQuery.value }, page.value)
+    } else if (currentLabel.value === 'STARRED') {
+      await loadStarredMails(page.value)
+    } else {
+      await loadMailbox(currentLabel.value, page.value, pageSize.value)
+    }
+    void refreshWorkspaceViews()
+  }
+
+  // ============ 详情与线程 ============
+  const getMailDetailByItem = async (itemId: number, force: boolean = false): Promise<MailDetail | null> => {
+    if (!force) {
+      const cached = mailDetailCache.value.get(itemId)
+      if (cached) return cached
+    }
+    isLoading.value = true
+    error.value = null
+    try {
+      const detail = await apiClient.getMailDetailByItem(itemId)
+      mailDetailCache.value.set(itemId, detail)
       return detail
     } catch (err) {
       error.value = err instanceof Error ? err.message : '获取邮件详情失败'
@@ -259,9 +434,74 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 发送邮件
-   */
+  const getWorkspaceDetail = async (itemId: number, force: boolean = false): Promise<WorkspaceMailDetail | null> => {
+    if (!force) {
+      const cached = workspaceDetailCache.value.get(itemId)
+      if (cached) return cached
+    }
+    try {
+      const detail = await apiClient.getWorkspaceMailItemDetail(itemId)
+      workspaceDetailCache.value.set(itemId, detail)
+      return detail
+    } catch {
+      return null
+    }
+  }
+
+  const getMailDetail = async (mailId: number): Promise<MailDetail | null> => {
+    const matched = mailboxItems.value.find(m => m.mailId === mailId)
+    if (matched) {
+      return getMailDetailByItem(matched.itemId)
+    }
+    try {
+      return await apiClient.getMailDetail(mailId)
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '获取邮件详情失败'
+      return null
+    }
+  }
+
+  const getMailThread = async (mailId: number, force: boolean = false): Promise<ThreadMessage[]> => {
+    const cached = mailThreadCache.value.get(mailId)
+    if (cached && !force) return cached
+    try {
+      let thread: ThreadMessage[] = []
+      try {
+        thread = await apiClient.getMailThread(mailId)
+      } catch {
+        const current = await apiClient.getMailDetail(mailId)
+        thread = [{
+          mailId: current.mailId,
+          senderEmail: current.senderEmail,
+          subject: current.subject,
+          contentText: current.contentText,
+          sentAt: current.sentAt,
+          parentMailId: null,
+          threadId: null
+        }]
+      }
+      thread.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
+      mailThreadCache.value.set(mailId, thread)
+      return thread
+    } catch {
+      return []
+    }
+  }
+
+  const getMailPath = async (mailId: number, force: boolean = false): Promise<ThreadMessage[]> => {
+    const cached = mailThreadCache.value.get(mailId)
+    if (cached && !force) return cached
+    try {
+      const path = await apiClient.getMailPath(mailId)
+      path.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
+      mailThreadCache.value.set(mailId, path)
+      return path
+    } catch {
+      return []
+    }
+  }
+
+  // ============ 写信与操作 ============
   const sendMessage = async (payload: SendMailPayload): Promise<MailSendResponse> => {
     isLoading.value = true
     error.value = null
@@ -269,7 +509,8 @@ export const useMailStore = defineStore('mail', () => {
       const result = await apiClient.sendMail(payload)
       mailThreadCache.value.clear()
       mailDetailCache.value.clear()
-      await loadMailbox(currentLabel.value, page.value, pageSize.value)
+      workspaceDetailCache.value.clear()
+      await refreshCurrent()
       return result
     } catch (err) {
       error.value = err instanceof Error ? err.message : '发送邮件失败'
@@ -290,49 +531,177 @@ export const useMailStore = defineStore('mail', () => {
     await sendMessage({ to, cc, subject, contentText, contentHtml, parentMailId })
   }
 
-  const searchMailbox = async (keyword: string, requestedPage: number = 1): Promise<void> => {
-    const trimmed = keyword.trim()
-    searchQuery.value = trimmed
-    if (!trimmed) {
-      if (currentLabel.value === 'STARRED') {
-        await loadStarredMails(requestedPage)
-      } else {
-        await loadMailbox(currentLabel.value, requestedPage, pageSize.value)
-      }
-      return
-    }
-    isLoading.value = true
+  const markMailRead = async (itemId: number, read: boolean): Promise<void> => {
     error.value = null
     try {
-      const folder = /^[A-Z]+$/.test(currentLabel.value) && currentLabel.value !== 'STARRED'
-        ? currentLabel.value
-        : undefined
-      const categoryId = /^\d+$/.test(currentLabel.value) ? Number(currentLabel.value) : undefined
-      const starred = currentLabel.value === 'STARRED' ? true : undefined
-      const result = await apiClient.searchMailbox(
-        trimmed, folder, categoryId, starred, requestedPage, pageSize.value
-      )
-      mailboxItems.value = result.records
-      total.value = result.total
-      page.value = result.page
+      await apiClient.markMailRead(itemId, read)
+      const item = mailboxItems.value.find(m => m.itemId === itemId)
+      if (item) item.read = read
+      void refreshUnreadCounts()
+      void refreshWorkspaceViews()
     } catch (err) {
-      error.value = err instanceof Error ? err.message : '搜索邮件失败'
+      error.value = err instanceof Error ? err.message : '更新邮件状态失败'
       throw err
-    } finally {
-      isLoading.value = false
     }
   }
 
-  const refreshCurrent = async (): Promise<void> => {
-    if (searchQuery.value) {
-      await searchMailbox(searchQuery.value, page.value)
-    } else if (currentLabel.value === 'STARRED') {
-      await loadStarredMails(page.value)
+  const starMail = async (itemId: number, starred: boolean): Promise<void> => {
+    error.value = null
+    try {
+      await apiClient.starMail(itemId, starred)
+      const item = mailboxItems.value.find(m => m.itemId === itemId)
+      if (item) item.starred = starred
+      void refreshUnreadCounts()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '更新星标状态失败'
+      throw err
+    }
+  }
+
+  const deleteItem = async (itemId: number): Promise<void> => {
+    error.value = null
+    try {
+      await apiClient.deleteMail(itemId)
+      mailDetailCache.value.delete(itemId)
+      workspaceDetailCache.value.delete(itemId)
+      await refreshCurrent()
+      void refreshUnreadCounts()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '删除邮件失败'
+      throw err
+    }
+  }
+
+  const moveMail = async (itemId: number, folder: string): Promise<void> => {
+    error.value = null
+    try {
+      await apiClient.moveMail(itemId, folder)
+      mailDetailCache.value.delete(itemId)
+      workspaceDetailCache.value.delete(itemId)
+      await refreshCurrent()
+      void refreshUnreadCounts()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '移动邮件失败'
+      throw err
+    }
+  }
+
+  // ============ 批量操作 ============
+  const toggleSelectItem = (itemId: number): void => {
+    const idx = selectedItemIds.value.indexOf(itemId)
+    if (idx >= 0) {
+      selectedItemIds.value.splice(idx, 1)
     } else {
-      await loadMailbox(currentLabel.value, page.value, pageSize.value)
+      selectedItemIds.value.push(itemId)
     }
   }
 
+  const toggleSelectAll = (checked: boolean): void => {
+    selectedItemIds.value = checked ? mailboxItems.value.map(i => i.itemId) : []
+  }
+
+  const batchMarkRead = async (read: boolean): Promise<void> => {
+    if (!selectedItemIds.value.length) return
+    await apiClient.batchMarkRead(selectedItemIds.value, read)
+    selectedItemIds.value = []
+    await refreshCurrent()
+    void refreshUnreadCounts()
+  }
+
+  const batchStar = async (starred: boolean): Promise<void> => {
+    if (!selectedItemIds.value.length) return
+    await apiClient.batchStar(selectedItemIds.value, starred)
+    selectedItemIds.value = []
+    await refreshCurrent()
+    void refreshUnreadCounts()
+  }
+
+  const batchDelete = async (): Promise<void> => {
+    if (!selectedItemIds.value.length) return
+    await apiClient.batchDelete(selectedItemIds.value)
+    selectedItemIds.value = []
+    await refreshCurrent()
+    void refreshUnreadCounts()
+  }
+
+  const batchMove = async (folder: string): Promise<void> => {
+    if (!selectedItemIds.value.length) return
+    await apiClient.batchMove(selectedItemIds.value, folder)
+    selectedItemIds.value = []
+    await refreshCurrent()
+    void refreshUnreadCounts()
+  }
+
+  // ============ 分类与标签 ============
+  const addLabel = async (labelName: string, color: string = '#4f46e5'): Promise<void> => {
+    const category = await apiClient.createCategory(labelName, color)
+    labels.value.push({
+      id: category.id.toString(),
+      name: category.name,
+      count: 0,
+      color: category.color
+    })
+  }
+
+  const editLabel = async (labelId: string, name: string, color: string): Promise<void> => {
+    const categoryId = parseInt(labelId, 10)
+    if (isNaN(categoryId)) return
+    const updated = await apiClient.updateCategory(categoryId, { name, color })
+    const target = labels.value.find(l => l.id === labelId)
+    if (target) {
+      target.name = updated.name
+      target.color = updated.color
+    }
+    await refreshCurrent()
+  }
+
+  const deleteLabel = async (labelId: string): Promise<void> => {
+    const categoryId = parseInt(labelId, 10)
+    if (!isNaN(categoryId)) {
+      await apiClient.deleteCategory(categoryId)
+    }
+    const index = labels.value.findIndex(l => l.id === labelId)
+    if (index > -1) {
+      labels.value.splice(index, 1)
+    }
+    if (currentLabel.value === labelId) {
+      await selectLabel('INBOX')
+    }
+  }
+
+  const changeItemCategory = async (itemId: number, categoryId: number): Promise<void> => {
+    await apiClient.changeCategory(itemId, categoryId)
+    mailDetailCache.value.delete(itemId)
+    workspaceDetailCache.value.delete(itemId)
+    await refreshCurrent()
+    void refreshUnreadCounts()
+  }
+
+  const removeItemCategory = async (itemId: number, categoryId: number): Promise<void> => {
+    await apiClient.removeItemCategory(itemId, categoryId)
+    mailDetailCache.value.delete(itemId)
+    workspaceDetailCache.value.delete(itemId)
+    await refreshCurrent()
+    void refreshUnreadCounts()
+  }
+
+  const initializeCategories = async (): Promise<void> => {
+    try {
+      const categories = await apiClient.listCategories()
+      const customLabels = categories.map(cat => ({
+        id: cat.id.toString(),
+        name: cat.name,
+        count: 0,
+        color: cat.color
+      }))
+      const standardSet = new Set(STANDARD_FOLDER_IDS)
+      labels.value = labels.value.filter(l => standardSet.has(l.id)).concat(customLabels)
+    } catch (err) {
+      console.error('Failed to load categories:', err)
+    }
+  }
+
+  // ============ 计数、设置与切换 ============
   const applyNotificationCounts = (notification: NotificationPollResponse): void => {
     unreadCount.value = notification.unreadCount
     for (const label of labels.value) {
@@ -371,252 +740,63 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 标记邮件为已读/未读
-   */
-  const markMailRead = async (itemId: number, read: boolean): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.markMailRead(itemId, read)
-      // 更新本地状态
-      const item = mailboxItems.value.find(m => m.itemId === itemId)
-      if (item) {
-        item.read = read
-      }
-      void refreshUnreadCounts()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '更新邮件状态失败'
-      throw err
-    }
-  }
-
-  /**
-   * 标记邮件星标
-   */
-  const starMail = async (itemId: number, starred: boolean): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.starMail(itemId, starred)
-      // 更新本地状态
-      const item = mailboxItems.value.find(m => m.itemId === itemId)
-      if (item) {
-        item.starred = starred
-      }
-      void refreshUnreadCounts()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '更新星标状态失败'
-      throw err
-    }
-  }
-
-  /**
-   * 删除邮件
-   */
-  const deleteMail = async (itemId: number): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.deleteMail(itemId)
-      // 删除邮件后重新加载当前文件夹的邮件列表
-      // 这样可以正确显示邮件已移到回收站
-      await loadMailbox(currentLabel.value)
-      void refreshUnreadCounts()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '删除邮件失败'
-      throw err
-    }
-  }
-
-  /**
-   * 移动邮件到指定文件夹
-   */
-  const moveMail = async (itemId: number, folder: string): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.moveMail(itemId, folder)
-      // 更新本地状态
-      const item = mailboxItems.value.find(m => m.itemId === itemId)
-      if (item) {
-        item.folder = folder
-      }
-      void refreshUnreadCounts()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '移动邮件失败'
-      throw err
-    }
-  }
-
-  /**
-   * 添加新标签
-   */
-  const addLabel = async (labelName: string): Promise<void> => {
-    error.value = null
-    try {
-      // 调用后端 API 创建分类
-      const category = await apiClient.createCategory(labelName, '#667eea')
-
-      // 添加到本地状态
-      labels.value.push({
-        id: category.id.toString(),
-        name: category.name,
-        count: 0,
-        color: category.color
-      })
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '添加标签失败'
-      throw err
-    }
-  }
-
-  /**
-   * 删除标签
-   */
-  const deleteLabel = async (labelId: string): Promise<void> => {
-    error.value = null
-    try {
-      const categoryId = parseInt(labelId, 10)
-      if (isNaN(categoryId)) {
-        // 如果不是数字 ID，直接删除本地状态
-        const index = labels.value.findIndex(l => l.id === labelId)
-        if (index > -1) {
-          labels.value.splice(index, 1)
-        }
-      } else {
-        // 调用后端 API 删除分类
-        await apiClient.deleteCategory(categoryId)
-        // 删除本地状态
-        const index = labels.value.findIndex(l => l.id === labelId)
-        if (index > -1) {
-          labels.value.splice(index, 1)
-        }
-      }
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '删除标签失败'
-      throw err
-    }
-  }
-
-  /**
-   * 获取邮件线程/会话（兼容方法）
-   * 返回整个线程中的所有邮件
-   */
-  const getMailThread = async (mailId: number, force: boolean = false): Promise<ThreadMessage[]> => {
-    // 先检查缓存
-    const cached = mailThreadCache.value.get(mailId)
-    if (cached && !force) {
-      return cached
-    }
-
-    isLoading.value = true
-    error.value = null
-    try {
-      let thread: ThreadMessage[] = []
-
-      // 调用线程 API
-      try {
-        thread = await apiClient.getMailThread(mailId)
-      } catch (err) {
-        console.error('Failed to load mail thread:', err)
-        // 至少返回当前邮件
-        const current = await getMailDetail(mailId)
-        if (current) {
-          thread = [{
-            mailId: current.mailId,
-            senderEmail: current.senderEmail,
-            subject: current.subject,
-            contentText: current.contentText,
-            sentAt: current.sentAt,
-            parentMailId: null,
-            threadId: null
-          }]
-        }
-      }
-
-      // 按发送时间排序（升序）
-      thread.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
-
-      mailThreadCache.value.set(mailId, thread)
-      return thread
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '获取邮件线程失败'
-      return []
-    } finally {
-      isLoading.value = false
-    }
-  }
-
-  /**
-   * 获取邮件的对话路径（从起点到当前邮件）
-   * 相比 getMailThread，只返回需要显示的对话链
-   */
-  const getMailPath = async (mailId: number, force: boolean = false): Promise<ThreadMessage[]> => {
-    // 先检查缓存
-    const cached = mailThreadCache.value.get(mailId)
-    if (cached && !force) {
-      return cached
-    }
-
-    isLoading.value = true
-    error.value = null
-    try {
-      let path: ThreadMessage[] = []
-
-      // 调用对话路径 API
-      try {
-        path = await apiClient.getMailPath(mailId)
-      } catch (err) {
-        console.error('Failed to load mail path:', err)
-        // 至少返回当前邮件
-        const current = await getMailDetail(mailId)
-        if (current) {
-          path = [{
-            mailId: current.mailId,
-            senderEmail: current.senderEmail,
-            subject: current.subject,
-            contentText: current.contentText,
-            sentAt: current.sentAt,
-            parentMailId: null,
-            threadId: null
-          }]
-        }
-      }
-
-      // 按发送时间排序（升序）
-      path.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
-
-      mailThreadCache.value.set(mailId, path)
-      return path
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '获取邮件对话路径失败'
-      return []
-    } finally {
-      isLoading.value = false
-    }
-  }
-
-  /**
-   * 切换标签/文件夹
-   */
-  const selectLabel = (label: string): void => {
+  const selectLabel = async (label: string): Promise<void> => {
+    searchQuery.value = ''
+    advancedFilters.value = {}
     currentLabel.value = label
-    // STARRED 需要从后端加载所有标星邮件（跨 folder）
     if (label === 'STARRED') {
-      loadStarredMails()
+      await loadStarredMails()
     } else {
-      // 其他标签（folder 或 category ID）从后端加载
-      loadMailbox(label)
+      await loadMailbox(label)
     }
   }
 
-  /**
-   * 获取单个邮件（向后兼容）
-   */
-  const getMailById = (id: string): Mail | null => {
-    const mailId = parseInt(id, 10)
-    const item = mailboxItems.value.find(m => m.mailId === mailId)
-    if (!item) return null
+  const updateSettings = async (patch: UpdateUserSettingsPayload): Promise<UserSettings> => {
+    const updated = await apiClient.updateUserSettings(patch)
+    const wasAi = userSettings.value.aiEnabled
+    userSettings.value = updated
+    if (!updated.aiEnabled && currentLabel.value in SMART_VIEW_MAP) {
+      currentLabel.value = 'INBOX'
+    }
+    if (wasAi !== updated.aiEnabled) {
+      workspaceDetailCache.value.clear()
+      await refreshCurrent()
+      if (updated.aiEnabled) {
+        void refreshWorkspaceViews()
+      }
+    }
+    void refreshAgentHealth()
+    return updated
+  }
 
+  const generateDailyBriefing = async (): Promise<DailyBriefingResponse> => {
+    briefingLoading.value = true
+    try {
+      const res = await apiClient.getDailyBriefing()
+      dailyBriefing.value = res
+      return res
+    } finally {
+      briefingLoading.value = false
+    }
+  }
+
+  const updateUsername = async (username: string): Promise<void> => {
+    const profile = await apiClient.updateUserProfile(username)
+    user.value = {
+      id: profile.id.toString(),
+      email: profile.email,
+      name: profile.username
+    }
+    localStorage.setItem('smartmail_user', JSON.stringify(user.value))
+  }
+
+  // ============ 向后兼容方法 ============
+  const getMailById = (id: string): Mail | null => {
+    const itemId = parseInt(id, 10)
+    const item = mailboxItems.value.find(m => m.itemId === itemId || m.mailId === itemId)
+    if (!item) return null
     return {
-      id: item.mailId.toString(),
+      id: item.itemId.toString(),
       itemId: item.itemId,
       subject: item.subject,
       senderName: '',
@@ -630,94 +810,55 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  /**
-   * 标记为已读（向后兼容）
-   */
   const markAsRead = async (id: string): Promise<void> => {
-    const item = mailboxItems.value.find(m => m.mailId === parseInt(id, 10))
-    if (item) {
+    const parsed = parseInt(id, 10)
+    const item = mailboxItems.value.find(m => m.itemId === parsed || m.mailId === parsed)
+    if (item && !item.read) {
       await markMailRead(item.itemId, true)
     }
   }
 
-  /**
-   * 切换星标（向后兼容）
-   */
   const toggleStar = async (id: string): Promise<void> => {
-    const item = mailboxItems.value.find(m => m.mailId === parseInt(id, 10))
+    const parsed = parseInt(id, 10)
+    const item = mailboxItems.value.find(m => m.itemId === parsed || m.mailId === parsed)
     if (item) {
       await starMail(item.itemId, !item.starred)
     }
   }
 
-  /**
-   * 删除邮件（向后兼容）
-   */
   const deleteMailCompat = async (id: string): Promise<void> => {
-    const item = mailboxItems.value.find(m => m.mailId === parseInt(id, 10))
-    if (item) {
-      await deleteMail(item.itemId)
-    }
+    const parsed = parseInt(id, 10)
+    const item = mailboxItems.value.find(m => m.itemId === parsed || m.mailId === parsed)
+    await deleteItem(item ? item.itemId : parsed)
   }
 
-  /**
-   * 移动到标签（向后兼容）
-   */
   const moveToLabel = async (id: string, label: string): Promise<void> => {
-    const item = mailboxItems.value.find(m => m.mailId === parseInt(id, 10))
+    const parsed = parseInt(id, 10)
+    const item = mailboxItems.value.find(m => m.itemId === parsed || m.mailId === parsed)
     if (item) {
       await moveMail(item.itemId, label)
     }
   }
 
-  /**
-   * 将邮件添加到分类
-   */
   const changeCategory = async (id: string, categoryId: string): Promise<void> => {
-    error.value = null
-    try {
-      const mailId = parseInt(id, 10)
-      const catId = parseInt(categoryId, 10)
-      const item = mailboxItems.value.find(m => m.mailId === mailId)
-      if (item) {
-        await apiClient.changeCategory(item.itemId, catId)
-        void refreshUnreadCounts()
-      }
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '添加到分类失败'
-      throw err
-    }
-  }
-
-  /**
-   * 初始化：加载分类列表
-   */
-  const initializeCategories = async (): Promise<void> => {
-    error.value = null
-    try {
-      const categories = await apiClient.listCategories()
-      // 将后端的分类转换为前端的标签格式
-      const customLabels = categories.map(cat => ({
-        id: cat.id.toString(),
-        name: cat.name,
-        count: 0,
-        color: cat.color
-      }))
-      // 替换现有的自定义标签（保留标准的文件夹标签）
-      const standardLabelIds = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'TRASH', 'SPAM', 'JUNK']
-      labels.value = labels.value.filter(l => standardLabelIds.includes(l.id)).concat(customLabels)
-    } catch (err) {
-      console.error('Failed to load categories:', err)
-    }
+    const parsed = parseInt(id, 10)
+    const catId = parseInt(categoryId, 10)
+    const item = mailboxItems.value.find(m => m.itemId === parsed || m.mailId === parsed)
+    await changeItemCategory(item ? item.itemId : parsed, catId)
   }
 
   return {
-    // 状态
     user,
+    userSettings,
+    aiEnabled,
+    agentHealth,
     currentLabel,
     labels,
+    workspaceViews,
     mailboxItems,
+    selectedItemIds,
     mailDetailCache,
+    workspaceDetailCache,
     mailThreadCache,
     isLoading,
     error,
@@ -725,13 +866,11 @@ export const useMailStore = defineStore('mail', () => {
     page,
     pageSize,
     searchQuery,
+    advancedFilters,
+    hasActiveFilters,
     unreadCount,
-
-    // 计算属性
     currentMailItems,
     mailItems,
-
-    // 核心方法（新 API）
     login,
     register,
     logout,
@@ -739,25 +878,44 @@ export const useMailStore = defineStore('mail', () => {
     loadMailbox,
     loadStarredMails,
     getMailDetail,
+    getMailDetailByItem,
+    getWorkspaceDetail,
     getMailThread,
     getMailPath,
     sendMail,
     sendMessage,
     searchMailbox,
+    clearSearch,
     refreshCurrent,
+    refreshWorkspaceViews,
+    refreshAgentHealth,
     applyNotificationCounts,
+    refreshUnreadCounts,
     refreshDraftCount,
     markMailRead,
     starMail,
+    deleteItem,
     deleteMail: deleteMailCompat,
     moveMail,
+    toggleSelectItem,
+    toggleSelectAll,
+    batchMarkRead,
+    batchStar,
+    batchDelete,
+    batchMove,
     changeCategory,
+    changeItemCategory,
+    removeItemCategory,
     selectLabel,
     addLabel,
+    editLabel,
     deleteLabel,
     initializeCategories,
-
-    // 向后兼容的方法
+    updateSettings,
+    dailyBriefing,
+    briefingLoading,
+    generateDailyBriefing,
+    updateUsername,
     getMailById,
     markAsRead,
     toggleStar,

@@ -231,6 +231,19 @@ Authorization: Bearer {token}
 }
 ```
 
+## 用户模型设置与重分析接口 (BYOK)
+
+- `PATCH /api/v1/users/me/settings`：更新 AI 开关（`aiEnabled` / `agentAutoWriteEnabled` / `preSendCheckEnabled`）及个人大模型配置（`llmProvider` / `llmBaseUrl` / `llmModel` / `llmApiKey` / `clearApiKey`），返回脱敏后的 `hasApiKey` 与 `apiKeyMasked`。
+- `POST /api/v1/users/me/settings/llm/test`：测试个人大模型配置连通性，返回 `ok`、`latencyMs` 与诊断 `message`。
+- `POST /api/v1/analysis/reanalyze-recent?limit=10`：为当前用户最近 N 封收件箱/垃圾邮件重新提交分析任务。
+
+## AI 写作、发送前检查与每日简报接口
+
+- `POST /api/v1/ai/compose`：按意图、语气（`FORMAL` / `FRIENDLY` / `CONCISE` / `APOLOGY` / `URGENT`）与语言（`ZH` / `EN`）生成邮件主题与正文。
+- `POST /api/v1/ai/rewrite`：按动作（`FORMAL` / `CONCISE` / `EXPAND` / `PROOFREAD` / `TRANSLATE_EN` / `TRANSLATE_ZH`）润色或翻译邮件正文。
+- `POST /api/v1/ai/pre-send-check`：发送前静默检查漏传附件、错别字与礼仪问题；用户可在设置关闭 `preSendCheckEnabled`。
+- `POST /api/v1/ai/briefing`：按需汇总收件箱最近/未读邮件要闻与可跳转待办清单。
+
 ## 前端数据类型定义
 
 ### UserProfile
@@ -318,6 +331,16 @@ interface AgentTaskResponse {
 - 开发阶段，若接口连接失败会返回 Mock 数据
 - Mock 数据存储在客户端，可快速演示功能
 - 后端启动后，自动切换到真实接口
+
+## Swagger 在线文档与实际客户端映射
+
+- 启动后端后可直接访问 `http://localhost:8080/swagger-ui.html`（OpenAPI JSON：`/v3/api-docs`）。
+- 前端实际 API 封装位于 `frontend/src/api/client.ts`，已完整对接：
+  - 认证与账户：`/auth/{login,register,logout,refresh}`、`/users/me`、`/users/me/password`、`/users/me/settings`
+  - 邮箱与批量操作：`/mailbox`、`/mailbox/search`、`/mailbox/items/{itemId}/*`、`/mailbox/items/batch/{read,star,delete,move}`
+  - Workspace 聚合视图：`/workspace/views`、`/workspace/mail-items`、`/workspace/mail-items/{itemId}`
+  - 分类与附件：`/categories`、`/compose/attachments`、`/attachments/{id}/download`
+  - AI 与交互式 Agent：`/ai/mails/{mailId}/{summary,reply-draft,analyze}`、`/analysis/mail-items/{itemId}/retry`、`/agent/{health,chat,actions/execute}`
 
 ## 相关文件
 

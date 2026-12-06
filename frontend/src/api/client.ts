@@ -1,14 +1,33 @@
 import axios, { AxiosError } from 'axios'
 import type {
+  AdvancedSearchParams,
+  AgentActionExecuteResponse,
+  AgentChatResponse,
+  AgentHealthResponse,
   AgentTaskResponse,
+  AiComposePayload,
+  AiComposeResponse,
+  AiRewritePayload,
+  AiRewriteResponse,
+  Category,
+  DailyBriefingResponse,
   MailDetail,
   MailboxItem,
   MailSendResponse,
   NotificationPollResponse,
   PendingAttachment,
+  PreSendCheckPayload,
+  PreSendCheckResponse,
+  ReanalyzeRecentResponse,
   SendMailPayload,
+  TestLlmPayload,
+  TestLlmResponse,
   ThreadMessage,
-  UserProfile
+  UpdateUserSettingsPayload,
+  UserProfile,
+  UserSettings,
+  WorkspaceMailDetail,
+  WorkspaceViewResponse
 } from '../types/mail'
 
 export class ApiError extends Error {
@@ -22,13 +41,11 @@ export class ApiError extends Error {
   }
 }
 
-// ============ HTTP 客户端配置 ============
 const http = axios.create({
   baseURL: '/api/v1',
-  timeout: 5000
+  timeout: 15000
 })
 
-// 请求拦截器：自动添加 Authorization header
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem('smartmail_token')
   if (token) {
@@ -37,7 +54,6 @@ http.interceptors.request.use((config) => {
   return config
 })
 
-// 响应拦截器：统一处理错误
 http.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
@@ -47,17 +63,26 @@ http.interceptors.response.use(
       window.dispatchEvent(new CustomEvent('smartmail:unauthorized'))
     }
 
-    // 尝试从响应数据中获取错误信息
     const errorData = error.response?.data as { code?: number; message?: string } | undefined
     if (errorData?.message) {
       throw new ApiError(errorData.message, error.response?.status, errorData.code)
+    }
+
+    if (!error.response) {
+      throw new ApiError('无法连接到后端服务，请确认 SmartMail 后端已启动')
+    }
+
+    if (error.response.status >= 500) {
+      throw new ApiError(
+        `后端服务不可用或端口被其他程序占用（HTTP ${error.response.status}），请确认 SmartMail 后端已正常启动`,
+        error.response.status
+      )
     }
 
     throw new ApiError(error.message, error.response?.status)
   }
 )
 
-// ============ API 响应类型 ============
 interface ApiResponse<T> {
   code: number
   message: string
@@ -71,23 +96,15 @@ export interface PageResponse<T> {
   pageSize: number
 }
 
-// ============ 认证 API ============
-/**
- * 用户登录
- * @param email 邮箱
- * @param password 密码
- * @returns 用户信息和 token
- */
+// ============ 认证 & 用户 API ============
 export async function login(email: string, password: string): Promise<UserProfile> {
   const { data } = await http.post<ApiResponse<{ token: string; userId: number; email: string; username: string }>>('/auth/login', {
     email,
     password
   })
-
   if (data.code !== 0) {
     throw new Error(data.message || '登录失败')
   }
-
   localStorage.setItem('smartmail_token', data.data.token)
   return {
     id: data.data.userId,
@@ -96,29 +113,28 @@ export async function login(email: string, password: string): Promise<UserProfil
   }
 }
 
-/**
- * 用户注册
- * @param email 邮箱
- * @param username 用户名
- * @param password 密码
- * @returns 用户信息和 token
- */
 export async function register(email: string, username: string, password: string): Promise<UserProfile> {
   const { data } = await http.post<ApiResponse<{ token: string; userId: number; email: string; username: string }>>('/auth/register', {
     email,
     username,
     password
   })
-
   if (data.code !== 0) {
     throw new Error(data.message || '注册失败')
   }
-
   localStorage.setItem('smartmail_token', data.data.token)
   return {
     id: data.data.userId,
     email: data.data.email,
     username: data.data.username
+  }
+}
+
+export async function logoutServer(): Promise<void> {
+  try {
+    await http.post('/auth/logout')
+  } catch {
+    // 登出接口即使网络异常也允许本地清理状态
   }
 }
 
@@ -130,14 +146,50 @@ export async function getCurrentUser(): Promise<UserProfile> {
   return data.data
 }
 
-// ============ 邮箱 API ============
-/**
- * 获取邮箱列表
- * @param folder 文件夹类型，如 INBOX、SENT、DRAFTS、TRASH、JUNK、STARRED
- * @param page 页码，默认 1
- * @param pageSize 每页数量，默认 20
- * @returns 邮箱项列表
- */
+export async function updateUserProfile(username: string): Promise<UserProfile> {
+  const { data } = await http.patch<ApiResponse<UserProfile>>('/users/me', { username })
+  if (data.code !== 0) {
+    throw new Error(data.message || '更新资料失败')
+  }
+  return data.data
+}
+
+export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
+  const { data } = await http.post<ApiResponse<void>>('/users/me/password', { oldPassword, newPassword })
+  if (data.code !== 0) {
+    throw new Error(data.message || '修改密码失败')
+  }
+}
+
+export async function updateUserSettings(payload: UpdateUserSettingsPayload): Promise<UserSettings> {
+  const { data } = await http.patch<ApiResponse<UserSettings>>('/users/me/settings', payload)
+  if (data.code !== 0) {
+    throw new Error(data.message || '更新设置失败')
+  }
+  return data.data
+}
+
+export async function testLlmSettings(payload: TestLlmPayload): Promise<TestLlmResponse> {
+  const { data } = await http.post<ApiResponse<TestLlmResponse>>('/users/me/settings/llm/test', payload, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '连接测试失败')
+  }
+  return data.data
+}
+
+export async function reanalyzeRecentMails(limit: number = 10): Promise<ReanalyzeRecentResponse> {
+  const { data } = await http.post<ApiResponse<ReanalyzeRecentResponse>>('/analysis/reanalyze-recent', null, {
+    params: { limit }
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '提交重新分析失败')
+  }
+  return data.data
+}
+
+// ============ 基础邮箱 & Workspace API ============
 export async function listMailbox(
   folder: string = 'INBOX',
   page: number = 1,
@@ -146,135 +198,166 @@ export async function listMailbox(
   const { data } = await http.get<ApiResponse<PageResponse<MailboxItem>>>('/mailbox', {
     params: { folder, page, pageSize }
   })
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
-
   return {
     ...data.data,
     records: data.data.records || []
   }
 }
 
-/**
- * 获取邮件详情
- * @param mailId 邮件 ID
- * @returns 邮件详情
- */
+export async function getWorkspaceViews(): Promise<WorkspaceViewResponse> {
+  const { data } = await http.get<ApiResponse<WorkspaceViewResponse>>('/workspace/views')
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function listWorkspaceMailItems(
+  view: string = 'inbox',
+  categoryId?: number,
+  keyword?: string,
+  page: number = 1,
+  pageSize: number = 20
+): Promise<PageResponse<MailboxItem>> {
+  const { data } = await http.get<ApiResponse<PageResponse<MailboxItem & { summaryPreview?: string }>>>('/workspace/mail-items', {
+    params: { view, categoryId, keyword: keyword || undefined, page, pageSize }
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return {
+    ...data.data,
+    records: (data.data.records || []).map(item => ({
+      ...item,
+      preview: item.summaryPreview || item.preview || ''
+    }))
+  }
+}
+
+export async function getWorkspaceMailItemDetail(itemId: number): Promise<WorkspaceMailDetail> {
+  const { data } = await http.get<ApiResponse<WorkspaceMailDetail>>(`/workspace/mail-items/${itemId}`)
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
 export async function getMailDetail(mailId: number): Promise<MailDetail> {
   const { data } = await http.get<ApiResponse<MailDetail>>(`/mails/${mailId}`)
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
-
   return data.data
 }
 
-/**
- * 发送邮件
- * @param payload 邮件内容
- * @returns 邮件发送响应（包含 mailId 和 messageNo）
- */
+export async function getMailDetailByItem(itemId: number): Promise<MailDetail> {
+  const { data } = await http.get<ApiResponse<MailDetail>>(`/mails/items/${itemId}`)
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
 export async function sendMail(payload: SendMailPayload): Promise<MailSendResponse> {
   const { data } = await http.post<ApiResponse<MailSendResponse>>('/mails/send', payload)
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
-
   return data.data
 }
 
-/**
- * 标记邮件为已读/未读
- * @param itemId 邮箱项 ID
- * @param read 是否已读
- */
 export async function markMailRead(itemId: number, read: boolean): Promise<void> {
   const { data } = await http.patch<ApiResponse<void>>(`/mailbox/items/${itemId}/read`, { read })
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
 }
 
-/**
- * 标记邮件星标
- * @param itemId 邮箱项 ID
- * @param starred 是否星标
- */
 export async function starMail(itemId: number, starred: boolean): Promise<void> {
   const { data } = await http.patch<ApiResponse<void>>(`/mailbox/items/${itemId}/star`, { starred })
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
 }
 
-/**
- * 删除邮件
- * @param itemId 邮箱项 ID
- */
 export async function deleteMail(itemId: number): Promise<void> {
   const { data } = await http.delete<ApiResponse<void>>(`/mailbox/items/${itemId}`)
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
 }
 
-/**
- * 移动邮件到指定文件夹
- * @param itemId 邮箱项 ID
- * @param folder 目标文件夹
- */
 export async function moveMail(itemId: number, folder: string): Promise<void> {
   const { data } = await http.post<ApiResponse<void>>(`/mailbox/items/${itemId}/move`, { folder })
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
 }
 
-// ============ AI 任务 API ============
-/**
- * 获取邮件线程（会话）
- */
+export async function batchMarkRead(itemIds: number[], read: boolean): Promise<void> {
+  const { data } = await http.post<ApiResponse<void>>('/mailbox/items/batch/read', { itemIds, read })
+  if (data.code !== 0) throw new Error(data.message)
+}
+
+export async function batchStar(itemIds: number[], starred: boolean): Promise<void> {
+  const { data } = await http.post<ApiResponse<void>>('/mailbox/items/batch/star', { itemIds, starred })
+  if (data.code !== 0) throw new Error(data.message)
+}
+
+export async function batchDelete(itemIds: number[]): Promise<void> {
+  const { data } = await http.post<ApiResponse<void>>('/mailbox/items/batch/delete', { itemIds })
+  if (data.code !== 0) throw new Error(data.message)
+}
+
+export async function batchMove(itemIds: number[], folder: string): Promise<void> {
+  const { data } = await http.post<ApiResponse<void>>('/mailbox/items/batch/move', { itemIds, folder })
+  if (data.code !== 0) throw new Error(data.message)
+}
+
 export async function getMailThread(mailId: number): Promise<ThreadMessage[]> {
   const { data } = await http.get<ApiResponse<ThreadMessage[]>>(`/mails/${mailId}/thread`)
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
-
   return data.data || []
 }
 
-/**
- * 获取邮件的对话路径（从起点到当前邮件）
- */
 export async function getMailPath(mailId: number): Promise<ThreadMessage[]> {
   const { data } = await http.get<ApiResponse<ThreadMessage[]>>(`/mails/${mailId}/path`)
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
-
   return data.data || []
 }
 
 export async function searchMailbox(
-  keyword: string,
+  paramsOrKeyword: string | AdvancedSearchParams,
   folder?: string,
   categoryId?: number,
   starred?: boolean,
   page: number = 1,
   pageSize: number = 20
 ): Promise<PageResponse<MailboxItem>> {
+  const query: AdvancedSearchParams = typeof paramsOrKeyword === 'string'
+    ? { keyword: paramsOrKeyword, folder, categoryId, starred, page, pageSize }
+    : paramsOrKeyword
+
   const { data } = await http.get<ApiResponse<PageResponse<Omit<MailboxItem, 'preview'> & { snippet: string }>>>('/mailbox/search', {
-    params: { keyword, folder: folder || undefined, categoryId, starred, page, pageSize }
+    params: {
+      keyword: query.keyword ?? '',
+      folder: query.folder || undefined,
+      categoryId: query.categoryId,
+      starred: query.starred,
+      sender: query.sender || undefined,
+      read: query.read,
+      dateFrom: query.dateFrom || undefined,
+      dateTo: query.dateTo || undefined,
+      page: query.page ?? 1,
+      pageSize: query.pageSize ?? 20
+    }
   })
   if (data.code !== 0) {
     throw new Error(data.message)
@@ -288,10 +371,20 @@ export async function searchMailbox(
   }
 }
 
-export async function uploadPendingAttachment(file: File): Promise<PendingAttachment> {
+// ============ 附件 API ============
+export async function uploadPendingAttachment(
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<PendingAttachment> {
   const form = new FormData()
   form.append('file', file)
-  const { data } = await http.post<ApiResponse<PendingAttachment>>('/compose/attachments', form)
+  const { data } = await http.post<ApiResponse<PendingAttachment>>('/compose/attachments', form, {
+    onUploadProgress: (evt) => {
+      if (onProgress && evt.total) {
+        onProgress(Math.min(100, Math.round((evt.loaded * 100) / evt.total)))
+      }
+    }
+  })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
@@ -326,62 +419,155 @@ export async function pollNotifications(since?: string): Promise<NotificationPol
 }
 
 // ============ 分类 API ============
-interface CategoryResponse {
-  id: number
-  name: string
-  color: string
-  sortOrder: number
-}
-
-/**
- * 获取所有分类
- */
-export async function listCategories(): Promise<CategoryResponse[]> {
-  const { data } = await http.get<ApiResponse<CategoryResponse[]>>('/categories')
-
+export async function listCategories(): Promise<Category[]> {
+  const { data } = await http.get<ApiResponse<Category[]>>('/categories')
   if (data.code !== 0) {
     throw new Error(data.message)
   }
-
   return data.data || []
 }
 
-/**
- * 创建分类
- * @param name 分类名称
- * @param color 分类颜色（十六进制颜色码，如 #667eea）
- */
-export async function createCategory(name: string, color: string = '#667eea'): Promise<CategoryResponse> {
-  const { data } = await http.post<ApiResponse<CategoryResponse>>('/categories', { name, color })
-
+export async function createCategory(name: string, color: string = '#667eea'): Promise<Category> {
+  const { data } = await http.post<ApiResponse<Category>>('/categories', { name, color })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
-
   return data.data
 }
 
-/**
- * 删除分类
- * @param categoryId 分类 ID
- */
+export async function updateCategory(categoryId: number, payload: { name?: string; color?: string }): Promise<Category> {
+  const { data } = await http.patch<ApiResponse<Category>>(`/categories/${categoryId}`, payload)
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
 export async function deleteCategory(categoryId: number): Promise<void> {
   const { data } = await http.delete<ApiResponse<void>>(`/categories/${categoryId}`)
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
 }
 
-/**
- * 将邮件添加到分类
- * @param itemId 邮箱项 ID
- * @param categoryId 分类 ID
- */
 export async function changeCategory(itemId: number, categoryId: number): Promise<void> {
   const { data } = await http.patch<ApiResponse<void>>(`/mailbox/items/${itemId}/category`, { categoryId })
-
   if (data.code !== 0) {
     throw new Error(data.message)
   }
+}
+
+export async function removeItemCategory(itemId: number, categoryId: number): Promise<void> {
+  const { data } = await http.delete<ApiResponse<void>>(`/mailbox/items/${itemId}/categories/${categoryId}`)
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+}
+
+// ============ AI & Agent API ============
+export async function generateAiReplyDraft(mailId: number): Promise<AgentTaskResponse> {
+  const { data } = await http.post<ApiResponse<AgentTaskResponse>>(`/ai/mails/${mailId}/reply-draft`, undefined, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function generateAiSummary(mailId: number): Promise<AgentTaskResponse> {
+  const { data } = await http.post<ApiResponse<AgentTaskResponse>>(`/ai/mails/${mailId}/summary`, undefined, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function retryMailAnalysis(itemId: number): Promise<{ status: string }> {
+  const { data } = await http.post<ApiResponse<{ status: string }>>(`/analysis/mail-items/${itemId}/retry`, undefined, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function getAgentHealth(): Promise<AgentHealthResponse> {
+  const { data } = await http.get<ApiResponse<AgentHealthResponse>>('/agent/health')
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function chatWithAgent(payload: {
+  sessionId?: string
+  scope: 'CURRENT_MAIL' | 'GLOBAL'
+  message: string
+  mailItemId?: number
+  context?: Record<string, unknown>
+}): Promise<AgentChatResponse> {
+  const { data } = await http.post<ApiResponse<AgentChatResponse>>('/agent/chat', payload, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function executeAgentAction(payload: {
+  actionId: string
+  confirmed: boolean
+  type: string
+  payload: Record<string, unknown>
+}): Promise<AgentActionExecuteResponse> {
+  const { data } = await http.post<ApiResponse<AgentActionExecuteResponse>>('/agent/actions/execute', payload)
+  if (data.code !== 0) {
+    throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function aiCompose(payload: AiComposePayload): Promise<AiComposeResponse> {
+  const { data } = await http.post<ApiResponse<AiComposeResponse>>('/ai/compose', payload, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || 'AI 写邮件失败')
+  }
+  return data.data
+}
+
+export async function aiRewrite(payload: AiRewritePayload): Promise<AiRewriteResponse> {
+  const { data } = await http.post<ApiResponse<AiRewriteResponse>>('/ai/rewrite', payload, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || 'AI 润色失败')
+  }
+  return data.data
+}
+
+export async function aiPreSendCheck(payload: PreSendCheckPayload): Promise<PreSendCheckResponse> {
+  const { data } = await http.post<ApiResponse<PreSendCheckResponse>>('/ai/pre-send-check', payload, {
+    timeout: 7000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '发送前检查失败')
+  }
+  return data.data
+}
+
+export async function getDailyBriefing(): Promise<DailyBriefingResponse> {
+  const { data } = await http.post<ApiResponse<DailyBriefingResponse>>('/ai/briefing', {}, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '生成今日简报失败')
+  }
+  return data.data
 }

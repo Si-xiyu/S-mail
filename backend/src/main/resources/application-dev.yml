@@ -1,4 +1,4 @@
-# H2 开发环境配置 - 无需安装 MySQL
+# H2 开发环境配置 - 无需安装 MySQL，支持开箱即用演示数据与 AI 插件
 spring:
   datasource:
     url: jdbc:h2:mem:smartmail;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
@@ -25,10 +25,13 @@ smartmail:
     token-secret: smartmail-dev-secret-change-me
     token-ttl-seconds: 86400
   internal-token: smartmail-internal-dev-token
+  demo-seed:
+    enabled: ${SMARTMAIL_DEMO_SEED:true}
   ai:
-    enabled: false
-    agent-base-url: http://localhost:8000
-    plugin-token: smartmail-agent-plugin-dev-token
-    timeout-seconds: 5
+    enabled: ${SMARTMAIL_AI_ENABLED:true}
+    llm-enabled: ${SMARTMAIL_LLM_ENABLED:true}
+    agent-base-url: ${SMARTMAIL_AGENT_BASE_URL:http://localhost:8000}
+    plugin-token: ${SMARTMAIL_AGENT_PLUGIN_TOKEN:smartmail-agent-plugin-dev-token}
+    timeout-seconds: 30
   storage:
     attachment-path: ./storage/attachments

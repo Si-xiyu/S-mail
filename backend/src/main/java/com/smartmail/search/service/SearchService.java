@@ -6,6 +6,8 @@ import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import com.smartmail.search.dto.SearchResultResponse;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,17 +24,48 @@ public class SearchService {
 
     public PageResponse<SearchResultResponse> search(
             String keyword, String folder, Long categoryId, Boolean starred, long page, long pageSize) {
+        return search(keyword, folder, categoryId, starred, null, null, null, null, page, pageSize);
+    }
+
+    public PageResponse<SearchResultResponse> search(
+            String keyword,
+            String folder,
+            Long categoryId,
+            Boolean starred,
+            String sender,
+            Boolean read,
+            LocalDate dateFrom,
+            LocalDate dateTo,
+            long page,
+            long pageSize) {
         Long userId = UserContext.requireUserId();
-        String likeKeyword = "%" + (keyword == null ? "" : keyword.trim()) + "%";
+        String trimmedKeyword = keyword == null ? "" : keyword.trim();
         String normalizedFolder = normalizeFolder(folder);
         long safePage = Math.max(page, 1);
         long safeSize = Math.min(Math.max(pageSize, 1), 50);
         long offset = (safePage - 1) * safeSize;
 
-        List<Map<String, Object>> rows = mailboxItemMapper.searchByKeyword(
-                userId, likeKeyword, normalizedFolder, categoryId, starred, safeSize, offset);
-        long total = mailboxItemMapper.countByKeyword(userId, likeKeyword,
-                normalizedFolder, categoryId, starred);
+        boolean useLegacyQuery = sender == null && read == null && dateFrom == null && dateTo == null
+                && !trimmedKeyword.isEmpty();
+
+        List<Map<String, Object>> rows;
+        long total;
+        if (useLegacyQuery) {
+            String likeKeyword = "%" + trimmedKeyword + "%";
+            rows = mailboxItemMapper.searchByKeyword(
+                    userId, likeKeyword, normalizedFolder, categoryId, starred, safeSize, offset);
+            total = mailboxItemMapper.countByKeyword(userId, likeKeyword,
+                    normalizedFolder, categoryId, starred);
+        } else {
+            String likeKeyword = trimmedKeyword.isEmpty() ? null : "%" + trimmedKeyword + "%";
+            String likeSender = sender == null || sender.isBlank() ? null : "%" + sender.trim() + "%";
+            LocalDateTime fromDt = dateFrom == null ? null : dateFrom.atStartOfDay();
+            LocalDateTime toDt = dateTo == null ? null : dateTo.plusDays(1).atStartOfDay();
+            rows = mailboxItemMapper.searchAdvanced(
+                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt, safeSize, offset);
+            total = mailboxItemMapper.countAdvanced(
+                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt);
+        }
 
         List<SearchResultResponse> records = new ArrayList<>();
         for (Map<String, Object> row : rows) {
@@ -41,7 +74,7 @@ public class SearchService {
                     toLong(column(row, "MAIL_ID")),
                     (String) column(row, "SENDER_EMAIL"),
                     (String) column(row, "SUBJECT"),
-                    snippet((String) column(row, "CONTENT_TEXT"), keyword == null ? "" : keyword),
+                    snippet((String) column(row, "CONTENT_TEXT"), trimmedKeyword),
                     (String) column(row, "FOLDER"),
                     toBoolean(column(row, "READ_FLAG")),
                     toBoolean(column(row, "STAR_FLAG")),
@@ -59,6 +92,9 @@ public class SearchService {
 
     private String snippet(String body, String keyword) {
         if (body == null) return "";
+        if (keyword == null || keyword.isBlank()) {
+            return body.length() > 100 ? body.substring(0, 100) + "..." : body;
+        }
         int idx = body.toLowerCase().indexOf(keyword.toLowerCase());
         if (idx < 0) {
             return body.length() > 100 ? body.substring(0, 100) + "..." : body;
@@ -95,9 +131,9 @@ public class SearchService {
         return ((Number) val).intValue() != 0;
     }
 
-    private java.time.LocalDateTime toLocalDateTime(Object val) {
+    private LocalDateTime toLocalDateTime(Object val) {
         if (val == null) return null;
-        if (val instanceof java.time.LocalDateTime) return (java.time.LocalDateTime) val;
+        if (val instanceof LocalDateTime) return (LocalDateTime) val;
         if (val instanceof java.sql.Timestamp) return ((java.sql.Timestamp) val).toLocalDateTime();
         return null;
     }

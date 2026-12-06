@@ -97,7 +97,16 @@ Agent Plugin 返回的 `status`：
     "rules": true,
     "llm": false,
     "currentMailAgent": true,
-    "ragTool": "MOCK"
+    "ragTool": "BACKEND_SEARCH"
+  },
+  "provider": "RULES",
+  "model": "deterministic-rules-v2",
+  "llmUsage": {
+    "calls": 0,
+    "failures": 0,
+    "promptTokens": 0,
+    "completionTokens": 0,
+    "totalTokens": 0
   }
 }
 ```

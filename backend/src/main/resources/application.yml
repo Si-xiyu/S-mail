@@ -1,5 +1,5 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
 
 spring:
   profiles:
@@ -35,6 +35,6 @@ smartmail:
     enabled: ${SMARTMAIL_AI_ENABLED:true}
     agent-base-url: ${SMARTMAIL_AGENT_BASE_URL:http://localhost:8000}
     plugin-token: ${SMARTMAIL_AGENT_PLUGIN_TOKEN:smartmail-agent-plugin-dev-token}
-    timeout-seconds: 5
+    timeout-seconds: 30
   storage:
     attachment-path: ${SMARTMAIL_STORAGE_PATH:./storage/attachments}

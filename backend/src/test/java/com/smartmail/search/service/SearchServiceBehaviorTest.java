@@ -7,9 +7,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -75,5 +76,26 @@ class SearchServiceBehaviorTest {
             assertThat(record.priority()).isEqualTo("HIGH");
             assertThat(record.receivedAt()).isEqualTo(receivedAt);
         });
+    }
+
+    @Test
+    void advancedSearchDelegatesSenderReadAndDateRangeFilters() {
+        LocalDate from = LocalDate.of(2026, 12, 1);
+        LocalDate to = LocalDate.of(2026, 12, 6);
+        when(mailboxItemMapper.searchAdvanced(
+                1L, null, "INBOX", null, null, "%teacher%", false,
+                from.atStartOfDay(), to.plusDays(1).atStartOfDay(), 20L, 0L
+        )).thenReturn(List.of());
+        when(mailboxItemMapper.countAdvanced(
+                1L, null, "INBOX", null, null, "%teacher%", false,
+                from.atStartOfDay(), to.plusDays(1).atStartOfDay()
+        )).thenReturn(0L);
+
+        var res = searchService.search("", "inbox", null, null, "teacher", false, from, to, 1, 20);
+        assertThat(res.records()).isEmpty();
+        verify(mailboxItemMapper).searchAdvanced(
+                1L, null, "INBOX", null, null, "%teacher%", false,
+                from.atStartOfDay(), to.plusDays(1).atStartOfDay(), 20L, 0L
+        );
     }
 }
