@@ -32,6 +32,15 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
     List<MailboxItem> listByFolder(Long userId, String folder, long limit, long offset);
 
     @Select("""
+            SELECT * FROM mailbox_item
+            WHERE user_id = #{userId}
+              AND folder = #{folder}
+              AND deleted_flag = FALSE
+            ORDER BY received_at DESC
+            """)
+    List<MailboxItem> listAllByFolder(Long userId, String folder);
+
+    @Select("""
             SELECT COUNT(*)
             FROM mailbox_item
             WHERE user_id = #{userId}
@@ -57,6 +66,126 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             ORDER BY received_at DESC
             """)
     List<MailboxItem> listVisibleByUser(Long userId);
+
+    @Select("""
+            <script>
+            SELECT mi.*, mm.sender_email, mm.subject, mm.content_text, mm.has_attachment
+            FROM mailbox_item mi
+            JOIN mail_message mm ON mi.mail_id = mm.id
+            WHERE mi.user_id = #{userId}
+              AND mi.deleted_flag = FALSE
+              <if test="keyword != null">
+              AND (LOWER(mm.subject) LIKE LOWER(#{keyword})
+                   OR LOWER(mm.sender_email) LIKE LOWER(#{keyword})
+                   OR LOWER(mm.content_text) LIKE LOWER(#{keyword})
+                   OR EXISTS (
+                       SELECT 1
+                       FROM mail_category_assignment mca
+                       JOIN mail_category mc ON mc.id = mca.category_id
+                       WHERE mca.user_id = mi.user_id
+                         AND mca.mail_id = mi.mail_id
+                         AND LOWER(mc.name) LIKE LOWER(#{keyword})
+                   ))
+              </if>
+              <if test="folder != null">
+              AND mi.folder = #{folder}
+              </if>
+              <if test="categoryId != null">
+              AND EXISTS (
+                  SELECT 1 FROM mail_category_assignment mca
+                  WHERE mca.user_id = mi.user_id
+                    AND mca.mail_id = mi.mail_id
+                    AND mca.category_id = #{categoryId}
+              )
+              </if>
+              <if test="starred != null and starred">
+              AND mi.star_flag = TRUE
+              </if>
+              <if test="sender != null">
+              AND LOWER(mm.sender_email) LIKE LOWER(#{sender})
+              </if>
+              <if test="read != null">
+              AND mi.read_flag = #{read}
+              </if>
+              <if test="dateFrom != null">
+              AND mi.received_at &gt;= #{dateFrom}
+              </if>
+              <if test="dateTo != null">
+              AND mi.received_at &lt; #{dateTo}
+              </if>
+            ORDER BY mi.received_at DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<Map<String, Object>> searchAdvanced(@Param("userId") Long userId,
+                                             @Param("keyword") String keyword,
+                                             @Param("folder") String folder,
+                                             @Param("categoryId") Long categoryId,
+                                             @Param("starred") Boolean starred,
+                                             @Param("sender") String sender,
+                                             @Param("read") Boolean read,
+                                             @Param("dateFrom") LocalDateTime dateFrom,
+                                             @Param("dateTo") LocalDateTime dateTo,
+                                             @Param("limit") long limit,
+                                             @Param("offset") long offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*)
+            FROM mailbox_item mi
+            JOIN mail_message mm ON mi.mail_id = mm.id
+            WHERE mi.user_id = #{userId}
+              AND mi.deleted_flag = FALSE
+              <if test="keyword != null">
+              AND (LOWER(mm.subject) LIKE LOWER(#{keyword})
+                   OR LOWER(mm.sender_email) LIKE LOWER(#{keyword})
+                   OR LOWER(mm.content_text) LIKE LOWER(#{keyword})
+                   OR EXISTS (
+                       SELECT 1
+                       FROM mail_category_assignment mca
+                       JOIN mail_category mc ON mc.id = mca.category_id
+                       WHERE mca.user_id = mi.user_id
+                         AND mca.mail_id = mi.mail_id
+                         AND LOWER(mc.name) LIKE LOWER(#{keyword})
+                   ))
+              </if>
+              <if test="folder != null">
+              AND mi.folder = #{folder}
+              </if>
+              <if test="categoryId != null">
+              AND EXISTS (
+                  SELECT 1 FROM mail_category_assignment mca
+                  WHERE mca.user_id = mi.user_id
+                    AND mca.mail_id = mi.mail_id
+                    AND mca.category_id = #{categoryId}
+              )
+              </if>
+              <if test="starred != null and starred">
+              AND mi.star_flag = TRUE
+              </if>
+              <if test="sender != null">
+              AND LOWER(mm.sender_email) LIKE LOWER(#{sender})
+              </if>
+              <if test="read != null">
+              AND mi.read_flag = #{read}
+              </if>
+              <if test="dateFrom != null">
+              AND mi.received_at &gt;= #{dateFrom}
+              </if>
+              <if test="dateTo != null">
+              AND mi.received_at &lt; #{dateTo}
+              </if>
+            </script>
+            """)
+    long countAdvanced(@Param("userId") Long userId,
+                       @Param("keyword") String keyword,
+                       @Param("folder") String folder,
+                       @Param("categoryId") Long categoryId,
+                       @Param("starred") Boolean starred,
+                       @Param("sender") String sender,
+                       @Param("read") Boolean read,
+                       @Param("dateFrom") LocalDateTime dateFrom,
+                       @Param("dateTo") LocalDateTime dateTo);
 
     @Select("""
             <script>

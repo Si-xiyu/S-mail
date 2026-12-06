@@ -5,10 +5,13 @@ import com.smartmail.auth.dto.LoginRequest;
 import com.smartmail.auth.dto.RegisterRequest;
 import com.smartmail.category.service.CategoryService;
 import com.smartmail.common.exception.BusinessException;
+import com.smartmail.common.security.TokenBlacklistService;
 import com.smartmail.common.security.TokenService;
+import com.smartmail.common.security.UserContext;
 import com.smartmail.user.entity.SysUser;
 import com.smartmail.user.mapper.SysUserMapper;
 import com.smartmail.user.service.UserSettingService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +25,7 @@ public class AuthService {
     private final TokenService tokenService;
     private final UserSettingService settingService;
     private final CategoryService categoryService;
+    private final TokenBlacklistService blacklistService;
 
     public AuthService(
             SysUserMapper userMapper,
@@ -30,20 +34,34 @@ public class AuthService {
             UserSettingService settingService,
             CategoryService categoryService
     ) {
+        this(userMapper, passwordEncoder, tokenService, settingService, categoryService, null);
+    }
+
+    @Autowired
+    public AuthService(
+            SysUserMapper userMapper,
+            PasswordEncoder passwordEncoder,
+            TokenService tokenService,
+            UserSettingService settingService,
+            CategoryService categoryService,
+            TokenBlacklistService blacklistService
+    ) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
         this.settingService = settingService;
         this.categoryService = categoryService;
+        this.blacklistService = blacklistService;
     }
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
-        if (userMapper.findByEmail(request.email()) != null) {
+        String normalizedEmail = request.email().trim().toLowerCase();
+        if (userMapper.findByEmail(normalizedEmail) != null) {
             throw new BusinessException("Email is already registered");
         }
         SysUser user = new SysUser();
-        user.setEmail(request.email().trim().toLowerCase());
+        user.setEmail(normalizedEmail);
         user.setUsername(request.username().trim());
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setStatus("ACTIVE");
@@ -62,6 +80,28 @@ public class AuthService {
         }
         if (!"ACTIVE".equals(user.getStatus())) {
             throw new BusinessException(403, "Account is disabled");
+        }
+        return toAuthResponse(user);
+    }
+
+    public void logout(String authorizationHeader) {
+        if (blacklistService == null || authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
+            return;
+        }
+        String token = authorizationHeader.substring(7);
+        try {
+            TokenService.TokenClaims claims = tokenService.parseClaims(token);
+            blacklistService.revoke(token, claims.expiresAtEpochSeconds());
+        } catch (BusinessException ignored) {
+            // Invalid or already-expired tokens do not need to be blacklisted.
+        }
+    }
+
+    public AuthResponse refresh() {
+        Long userId = UserContext.requireUserId();
+        SysUser user = userMapper.selectById(userId);
+        if (user == null || !"ACTIVE".equals(user.getStatus())) {
+            throw new BusinessException(401, "请先登录");
         }
         return toAuthResponse(user);
     }

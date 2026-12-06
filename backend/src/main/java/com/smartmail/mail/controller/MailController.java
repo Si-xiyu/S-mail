@@ -40,6 +40,11 @@ public class MailController {
         return ApiResponse.ok(mailService.detail(mailId));
     }
 
+    @GetMapping("/items/{itemId}")
+    public ApiResponse<MailDetailResponse> detailByItem(@PathVariable Long itemId) {
+        return ApiResponse.ok(mailService.detailByItemId(itemId));
+    }
+
     @GetMapping("/{mailId}/thread")
     public ApiResponse<List<ThreadMessageResponse>> getThread(@PathVariable Long mailId) {
         return ApiResponse.ok(mailService.getThread(mailId));

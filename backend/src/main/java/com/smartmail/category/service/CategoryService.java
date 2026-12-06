@@ -79,6 +79,7 @@ public class CategoryService {
         MailCategory category = requireOwned(categoryId, userId);
         checkNotSystem(category, "不能删除系统默认分类");
 
+        ensureDefaultCategories(userId);
         MailCategory other = findDefaultCategory(userId, DEFAULT_OTHER);
         List<MailCategoryAssignment> assignments = assignmentMapper.listByCategory(categoryId, userId);
         for (MailCategoryAssignment a : assignments) {
@@ -171,6 +172,11 @@ public class CategoryService {
             return categoryMapper.selectById(assignment.getCategoryId());
         }
         return findDefaultCategory(userId, DEFAULT_OTHER);
+    }
+
+    public List<MailCategory> listCategoriesForMail(Long mailId, Long userId) {
+        List<MailCategory> categories = assignmentMapper.listCategoriesByMailAndUser(mailId, userId);
+        return categories == null ? List.of() : categories;
     }
 
     private MailCategory requireOwned(Long categoryId, Long userId) {

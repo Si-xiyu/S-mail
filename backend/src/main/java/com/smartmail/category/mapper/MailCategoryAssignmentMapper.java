@@ -1,6 +1,7 @@
 package com.smartmail.category.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.smartmail.category.entity.MailCategory;
 import com.smartmail.category.entity.MailCategoryAssignment;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
@@ -19,6 +20,16 @@ public interface MailCategoryAssignmentMapper extends BaseMapper<MailCategoryAss
             LIMIT 1
             """)
     MailCategoryAssignment findByMailAndUser(Long mailId, Long userId);
+
+    @Select("""
+            SELECT c.* FROM mail_category c
+            JOIN mail_category_assignment a ON a.category_id = c.id
+            WHERE a.mail_id = #{mailId}
+              AND a.user_id = #{userId}
+              AND c.user_id = #{userId}
+            ORDER BY c.sort_order, c.id
+            """)
+    List<MailCategory> listCategoriesByMailAndUser(Long mailId, Long userId);
 
     @Select("""
             SELECT a.* FROM mail_category_assignment a
