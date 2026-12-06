@@ -87,6 +87,18 @@ const customLabels = computed(() =>
 )
 const isTrash = computed(() => detail.value?.folder === 'TRASH')
 const isSent = computed(() => detail.value?.folder === 'SENT')
+const detailAccountId = computed(() => {
+  if (workspaceDetail.value?.accountId) return workspaceDetail.value.accountId
+  const matched = mailStore.mailboxItems.find(m => m.itemId === detail.value?.itemId)
+  return matched?.accountId ?? null
+})
+const detailAccountEmail = computed(() => {
+  if (workspaceDetail.value?.accountEmail) return workspaceDetail.value.accountEmail
+  if (detailAccountId.value) {
+    return mailStore.accounts.find(a => a.id === detailAccountId.value)?.emailAddress || null
+  }
+  return null
+})
 const sanitizedHtml = computed(() =>
   detail.value?.contentHtml ? sanitizeHtml(detail.value.contentHtml) : ''
 )
@@ -244,7 +256,8 @@ const executeSendReply = async () => {
         ? `Re: ${detail.value.subject}`
         : isReply ? detail.value.subject : `Fwd: ${detail.value.subject}`,
       contentText: replyContent.value,
-      parentMailId: isReply ? detail.value.mailId : undefined
+      parentMailId: isReply ? detail.value.mailId : undefined,
+      accountId: isReply && detailAccountId.value ? detailAccountId.value : undefined
     })
     if (isReply) {
       thread.value = await mailStore.getMailThread(detail.value.mailId, true)
@@ -500,6 +513,9 @@ const cancelAction = (action: AgentPendingAction) => {
 
           <!-- 分类与优先级标签条 -->
           <div class="tag-strip">
+            <span v-if="detailAccountEmail" class="account-pill" title="所属收件/发件邮箱账户">
+              所属账户: {{ detailAccountEmail }}
+            </span>
             <span class="priority-pill" :class="detail.priority.toLowerCase()">优先级: {{ detail.priority }}</span>
             <span
               v-for="cat in displayCategories"
@@ -1440,5 +1456,14 @@ h1 {
 .drawer-enter-from,
 .drawer-leave-to {
   opacity: 0;
+}
+
+.account-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
 }
 </style>

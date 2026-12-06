@@ -1,6 +1,8 @@
 package com.smartmail.workspace.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.smartmail.account.entity.MailAccount;
+import com.smartmail.account.mapper.MailAccountMapper;
 import com.smartmail.ai.entity.MailAiResult;
 import com.smartmail.ai.mapper.MailAiResultMapper;
 import com.smartmail.analysis.entity.AiAnalysisTask;
@@ -44,6 +46,7 @@ public class WorkspaceService {
     private final MailAttachmentMapper mailAttachmentMapper;
     private final AiAnalysisTaskMapper analysisTaskMapper;
     private final UserSettingService userSettingService;
+    private final MailAccountMapper mailAccountMapper;
 
     public WorkspaceService(
             MailboxItemMapper mailboxItemMapper,
@@ -55,7 +58,22 @@ public class WorkspaceService {
             MailAttachmentMapper mailAttachmentMapper
     ) {
         this(mailboxItemMapper, mailMessageMapper, recipientMapper, aiResultMapper,
-                categoryMapper, assignmentMapper, mailAttachmentMapper, null, null);
+                categoryMapper, assignmentMapper, mailAttachmentMapper, null, null, null);
+    }
+
+    public WorkspaceService(
+            MailboxItemMapper mailboxItemMapper,
+            MailMessageMapper mailMessageMapper,
+            MailRecipientMapper recipientMapper,
+            MailAiResultMapper aiResultMapper,
+            MailCategoryMapper categoryMapper,
+            MailCategoryAssignmentMapper assignmentMapper,
+            MailAttachmentMapper mailAttachmentMapper,
+            AiAnalysisTaskMapper analysisTaskMapper,
+            UserSettingService userSettingService
+    ) {
+        this(mailboxItemMapper, mailMessageMapper, recipientMapper, aiResultMapper,
+                categoryMapper, assignmentMapper, mailAttachmentMapper, analysisTaskMapper, userSettingService, null);
     }
 
     @Autowired
@@ -68,7 +86,8 @@ public class WorkspaceService {
             MailCategoryAssignmentMapper assignmentMapper,
             MailAttachmentMapper mailAttachmentMapper,
             AiAnalysisTaskMapper analysisTaskMapper,
-            UserSettingService userSettingService
+            UserSettingService userSettingService,
+            MailAccountMapper mailAccountMapper
     ) {
         this.mailboxItemMapper = mailboxItemMapper;
         this.mailMessageMapper = mailMessageMapper;
@@ -79,25 +98,45 @@ public class WorkspaceService {
         this.mailAttachmentMapper = mailAttachmentMapper;
         this.analysisTaskMapper = analysisTaskMapper;
         this.userSettingService = userSettingService;
+        this.mailAccountMapper = mailAccountMapper;
     }
 
     public WorkspaceViewsResponse getViews() {
+        return getViews(null);
+    }
+
+    public WorkspaceViewsResponse getViews(Long accountId) {
         Long userId = UserContext.requireUserId();
+        requireOwnedAccountIfPresent(userId, accountId);
         LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
 
-        List<ViewItem> views = List.of(
-                new ViewItem("today", "Today", mailboxItemMapper.countToday(userId, startOfDay)),
-                new ViewItem("important", "Important", mailboxItemMapper.countImportant(userId)),
-                new ViewItem("unread", "Unread", mailboxItemMapper.countUnreadByFolder(userId, "INBOX")),
-                new ViewItem("junk", "Junk", mailboxItemMapper.countByFolder(userId, "JUNK"))
-        );
+        List<ViewItem> views = accountId == null
+                ? List.of(
+                        new ViewItem("today", "Today", mailboxItemMapper.countToday(userId, startOfDay)),
+                        new ViewItem("important", "Important", mailboxItemMapper.countImportant(userId)),
+                        new ViewItem("unread", "Unread", mailboxItemMapper.countUnreadByFolder(userId, "INBOX")),
+                        new ViewItem("junk", "Junk", mailboxItemMapper.countByFolder(userId, "JUNK"))
+                )
+                : List.of(
+                        new ViewItem("today", "Today", mailboxItemMapper.countTodayByAccount(userId, accountId, startOfDay)),
+                        new ViewItem("important", "Important", mailboxItemMapper.countImportantByAccount(userId, accountId)),
+                        new ViewItem("unread", "Unread", mailboxItemMapper.countUnreadByAccountAndFolder(userId, accountId, "INBOX")),
+                        new ViewItem("junk", "Junk", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "JUNK"))
+                );
 
-        List<FolderItem> folders = List.of(
-                new FolderItem("inbox", "Inbox", mailboxItemMapper.countByFolder(userId, "INBOX")),
-                new FolderItem("sent", "Sent", mailboxItemMapper.countByFolder(userId, "SENT")),
-                new FolderItem("drafts", "Drafts", mailboxItemMapper.countByFolder(userId, "DRAFTS")),
-                new FolderItem("trash", "Trash", mailboxItemMapper.countByFolder(userId, "TRASH"))
-        );
+        List<FolderItem> folders = accountId == null
+                ? List.of(
+                        new FolderItem("inbox", "Inbox", mailboxItemMapper.countByFolder(userId, "INBOX")),
+                        new FolderItem("sent", "Sent", mailboxItemMapper.countByFolder(userId, "SENT")),
+                        new FolderItem("drafts", "Drafts", mailboxItemMapper.countByFolder(userId, "DRAFTS")),
+                        new FolderItem("trash", "Trash", mailboxItemMapper.countByFolder(userId, "TRASH"))
+                )
+                : List.of(
+                        new FolderItem("inbox", "Inbox", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "INBOX")),
+                        new FolderItem("sent", "Sent", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "SENT")),
+                        new FolderItem("drafts", "Drafts", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "DRAFTS")),
+                        new FolderItem("trash", "Trash", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "TRASH"))
+                );
 
         List<MailCategory> categories = categoryMapper.listByUser(userId);
         List<CategoryItem> categoryItems = new ArrayList<>();
@@ -111,7 +150,13 @@ public class WorkspaceService {
 
     public PageResponse<MailItemBriefResponse> listMailItems(
             String view, Long categoryId, String keyword, long page, long pageSize) {
+        return listMailItems(view, categoryId, keyword, null, page, pageSize);
+    }
+
+    public PageResponse<MailItemBriefResponse> listMailItems(
+            String view, Long categoryId, String keyword, Long accountId, long page, long pageSize) {
         Long userId = UserContext.requireUserId();
+        requireOwnedAccountIfPresent(userId, accountId);
         long safePage = Math.max(page, 1);
         long safeSize = Math.min(Math.max(pageSize, 1), 50);
 
@@ -123,31 +168,48 @@ public class WorkspaceService {
         long total;
         boolean mapperPaged = false;
         if ("today".equals(normalizedView)) {
-            items = mailboxItemMapper.listToday(userId, LocalDate.now().atStartOfDay());
+            items = accountId == null
+                    ? mailboxItemMapper.listToday(userId, LocalDate.now().atStartOfDay())
+                    : mailboxItemMapper.listTodayByAccount(userId, accountId, LocalDate.now().atStartOfDay());
             total = items.size();
         } else if ("important".equals(normalizedView)) {
-            items = mailboxItemMapper.listImportant(userId);
+            items = accountId == null
+                    ? mailboxItemMapper.listImportant(userId)
+                    : mailboxItemMapper.listImportantByAccount(userId, accountId);
             total = items.size();
         } else if ("unread".equals(normalizedView)) {
-            items = mailboxItemMapper.listUnread(userId);
+            items = accountId == null
+                    ? mailboxItemMapper.listUnread(userId)
+                    : mailboxItemMapper.listUnreadByAccount(userId, accountId);
             total = items.size();
         } else if ("starred".equals(normalizedView)) {
-            items = mailboxItemMapper.listVisibleByUser(userId).stream()
+            List<MailboxItem> visible = accountId == null
+                    ? mailboxItemMapper.listVisibleByUser(userId)
+                    : mailboxItemMapper.listVisibleByUserAndAccount(userId, accountId);
+            items = visible.stream()
                     .filter(it -> Boolean.TRUE.equals(it.getStarFlag()))
                     .collect(Collectors.toList());
             total = items.size();
         } else if (useAllView) {
-            items = mailboxItemMapper.listVisibleByUser(userId);
+            items = accountId == null
+                    ? mailboxItemMapper.listVisibleByUser(userId)
+                    : mailboxItemMapper.listVisibleByUserAndAccount(userId, accountId);
             total = items.size();
         } else {
             String folder = mapViewToFolder(normalizedView);
             if (hasFilter) {
-                items = mailboxItemMapper.listAllByFolder(userId, folder);
+                items = accountId == null
+                        ? mailboxItemMapper.listAllByFolder(userId, folder)
+                        : mailboxItemMapper.listAllByAccountAndFolder(userId, accountId, folder);
                 total = items.size();
             } else {
                 long offset = (safePage - 1) * safeSize;
-                items = mailboxItemMapper.listByFolder(userId, folder, safeSize, offset);
-                total = mailboxItemMapper.countByFolder(userId, folder);
+                items = accountId == null
+                        ? mailboxItemMapper.listByFolder(userId, folder, safeSize, offset)
+                        : mailboxItemMapper.listByAccountAndFolder(userId, accountId, folder, safeSize, offset);
+                total = accountId == null
+                        ? mailboxItemMapper.countByFolder(userId, folder)
+                        : mailboxItemMapper.countByAccountAndFolder(userId, accountId, folder);
                 mapperPaged = true;
             }
         }
@@ -196,6 +258,7 @@ public class WorkspaceService {
         Map<Long, MailMessage> messageMap = loadMessages(mailIds);
         Map<Long, List<MailAiResult>> aiResultsMap = loadAiResultsMap(mailIds, userId);
         Map<Long, List<MailItemBriefResponse.CategoryBrief>> categoriesMap = loadCategoriesMap(mailIds, userId);
+        Map<Long, MailAccount> accountMap = loadAccountMap(userId);
         boolean aiEnabled = isUserAiEnabled(userId);
 
         for (MailboxItem item : items) {
@@ -213,6 +276,10 @@ public class WorkspaceService {
                     ? cats.get(0)
                     : new MailItemBriefResponse.CategoryBrief(null, "Other", "#64748b");
 
+            MailAccount acc = item.getAccountId() != null ? accountMap.get(item.getAccountId()) : null;
+            String accountEmail = acc != null ? acc.getEmailAddress() : null;
+            String providerType = acc != null ? acc.getProviderType() : msg.getProviderType();
+
             records.add(new MailItemBriefResponse(
                     item.getId(),
                     item.getMailId(),
@@ -228,7 +295,10 @@ public class WorkspaceService {
                     msg.getHasAttachment(),
                     item.getReceivedAt(),
                     parsed.riskLevel(),
-                    cats
+                    cats,
+                    item.getAccountId(),
+                    accountEmail,
+                    providerType
             ));
         }
 
@@ -275,6 +345,12 @@ public class WorkspaceService {
                         "/api/v1/attachments/" + a.getId() + "/download"))
                 .collect(Collectors.toList());
 
+        MailAccount detailAccount = (item.getAccountId() != null && mailAccountMapper != null)
+                ? mailAccountMapper.findByIdAndUser(item.getAccountId(), userId)
+                : null;
+        String detailAccountEmail = detailAccount != null ? detailAccount.getEmailAddress() : null;
+        String detailProviderType = detailAccount != null ? detailAccount.getProviderType() : msg.getProviderType();
+
         return new MailItemDetailResponse(
                 item.getId(),
                 item.getMailId(),
@@ -303,8 +379,33 @@ public class WorkspaceService {
                 ),
                 attachmentResponses,
                 new MailItemDetailResponse.AgentAvailability(aiEnabled),
-                msg.getSentAt()
+                msg.getSentAt(),
+                item.getAccountId(),
+                detailAccountEmail,
+                detailProviderType
         );
+    }
+
+    private void requireOwnedAccountIfPresent(Long userId, Long accountId) {
+        if (accountId != null && mailAccountMapper != null
+                && mailAccountMapper.findByIdAndUser(accountId, userId) == null) {
+            throw new BusinessException(404, "邮箱账户不存在或无权访问");
+        }
+    }
+
+    private Map<Long, MailAccount> loadAccountMap(Long userId) {
+        if (mailAccountMapper == null) {
+            return Map.of();
+        }
+        List<MailAccount> accounts = mailAccountMapper.listByUser(userId);
+        if (accounts == null || accounts.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, MailAccount> map = new HashMap<>();
+        for (MailAccount account : accounts) {
+            map.put(account.getId(), account);
+        }
+        return map;
     }
 
     private boolean isUserAiEnabled(Long userId) {

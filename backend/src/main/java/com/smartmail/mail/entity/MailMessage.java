@@ -11,6 +11,11 @@ public class MailMessage {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String messageNo;
+    private Long accountId;
+    private String providerType;
+    private String providerMessageId;
+    private String providerThreadId;
+    private String rfcMessageId;
     private Long senderId;
     private String senderEmail;
     private String subject;
@@ -19,6 +24,8 @@ public class MailMessage {
     private Boolean hasAttachment;
     private Long threadId;
     private Long parentMailId;
+    private String deliveryStatus;
+    private String cacheStatus;
     private LocalDateTime sentAt;
     private LocalDateTime createdAt;
 
@@ -26,6 +33,16 @@ public class MailMessage {
     public void setId(Long id) { this.id = id; }
     public String getMessageNo() { return messageNo; }
     public void setMessageNo(String messageNo) { this.messageNo = messageNo; }
+    public Long getAccountId() { return accountId; }
+    public void setAccountId(Long accountId) { this.accountId = accountId; }
+    public String getProviderType() { return providerType; }
+    public void setProviderType(String providerType) { this.providerType = providerType; }
+    public String getProviderMessageId() { return providerMessageId; }
+    public void setProviderMessageId(String providerMessageId) { this.providerMessageId = providerMessageId; }
+    public String getProviderThreadId() { return providerThreadId; }
+    public void setProviderThreadId(String providerThreadId) { this.providerThreadId = providerThreadId; }
+    public String getRfcMessageId() { return rfcMessageId; }
+    public void setRfcMessageId(String rfcMessageId) { this.rfcMessageId = rfcMessageId; }
     public Long getSenderId() { return senderId; }
     public void setSenderId(Long senderId) { this.senderId = senderId; }
     public String getSenderEmail() { return senderEmail; }
@@ -42,6 +59,10 @@ public class MailMessage {
     public void setThreadId(Long threadId) { this.threadId = threadId; }
     public Long getParentMailId() { return parentMailId; }
     public void setParentMailId(Long parentMailId) { this.parentMailId = parentMailId; }
+    public String getDeliveryStatus() { return deliveryStatus; }
+    public void setDeliveryStatus(String deliveryStatus) { this.deliveryStatus = deliveryStatus; }
+    public String getCacheStatus() { return cacheStatus; }
+    public void setCacheStatus(String cacheStatus) { this.cacheStatus = cacheStatus; }
     public LocalDateTime getSentAt() { return sentAt; }
     public void setSentAt(LocalDateTime sentAt) { this.sentAt = sentAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }

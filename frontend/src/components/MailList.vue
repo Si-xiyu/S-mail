@@ -216,7 +216,12 @@ const priorityLabel = (priority: string) => {
 
         <div class="row-content">
           <div class="top-meta">
-            <span class="sender-name">{{ item.senderEmail }}</span>
+            <div class="sender-wrap">
+              <span class="sender-name">{{ item.senderEmail }}</span>
+              <span v-if="item.accountEmail" class="source-account-pill" :title="`所属账户: ${item.accountEmail}`">
+                {{ item.accountEmail }}
+              </span>
+            </div>
             <div class="right-slot">
               <span class="time-text">{{ formatRelativeTimeZh(item.receivedAt) }}</span>
               <div class="row-actions" @click.stop>
@@ -749,5 +754,27 @@ const priorityLabel = (priority: string) => {
 
 .empty-icon {
   color: var(--border-strong);
+}
+
+.sender-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.source-account-pill {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  padding: 0 5px;
+  border-radius: 4px;
+  max-width: 140px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
 }
 </style>

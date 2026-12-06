@@ -7,6 +7,7 @@ import ComposeDialog from '../components/ComposeDialog.vue'
 import EmptyReadingPane from '../components/EmptyReadingPane.vue'
 import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import HelpDialog from '../components/HelpDialog.vue'
+import MailboxOnboarding from '../components/MailboxOnboarding.vue'
 import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import MailList from '../components/MailList.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
@@ -30,6 +31,9 @@ const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 12
 
 const canSplit = computed(() => viewportWidth.value >= 1080)
 const isSplitMode = computed(() => canSplit.value && layoutMode.value === 'split')
+const showOnboarding = computed(
+  () => mailStore.accountsLoaded && mailStore.accounts.length === 0
+)
 
 const toggleLayout = () => {
   layoutMode.value = layoutMode.value === 'split' ? 'list' : 'split'
@@ -88,6 +92,10 @@ onMounted(() => {
   window.addEventListener('smartmail:unauthorized', handleUnauthorized)
   window.addEventListener('smartmail:draft-changed', handleDraftChanged)
   mailStore.refreshDraftCount()
+  if (mailStore.user && !mailStore.accountsLoaded) {
+    void mailStore.loadAccounts()
+    void mailStore.loadProviderDescriptors()
+  }
   void pollMailbox(false)
   schedulePolling()
 })
@@ -128,7 +136,11 @@ const handleSelectMail = (itemId: number) => {
       @toggle-layout="toggleLayout"
     />
 
-    <div class="main-container">
+    <div v-if="showOnboarding" class="main-container">
+      <MailboxOnboarding />
+    </div>
+
+    <div v-else class="main-container">
       <Sidebar
         @compose-click="showCompose = true"
         @draft-click="showCompose = true"

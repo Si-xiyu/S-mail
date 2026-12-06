@@ -41,7 +41,73 @@ export interface UserProfile {
   email: string
   username: string
   status?: string
+  defaultAccountId?: number | null
+  mailDomain?: string
+  selfProvisionEnabled?: boolean
   settings?: UserSettings
+}
+
+// ============ Mail Accounts & Providers ============
+export type MailProviderType = 'SMARTMAIL' | 'GMAIL' | 'IMAP_SMTP' | string
+
+export interface ProviderCapabilities {
+  available: boolean
+  phaseHint: string
+  displayName: string
+  description: string
+  supportsOAuth: boolean
+  supportsImapSmtp: boolean
+  supportsSelfProvision: boolean
+  supportsIncrementalSync: boolean
+  supportsThreads: boolean
+  supportsLabels: boolean
+  supportsFolders: boolean
+  supportsSend: boolean
+}
+
+export interface ProviderDescriptor {
+  providerType: MailProviderType
+  capabilities: ProviderCapabilities
+  domain?: string | null
+}
+
+export interface MailAccount {
+  id: number
+  providerType: MailProviderType
+  providerAccountId: string
+  emailAddress: string
+  displayName?: string | null
+  status: 'ACTIVE' | 'DISCONNECTED' | 'AUTH_EXPIRED' | 'ERROR' | string
+  syncStatus: string
+  lastSyncedAt?: string | null
+  lastError?: string | null
+  isDefault: boolean
+  unreadCount: number
+  capabilities: ProviderCapabilities
+  createdAt?: string
+}
+
+export interface ProvisionSmartMailPayload {
+  prefix: string
+  displayName?: string
+  inviteCode?: string
+}
+
+export interface DisconnectAccountResponse {
+  accountId: number
+  status: string
+  purgedData: boolean
+  purgedItemsCount: number
+  newDefaultAccountId?: number | null
+}
+
+export interface SyncAccountResponse {
+  accountId: number
+  status: string
+  syncStatus: string
+  fetchedCount: number
+  message: string
+  syncedAt: string
 }
 
 // ============ Categories ============
@@ -78,6 +144,10 @@ export interface MailboxItem {
   categories?: CategoryBrief[]
   analysisStatus?: string
   riskLevel?: string
+  // Phase 1 多账户来源字段
+  accountId?: number | null
+  accountEmail?: string | null
+  providerType?: MailProviderType | null
 }
 
 export interface MailDetail {
@@ -130,6 +200,9 @@ export interface WorkspaceMailDetail {
     currentMailAgentAvailable: boolean
   }
   sentAt: string
+  accountId?: number | null
+  accountEmail?: string | null
+  providerType?: MailProviderType | null
 }
 
 export interface Attachment {
@@ -168,6 +241,7 @@ export interface SendMailPayload {
   contentHtml?: string
   pendingAttachmentIds?: number[]
   parentMailId?: number
+  accountId?: number | null
 }
 
 export interface MailSendResponse {
@@ -189,6 +263,7 @@ export interface AdvancedSearchParams {
   read?: boolean
   dateFrom?: string
   dateTo?: string
+  accountId?: number | null
   page?: number
   pageSize?: number
 }

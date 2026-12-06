@@ -6,11 +6,16 @@ import type {
   AdvancedSearchParams,
   AgentHealthResponse,
   DailyBriefingResponse,
+  DisconnectAccountResponse,
+  MailAccount,
   MailboxItem,
   MailDetail,
   MailSendResponse,
   NotificationPollResponse,
+  ProviderDescriptor,
+  ProvisionSmartMailPayload,
   SendMailPayload,
+  SyncAccountResponse,
   ThreadMessage,
   UpdateUserSettingsPayload,
   UserSettings,
@@ -39,6 +44,12 @@ export const useMailStore = defineStore('mail', () => {
   const agentHealth = ref<AgentHealthResponse | null>(null)
   const dailyBriefing = ref<DailyBriefingResponse | null>(null)
   const briefingLoading = ref(false)
+  const accounts = ref<MailAccount[]>([])
+  const accountsLoaded = ref(false)
+  const providerDescriptors = ref<ProviderDescriptor[]>([])
+  const activeAccountId = ref<number | null>(null)
+  const mailDomain = ref('smartmail.local')
+  const selfProvisionEnabled = ref(true)
 
   const currentLabel = ref<string>('INBOX')
 
@@ -75,6 +86,10 @@ export const useMailStore = defineStore('mail', () => {
 
   // ============ 计算属性 ============
   const aiEnabled = computed(() => userSettings.value.aiEnabled)
+  const activeAccounts = computed(() => accounts.value.filter(a => a.status === 'ACTIVE'))
+  const defaultAccount = computed(
+    () => activeAccounts.value.find(a => a.isDefault) || activeAccounts.value[0] || null
+  )
 
   const currentMailItems = computed((): MailboxItem[] => {
     return mailboxItems.value
@@ -120,16 +135,68 @@ export const useMailStore = defineStore('mail', () => {
       if (profile.settings) {
         userSettings.value = { ...profile.settings }
       }
+      if (profile.mailDomain) {
+        mailDomain.value = profile.mailDomain
+      }
+      if (profile.selfProvisionEnabled !== undefined) {
+        selfProvisionEnabled.value = profile.selfProvisionEnabled
+      }
       localStorage.setItem('smartmail_user', JSON.stringify(user.value))
     } catch {
       // ignore if called immediately after login failure
     }
   }
 
+  const loadAccounts = async (): Promise<void> => {
+    let fetcher: typeof apiClient.getMailAccounts | undefined
+    try {
+      fetcher = apiClient.getMailAccounts
+    } catch {
+      accountsLoaded.value = true
+      return
+    }
+    if (typeof fetcher !== 'function') {
+      accountsLoaded.value = true
+      return
+    }
+    try {
+      const list = await fetcher()
+      accounts.value = list
+      if (activeAccountId.value !== null && !list.some(a => a.id === activeAccountId.value)) {
+        activeAccountId.value = null
+      }
+      accountsLoaded.value = true
+    } catch {
+      // keep existing accounts on transient network errors
+    }
+  }
+
+  const loadProviderDescriptors = async (): Promise<void> => {
+    let fetcher: typeof apiClient.getProviderDescriptors | undefined
+    try {
+      fetcher = apiClient.getProviderDescriptors
+    } catch {
+      return
+    }
+    if (typeof fetcher !== 'function') return
+    try {
+      const list = await fetcher()
+      providerDescriptors.value = list
+      const sm = list.find(d => d.providerType === 'SMARTMAIL')
+      if (sm?.domain) {
+        mailDomain.value = sm.domain
+      }
+    } catch {
+      // ignore descriptor fetch errors
+    }
+  }
+
   const refreshWorkspaceViews = async (): Promise<void> => {
     if (!aiEnabled.value) return
     try {
-      const res = await apiClient.getWorkspaceViews()
+      const res = activeAccountId.value !== null
+        ? await apiClient.getWorkspaceViews(activeAccountId.value)
+        : await apiClient.getWorkspaceViews()
       const viewNameMap: Record<string, string> = {
         today: '今日邮件',
         important: '重要优先',
@@ -167,6 +234,8 @@ export const useMailStore = defineStore('mail', () => {
       localStorage.setItem('smartmail_user', JSON.stringify(user.value))
       await syncUserSettings()
       await Promise.all([
+        loadAccounts(),
+        loadProviderDescriptors(),
         loadMailbox('INBOX'),
         initializeCategories(),
         refreshWorkspaceViews(),
@@ -193,6 +262,8 @@ export const useMailStore = defineStore('mail', () => {
       localStorage.setItem('smartmail_user', JSON.stringify(user.value))
       await syncUserSettings()
       await Promise.all([
+        loadAccounts(),
+        loadProviderDescriptors(),
         loadMailbox('INBOX'),
         initializeCategories(),
         refreshWorkspaceViews(),
@@ -213,6 +284,10 @@ export const useMailStore = defineStore('mail', () => {
     localStorage.removeItem('smartmail_token')
     localStorage.removeItem('smartmail_user')
     user.value = null
+    accounts.value = []
+    accountsLoaded.value = false
+    providerDescriptors.value = []
+    activeAccountId.value = null
     mailboxItems.value = []
     selectedItemIds.value = []
     mailDetailCache.value.clear()
@@ -242,8 +317,16 @@ export const useMailStore = defineStore('mail', () => {
       if (profile.settings) {
         userSettings.value = { ...profile.settings }
       }
+      if (profile.mailDomain) {
+        mailDomain.value = profile.mailDomain
+      }
+      if (profile.selfProvisionEnabled !== undefined) {
+        selfProvisionEnabled.value = profile.selfProvisionEnabled
+      }
       localStorage.setItem('smartmail_user', JSON.stringify(user.value))
       await Promise.all([
+        loadAccounts(),
+        loadProviderDescriptors(),
         loadMailbox('INBOX', 1, 20, true),
         initializeCategories(),
         refreshWorkspaceViews(),
@@ -284,18 +367,31 @@ export const useMailStore = defineStore('mail', () => {
     try {
       let result: apiClient.PageResponse<MailboxItem>
       if (aiEnabled.value) {
+        const accountFilter = activeAccountId.value
         if (labelOrView in SMART_VIEW_MAP) {
-          result = await apiClient.listWorkspaceMailItems(
-            SMART_VIEW_MAP[labelOrView], undefined, undefined, requestedPage, requestedPageSize
-          )
+          result = accountFilter !== null
+            ? await apiClient.listWorkspaceMailItems(
+              SMART_VIEW_MAP[labelOrView], undefined, undefined, requestedPage, requestedPageSize, accountFilter
+            )
+            : await apiClient.listWorkspaceMailItems(
+              SMART_VIEW_MAP[labelOrView], undefined, undefined, requestedPage, requestedPageSize
+            )
         } else if (/^\d+$/.test(labelOrView)) {
-          result = await apiClient.listWorkspaceMailItems(
-            'all', Number(labelOrView), undefined, requestedPage, requestedPageSize
-          )
+          result = accountFilter !== null
+            ? await apiClient.listWorkspaceMailItems(
+              'all', Number(labelOrView), undefined, requestedPage, requestedPageSize, accountFilter
+            )
+            : await apiClient.listWorkspaceMailItems(
+              'all', Number(labelOrView), undefined, requestedPage, requestedPageSize
+            )
         } else {
-          result = await apiClient.listWorkspaceMailItems(
-            labelOrView.toLowerCase(), undefined, undefined, requestedPage, requestedPageSize
-          )
+          result = accountFilter !== null
+            ? await apiClient.listWorkspaceMailItems(
+              labelOrView.toLowerCase(), undefined, undefined, requestedPage, requestedPageSize, accountFilter
+            )
+            : await apiClient.listWorkspaceMailItems(
+              labelOrView.toLowerCase(), undefined, undefined, requestedPage, requestedPageSize
+            )
         }
       } else {
         const target = labelOrView in SMART_VIEW_MAP ? 'INBOX' : labelOrView
@@ -324,8 +420,10 @@ export const useMailStore = defineStore('mail', () => {
     selectedItemIds.value = []
     try {
       const result = aiEnabled.value
-        ? await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, pageSize.value)
-        : await apiClient.searchMailbox({ starred: true, page: requestedPage, pageSize: pageSize.value })
+        ? (activeAccountId.value !== null
+          ? await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, pageSize.value, activeAccountId.value)
+          : await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, pageSize.value))
+        : await apiClient.searchMailbox({ starred: true, accountId: activeAccountId.value ?? undefined, page: requestedPage, pageSize: pageSize.value })
       mailboxItems.value = result.records
       total.value = result.total
       page.value = result.page
@@ -383,6 +481,7 @@ export const useMailStore = defineStore('mail', () => {
         read: params.read,
         dateFrom: params.dateFrom,
         dateTo: params.dateTo,
+        accountId: params.accountId ?? (activeAccountId.value ?? undefined),
         page: requestedPage,
         pageSize: pageSize.value
       })
@@ -780,6 +879,47 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
+  const selectAccount = async (accountId: number | null): Promise<void> => {
+    activeAccountId.value = accountId
+    await refreshCurrent()
+    void loadAccounts()
+  }
+
+  const provisionSmartMailAccount = async (payload: ProvisionSmartMailPayload): Promise<MailAccount> => {
+    const created = await apiClient.provisionSmartMailAccount(payload)
+    await loadAccounts()
+    await refreshCurrent()
+    return created
+  }
+
+  const setDefaultAccount = async (accountId: number): Promise<void> => {
+    await apiClient.setDefaultMailAccount(accountId)
+    await loadAccounts()
+  }
+
+  const disconnectAccount = async (
+    accountId: number,
+    purgeData: boolean = false
+  ): Promise<DisconnectAccountResponse> => {
+    const res = await apiClient.disconnectMailAccount(accountId, purgeData)
+    if (purgeData && activeAccountId.value === accountId) {
+      activeAccountId.value = null
+    }
+    mailDetailCache.value.clear()
+    workspaceDetailCache.value.clear()
+    await loadAccounts()
+    await refreshCurrent()
+    void refreshUnreadCounts()
+    return res
+  }
+
+  const syncAccount = async (accountId: number): Promise<SyncAccountResponse> => {
+    const res = await apiClient.syncMailAccount(accountId)
+    await loadAccounts()
+    await refreshCurrent()
+    return res
+  }
+
   const updateUsername = async (username: string): Promise<void> => {
     const profile = await apiClient.updateUserProfile(username)
     user.value = {
@@ -852,6 +992,14 @@ export const useMailStore = defineStore('mail', () => {
     userSettings,
     aiEnabled,
     agentHealth,
+    accounts,
+    accountsLoaded,
+    providerDescriptors,
+    activeAccountId,
+    activeAccounts,
+    defaultAccount,
+    mailDomain,
+    selfProvisionEnabled,
     currentLabel,
     labels,
     workspaceViews,
@@ -916,6 +1064,13 @@ export const useMailStore = defineStore('mail', () => {
     briefingLoading,
     generateDailyBriefing,
     updateUsername,
+    loadAccounts,
+    loadProviderDescriptors,
+    selectAccount,
+    provisionSmartMailAccount,
+    setDefaultAccount,
+    disconnectAccount,
+    syncAccount,
     getMailById,
     markAsRead,
     toggleStar,

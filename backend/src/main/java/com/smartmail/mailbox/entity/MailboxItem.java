@@ -11,7 +11,13 @@ public class MailboxItem {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long userId;
+    private Long accountId;
     private Long mailId;
+    private String providerMessageId;
+    private String providerFolderId;
+    private String providerLabelIds;
+    private String remoteVersion;
+    private String syncStatus;
     private String folder;
     private String originalFolder;
     private Boolean readFlag;
@@ -25,8 +31,20 @@ public class MailboxItem {
     public void setId(Long id) { this.id = id; }
     public Long getUserId() { return userId; }
     public void setUserId(Long userId) { this.userId = userId; }
+    public Long getAccountId() { return accountId; }
+    public void setAccountId(Long accountId) { this.accountId = accountId; }
     public Long getMailId() { return mailId; }
     public void setMailId(Long mailId) { this.mailId = mailId; }
+    public String getProviderMessageId() { return providerMessageId; }
+    public void setProviderMessageId(String providerMessageId) { this.providerMessageId = providerMessageId; }
+    public String getProviderFolderId() { return providerFolderId; }
+    public void setProviderFolderId(String providerFolderId) { this.providerFolderId = providerFolderId; }
+    public String getProviderLabelIds() { return providerLabelIds; }
+    public void setProviderLabelIds(String providerLabelIds) { this.providerLabelIds = providerLabelIds; }
+    public String getRemoteVersion() { return remoteVersion; }
+    public void setRemoteVersion(String remoteVersion) { this.remoteVersion = remoteVersion; }
+    public String getSyncStatus() { return syncStatus; }
+    public void setSyncStatus(String syncStatus) { this.syncStatus = syncStatus; }
     public String getFolder() { return folder; }
     public void setFolder(String folder) { this.folder = folder; }
     public String getOriginalFolder() { return originalFolder; }

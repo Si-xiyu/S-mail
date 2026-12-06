@@ -1,4 +1,5 @@
-import axios, { AxiosError } from 'axios'
+import type { AxiosError } from 'axios'
+import { createAxiosInstance, HttpTransport, type ApiTransport } from './transport'
 import type {
   AdvancedSearchParams,
   AgentActionExecuteResponse,
@@ -11,6 +12,8 @@ import type {
   AiRewriteResponse,
   Category,
   DailyBriefingResponse,
+  DisconnectAccountResponse,
+  MailAccount,
   MailDetail,
   MailboxItem,
   MailSendResponse,
@@ -18,8 +21,11 @@ import type {
   PendingAttachment,
   PreSendCheckPayload,
   PreSendCheckResponse,
+  ProviderDescriptor,
+  ProvisionSmartMailPayload,
   ReanalyzeRecentResponse,
   SendMailPayload,
+  SyncAccountResponse,
   TestLlmPayload,
   TestLlmResponse,
   ThreadMessage,
@@ -41,10 +47,8 @@ export class ApiError extends Error {
   }
 }
 
-const http = axios.create({
-  baseURL: '/api/v1',
-  timeout: 15000
-})
+const http = createAxiosInstance()
+export const transport: ApiTransport = new HttpTransport(http)
 
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem('smartmail_token')
@@ -189,13 +193,64 @@ export async function reanalyzeRecentMails(limit: number = 10): Promise<Reanalyz
   return data.data
 }
 
+// ============ 邮箱账户 & Provider API ============
+export async function getMailAccounts(): Promise<MailAccount[]> {
+  const data = await transport.get<ApiResponse<MailAccount[]>>('/accounts')
+  if (data.code !== 0) {
+    throw new Error(data.message || '获取邮箱账户列表失败')
+  }
+  return data.data || []
+}
+
+export async function getProviderDescriptors(): Promise<ProviderDescriptor[]> {
+  const data = await transport.get<ApiResponse<ProviderDescriptor[]>>('/accounts/providers')
+  if (data.code !== 0) {
+    throw new Error(data.message || '获取邮箱服务商信息失败')
+  }
+  return data.data || []
+}
+
+export async function provisionSmartMailAccount(payload: ProvisionSmartMailPayload): Promise<MailAccount> {
+  const data = await transport.post<ApiResponse<MailAccount>>('/accounts/smartmail/provision', payload)
+  if (data.code !== 0) {
+    throw new Error(data.message || '开通自有邮箱失败')
+  }
+  return data.data
+}
+
+export async function setDefaultMailAccount(accountId: number): Promise<MailAccount> {
+  const data = await transport.put<ApiResponse<MailAccount>>(`/accounts/${accountId}/default`)
+  if (data.code !== 0) {
+    throw new Error(data.message || '设置默认发件邮箱失败')
+  }
+  return data.data
+}
+
+export async function disconnectMailAccount(accountId: number, purgeData: boolean = false): Promise<DisconnectAccountResponse> {
+  const data = await transport.delete<ApiResponse<DisconnectAccountResponse>>(`/accounts/${accountId}`, {
+    params: { purgeData }
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '解绑邮箱失败')
+  }
+  return data.data
+}
+
+export async function syncMailAccount(accountId: number): Promise<SyncAccountResponse> {
+  const data = await transport.post<ApiResponse<SyncAccountResponse>>(`/accounts/${accountId}/sync`)
+  if (data.code !== 0) {
+    throw new Error(data.message || '同步邮箱失败')
+  }
+  return data.data
+}
+
 // ============ 基础邮箱 & Workspace API ============
 export async function listMailbox(
   folder: string = 'INBOX',
   page: number = 1,
   pageSize: number = 20
 ): Promise<PageResponse<MailboxItem>> {
-  const { data } = await http.get<ApiResponse<PageResponse<MailboxItem>>>('/mailbox', {
+  const data = await transport.get<ApiResponse<PageResponse<MailboxItem>>>('/mailbox', {
     params: { folder, page, pageSize }
   })
   if (data.code !== 0) {
@@ -207,8 +262,10 @@ export async function listMailbox(
   }
 }
 
-export async function getWorkspaceViews(): Promise<WorkspaceViewResponse> {
-  const { data } = await http.get<ApiResponse<WorkspaceViewResponse>>('/workspace/views')
+export async function getWorkspaceViews(accountId?: number | null): Promise<WorkspaceViewResponse> {
+  const data = await transport.get<ApiResponse<WorkspaceViewResponse>>('/workspace/views', {
+    params: accountId ? { accountId } : undefined
+  })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
@@ -220,10 +277,18 @@ export async function listWorkspaceMailItems(
   categoryId?: number,
   keyword?: string,
   page: number = 1,
-  pageSize: number = 20
+  pageSize: number = 20,
+  accountId?: number | null
 ): Promise<PageResponse<MailboxItem>> {
-  const { data } = await http.get<ApiResponse<PageResponse<MailboxItem & { summaryPreview?: string }>>>('/workspace/mail-items', {
-    params: { view, categoryId, keyword: keyword || undefined, page, pageSize }
+  const data = await transport.get<ApiResponse<PageResponse<MailboxItem & { summaryPreview?: string }>>>('/workspace/mail-items', {
+    params: {
+      view,
+      categoryId,
+      keyword: keyword || undefined,
+      accountId: accountId ?? undefined,
+      page,
+      pageSize
+    }
   })
   if (data.code !== 0) {
     throw new Error(data.message)
@@ -355,6 +420,7 @@ export async function searchMailbox(
       read: query.read,
       dateFrom: query.dateFrom || undefined,
       dateTo: query.dateTo || undefined,
+      accountId: query.accountId ?? undefined,
       page: query.page ?? 1,
       pageSize: query.pageSize ?? 20
     }

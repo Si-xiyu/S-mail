@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { ChevronDown, ChevronUp, Paperclip, RotateCcw, Send, Sparkles, X } from 'lucide-vue-next'
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
 import type {
@@ -18,6 +18,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const mailStore = useMailStore()
 
 const form = reactive({ to: '', cc: '', bcc: '', subject: '', content: '' })
+const selectedAccountId = ref<number | null>(null)
 const attachments = ref<PendingAttachment[]>([])
 const isMinimized = ref(false)
 const sending = ref(false)
@@ -100,9 +101,28 @@ const restoreDraft = () => {
   }
 }
 
+const hasNoSendableAccount = computed(
+  () => mailStore.accountsLoaded && mailStore.activeAccounts.length === 0
+)
+
+const syncDefaultSender = () => {
+  const active = mailStore.activeAccounts
+  if (!active.length) {
+    selectedAccountId.value = null
+    return
+  }
+  if (!selectedAccountId.value || !active.some(a => a.id === selectedAccountId.value)) {
+    selectedAccountId.value = mailStore.defaultAccount?.id ?? active[0].id
+  }
+}
+
 watch(() => props.modelValue, open => {
-  if (open) restoreDraft()
+  if (open) {
+    restoreDraft()
+    syncDefaultSender()
+  }
 })
+watch(() => mailStore.activeAccounts, syncDefaultSender, { immediate: true })
 watch(form, saveDraft, { deep: true })
 watch(attachments, saveDraft, { deep: true })
 
@@ -250,7 +270,8 @@ const executeSend = async () => {
       subject: form.subject.trim(),
       contentText: htmlMode.value ? plainText : form.content,
       contentHtml: htmlMode.value ? form.content : undefined,
-      pendingAttachmentIds: attachments.value.map(item => item.pendingAttachmentId)
+      pendingAttachmentIds: attachments.value.map(item => item.pendingAttachmentId),
+      accountId: selectedAccountId.value ?? undefined
     })
     if (result.delivery.failed.length) {
       ElMessage.warning(`邮件已发送，但以下地址投递失败：${result.delivery.failed.join(', ')}`)
@@ -341,6 +362,18 @@ const discardDraft = async () => {
         </div>
       </header>
       <div v-if="!isMinimized" class="compose-body">
+        <div v-if="mailStore.activeAccounts.length > 0" class="from-row">
+          <span class="from-label">发件人</span>
+          <select v-model="selectedAccountId" class="from-select" aria-label="发件账户">
+            <option v-for="acc in mailStore.activeAccounts" :key="acc.id" :value="acc.id">
+              {{ acc.displayName ? `${acc.displayName} <${acc.emailAddress}>` : acc.emailAddress }}
+              {{ acc.isDefault ? '（默认）' : '' }}
+            </option>
+          </select>
+        </div>
+        <div v-else-if="hasNoSendableAccount" class="no-account-hint">
+          当前没有可用的活跃发件邮箱，请先在设置中开通或重新授权邮箱账户。
+        </div>
         <input v-model="form.to" class="field" placeholder="收件人，多个地址用逗号分隔" />
         <input v-model="form.cc" class="field" placeholder="抄送" />
         <input v-model="form.bcc" class="field" placeholder="密送" />
@@ -464,7 +497,7 @@ const discardDraft = async () => {
         </div>
 
         <footer class="compose-footer">
-          <button type="button" class="send-btn" :disabled="sending || checking || uploading" @click="handleSend">
+          <button type="button" class="send-btn" :disabled="sending || checking || uploading || hasNoSendableAccount" @click="handleSend">
             <Send :size="13" />
             <span>{{ checking ? '检查中…' : sending ? '发送中…' : '发送' }}</span>
           </button>
@@ -870,5 +903,40 @@ const discardDraft = async () => {
 
 .discard-btn {
   margin-left: auto;
+}
+
+.from-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.from-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.from-select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  outline: none;
+}
+
+.no-account-hint {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border-bottom: 1px solid var(--warning-border);
 }
 </style>

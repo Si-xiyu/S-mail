@@ -8,6 +8,8 @@ import {
   Flame,
   HelpCircle,
   Inbox,
+  Layers,
+  Mail,
   Pencil,
   Plus,
   Send,
@@ -177,6 +179,34 @@ const handleDeleteLabel = async (label: Label) => {
     </div>
 
     <nav class="labels-section">
+      <!-- 多邮箱账户切换 -->
+      <div v-if="mailStore.accounts.length > 0" class="labels-group">
+        <div class="group-title">邮箱账户</div>
+        <button
+          type="button"
+          class="label-item account-switch-btn"
+          :class="{ active: mailStore.activeAccountId === null }"
+          @click="mailStore.selectAccount(null)"
+        >
+          <Layers :size="14" class="label-icon" />
+          <span class="label-name">全部邮箱</span>
+          <span v-if="mailStore.unreadCount > 0" class="label-count">{{ mailStore.unreadCount }}</span>
+        </button>
+        <button
+          v-for="acc in mailStore.accounts"
+          :key="acc.id"
+          type="button"
+          class="label-item account-switch-btn"
+          :class="{ active: mailStore.activeAccountId === acc.id }"
+          :title="acc.emailAddress"
+          @click="mailStore.selectAccount(acc.id)"
+        >
+          <Mail :size="14" class="label-icon" />
+          <span class="label-name">{{ acc.displayName || acc.emailAddress }}</span>
+          <span v-if="acc.unreadCount > 0" class="label-count">{{ acc.unreadCount }}</span>
+        </button>
+      </div>
+
       <!-- AI 智能视图（仅 AI Workspace 模式） -->
       <div v-if="mailStore.aiEnabled" class="labels-group">
         <div class="group-title">智能视图</div>

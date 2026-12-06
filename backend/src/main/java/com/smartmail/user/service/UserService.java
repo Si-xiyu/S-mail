@@ -1,5 +1,6 @@
 package com.smartmail.user.service;
 
+import com.smartmail.account.service.MailAccountService;
 import com.smartmail.category.service.CategoryService;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.security.UserContext;
@@ -21,9 +22,19 @@ public class UserService {
     private final UserSettingService settingService;
     private final CategoryService categoryService;
     private final PasswordEncoder passwordEncoder;
+    private final MailAccountService mailAccountService;
 
     public UserService(SysUserMapper userMapper, UserSettingService settingService, CategoryService categoryService) {
-        this(userMapper, settingService, categoryService, null);
+        this(userMapper, settingService, categoryService, null, null);
+    }
+
+    public UserService(
+            SysUserMapper userMapper,
+            UserSettingService settingService,
+            CategoryService categoryService,
+            PasswordEncoder passwordEncoder
+    ) {
+        this(userMapper, settingService, categoryService, passwordEncoder, null);
     }
 
     @Autowired
@@ -31,12 +42,14 @@ public class UserService {
             SysUserMapper userMapper,
             UserSettingService settingService,
             CategoryService categoryService,
-            PasswordEncoder passwordEncoder
+            PasswordEncoder passwordEncoder,
+            MailAccountService mailAccountService
     ) {
         this.userMapper = userMapper;
         this.settingService = settingService;
         this.categoryService = categoryService;
         this.passwordEncoder = passwordEncoder;
+        this.mailAccountService = mailAccountService;
     }
 
     public UserProfileResponse me() {
@@ -77,12 +90,17 @@ public class UserService {
     }
 
     private UserProfileResponse toProfile(SysUser user) {
+        String mailDomain = mailAccountService != null ? mailAccountService.getMailDomain() : "smartmail.local";
+        boolean selfProvisionEnabled = mailAccountService == null || mailAccountService.isSelfProvisionEnabled();
         return new UserProfileResponse(
                 user.getId(),
                 user.getEmail(),
                 user.getUsername(),
                 user.getStatus(),
-                settingService.toResponse(settingService.ensure(user.getId()))
+                settingService.toResponse(settingService.ensure(user.getId())),
+                user.getDefaultAccountId(),
+                mailDomain,
+                selfProvisionEnabled
         );
     }
 }

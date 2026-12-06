@@ -12,6 +12,7 @@ public class MailAiResult {
     private Long id;
     private Long mailId;
     private Long userId;
+    private Long accountId;
     private String resultType;
     private String resultJson;
     private String status;
@@ -24,6 +25,8 @@ public class MailAiResult {
     public void setMailId(Long mailId) { this.mailId = mailId; }
     public Long getUserId() { return userId; }
     public void setUserId(Long userId) { this.userId = userId; }
+    public Long getAccountId() { return accountId; }
+    public void setAccountId(Long accountId) { this.accountId = accountId; }
     public String getResultType() { return resultType; }
     public void setResultType(String resultType) { this.resultType = resultType; }
     public String getResultJson() { return resultJson; }

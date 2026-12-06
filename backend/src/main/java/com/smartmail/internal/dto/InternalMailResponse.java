@@ -12,6 +12,23 @@ public record InternalMailResponse(
         String contentText,
         String contentHtml,
         String priority,
-        List<String> recipients
+        List<String> recipients,
+        Long accountId,
+        String providerType
 ) {
+    public InternalMailResponse(
+            Long itemId,
+            Long mailId,
+            Long userId,
+            String folder,
+            String senderEmail,
+            String subject,
+            String contentText,
+            String contentHtml,
+            String priority,
+            List<String> recipients
+    ) {
+        this(itemId, mailId, userId, folder, senderEmail, subject, contentText, contentHtml,
+                priority, recipients, null, null);
+    }
 }

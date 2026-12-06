@@ -19,8 +19,8 @@ public class WorkspaceController {
     }
 
     @GetMapping("/views")
-    public ApiResponse<WorkspaceViewsResponse> views() {
-        return ApiResponse.ok(workspaceService.getViews());
+    public ApiResponse<WorkspaceViewsResponse> views(@RequestParam(required = false) Long accountId) {
+        return ApiResponse.ok(workspaceService.getViews(accountId));
     }
 
     @GetMapping("/mail-items")
@@ -28,10 +28,11 @@ public class WorkspaceController {
             @RequestParam(defaultValue = "inbox") String view,
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Long accountId,
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize
     ) {
-        return ApiResponse.ok(workspaceService.listMailItems(view, categoryId, keyword, page, pageSize));
+        return ApiResponse.ok(workspaceService.listMailItems(view, categoryId, keyword, accountId, page, pageSize));
     }
 
     @GetMapping("/mail-items/{itemId}")

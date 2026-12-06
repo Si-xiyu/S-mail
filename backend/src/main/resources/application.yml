@@ -14,6 +14,10 @@ spring:
   sql:
     init:
       mode: never
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
   servlet:
     multipart:
       max-file-size: 50MB
@@ -38,3 +42,8 @@ smartmail:
     timeout-seconds: 30
   storage:
     attachment-path: ${SMARTMAIL_STORAGE_PATH:./storage/attachments}
+  mail:
+    domain: ${SMARTMAIL_MAIL_DOMAIN:smartmail.local}
+    self-provision-enabled: ${SMARTMAIL_SELF_PROVISION_ENABLED:true}
+    invite-code: ${SMARTMAIL_MAIL_INVITE_CODE:}
+    max-accounts-per-user: ${SMARTMAIL_MAX_ACCOUNTS_PER_USER:10}

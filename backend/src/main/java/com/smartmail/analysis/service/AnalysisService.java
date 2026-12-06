@@ -105,10 +105,15 @@ public class AnalysisService {
     }
 
     public void createTask(Long itemId, Long mailId, Long userId) {
+        createTask(itemId, mailId, userId, null);
+    }
+
+    public void createTask(Long itemId, Long mailId, Long userId, Long accountId) {
         AiAnalysisTask task = new AiAnalysisTask();
         task.setItemId(itemId);
         task.setMailId(mailId);
         task.setUserId(userId);
+        task.setAccountId(accountId);
         task.setTaskType("FULL_ANALYSIS");
         task.setStatus("PENDING");
         task.setRetryCount(0);

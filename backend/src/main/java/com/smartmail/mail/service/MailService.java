@@ -1,6 +1,8 @@
 package com.smartmail.mail.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.smartmail.account.entity.MailAccount;
+import com.smartmail.account.service.MailAccountService;
 import com.smartmail.ai.mapper.MailAiResultMapper;
 import com.smartmail.analysis.service.AnalysisService;
 import com.smartmail.attachment.service.AttachmentService;
@@ -18,6 +20,10 @@ import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mail.mapper.MailRecipientMapper;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.provider.MailProvider;
+import com.smartmail.provider.MailProviderRegistry;
+import com.smartmail.provider.model.MailDraft;
+import com.smartmail.provider.model.SendResult;
 import com.smartmail.user.entity.SysUser;
 import com.smartmail.user.mapper.SysUserMapper;
 import com.smartmail.user.service.UserSettingService;
@@ -48,6 +54,8 @@ public class MailService {
     private final AnalysisService analysisService;
     private final UserSettingService userSettingService;
     private final CategoryService categoryService;
+    private final MailAccountService mailAccountService;
+    private final MailProviderRegistry providerRegistry;
     private final boolean aiEnabled;
 
     public MailService(
@@ -60,7 +68,23 @@ public class MailService {
             AnalysisService analysisService
     ) {
         this(mailMapper, recipientMapper, mailboxMapper, userMapper, aiResultMapper,
-                attachmentService, analysisService, null, null, true);
+                attachmentService, analysisService, null, null, null, null, true);
+    }
+
+    public MailService(
+            MailMessageMapper mailMapper,
+            MailRecipientMapper recipientMapper,
+            MailboxItemMapper mailboxMapper,
+            SysUserMapper userMapper,
+            MailAiResultMapper aiResultMapper,
+            AttachmentService attachmentService,
+            AnalysisService analysisService,
+            UserSettingService userSettingService,
+            CategoryService categoryService,
+            boolean aiEnabled
+    ) {
+        this(mailMapper, recipientMapper, mailboxMapper, userMapper, aiResultMapper,
+                attachmentService, analysisService, userSettingService, categoryService, null, null, aiEnabled);
     }
 
     @Autowired
@@ -74,6 +98,8 @@ public class MailService {
             AnalysisService analysisService,
             UserSettingService userSettingService,
             CategoryService categoryService,
+            MailAccountService mailAccountService,
+            MailProviderRegistry providerRegistry,
             @Value("${smartmail.ai.enabled:true}") boolean aiEnabled
     ) {
         this.mailMapper = mailMapper;
@@ -85,6 +111,8 @@ public class MailService {
         this.analysisService = analysisService;
         this.userSettingService = userSettingService;
         this.categoryService = categoryService;
+        this.mailAccountService = mailAccountService;
+        this.providerRegistry = providerRegistry;
         this.aiEnabled = aiEnabled;
     }
 
@@ -93,6 +121,29 @@ public class MailService {
         CurrentUser sender = UserContext.get();
         if (sender == null) {
             throw new BusinessException(401, "请先登录");
+        }
+        if (mailAccountService != null && providerRegistry != null) {
+            MailAccount sendingAccount = mailAccountService.resolveSendingAccount(sender.id(), request.accountId());
+            MailProvider provider = providerRegistry.getRequired(sendingAccount.getProviderType());
+            SendResult sendResult = provider.sendMessage(
+                    mailAccountService.toAccountRef(sendingAccount),
+                    new MailDraft(
+                            request.to(),
+                            request.cc(),
+                            request.bcc(),
+                            request.subject(),
+                            request.contentText(),
+                            request.contentHtml(),
+                            request.pendingAttachmentIds(),
+                            request.parentMailId()
+                    )
+            );
+            return new MailSendResponse(
+                    sendResult.mailId(),
+                    sendResult.messageNo(),
+                    sendResult.deliveredRecipients(),
+                    sendResult.failedRecipients()
+            );
         }
         LocalDateTime now = LocalDateTime.now();
         MailMessage message = new MailMessage();

@@ -1,14 +1,19 @@
 package com.smartmail.search.service;
 
+import com.smartmail.account.entity.MailAccount;
+import com.smartmail.account.mapper.MailAccountMapper;
+import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.response.PageResponse;
 import com.smartmail.common.security.UserContext;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import com.smartmail.search.dto.SearchResultResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -17,14 +22,21 @@ import java.util.Map;
 public class SearchService {
 
     private final MailboxItemMapper mailboxItemMapper;
+    private final MailAccountMapper mailAccountMapper;
 
     public SearchService(MailboxItemMapper mailboxItemMapper) {
+        this(mailboxItemMapper, null);
+    }
+
+    @Autowired
+    public SearchService(MailboxItemMapper mailboxItemMapper, MailAccountMapper mailAccountMapper) {
         this.mailboxItemMapper = mailboxItemMapper;
+        this.mailAccountMapper = mailAccountMapper;
     }
 
     public PageResponse<SearchResultResponse> search(
             String keyword, String folder, Long categoryId, Boolean starred, long page, long pageSize) {
-        return search(keyword, folder, categoryId, starred, null, null, null, null, page, pageSize);
+        return search(keyword, folder, categoryId, starred, null, null, null, null, null, page, pageSize);
     }
 
     public PageResponse<SearchResultResponse> search(
@@ -38,15 +50,34 @@ public class SearchService {
             LocalDate dateTo,
             long page,
             long pageSize) {
+        return search(keyword, folder, categoryId, starred, sender, read, dateFrom, dateTo, null, page, pageSize);
+    }
+
+    public PageResponse<SearchResultResponse> search(
+            String keyword,
+            String folder,
+            Long categoryId,
+            Boolean starred,
+            String sender,
+            Boolean read,
+            LocalDate dateFrom,
+            LocalDate dateTo,
+            Long accountId,
+            long page,
+            long pageSize) {
         Long userId = UserContext.requireUserId();
+        if (accountId != null && mailAccountMapper != null
+                && mailAccountMapper.findByIdAndUser(accountId, userId) == null) {
+            throw new BusinessException(404, "邮箱账户不存在或无权访问");
+        }
         String trimmedKeyword = keyword == null ? "" : keyword.trim();
         String normalizedFolder = normalizeFolder(folder);
         long safePage = Math.max(page, 1);
         long safeSize = Math.min(Math.max(pageSize, 1), 50);
         long offset = (safePage - 1) * safeSize;
 
-        boolean useLegacyQuery = sender == null && read == null && dateFrom == null && dateTo == null
-                && !trimmedKeyword.isEmpty();
+        boolean useLegacyQuery = accountId == null && sender == null && read == null
+                && dateFrom == null && dateTo == null && !trimmedKeyword.isEmpty();
 
         List<Map<String, Object>> rows;
         long total;
@@ -61,14 +92,26 @@ public class SearchService {
             String likeSender = sender == null || sender.isBlank() ? null : "%" + sender.trim() + "%";
             LocalDateTime fromDt = dateFrom == null ? null : dateFrom.atStartOfDay();
             LocalDateTime toDt = dateTo == null ? null : dateTo.plusDays(1).atStartOfDay();
-            rows = mailboxItemMapper.searchAdvanced(
-                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt, safeSize, offset);
-            total = mailboxItemMapper.countAdvanced(
-                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt);
+            if (accountId != null) {
+                rows = mailboxItemMapper.searchAdvancedByAccount(
+                        userId, accountId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt, safeSize, offset);
+                total = mailboxItemMapper.countAdvancedByAccount(
+                        userId, accountId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt);
+            } else {
+                rows = mailboxItemMapper.searchAdvanced(
+                        userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt, safeSize, offset);
+                total = mailboxItemMapper.countAdvanced(
+                        userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt);
+            }
         }
 
+        Map<Long, MailAccount> accountMap = loadAccountMap(userId);
         List<SearchResultResponse> records = new ArrayList<>();
         for (Map<String, Object> row : rows) {
+            Long rowAccountId = toLong(column(row, "ACCOUNT_ID"));
+            MailAccount acc = rowAccountId != null ? accountMap.get(rowAccountId) : null;
+            String accountEmail = acc != null ? acc.getEmailAddress() : null;
+            String providerType = acc != null ? acc.getProviderType() : (String) column(row, "PROVIDER_TYPE");
             records.add(new SearchResultResponse(
                     toLong(column(row, "ID")),
                     toLong(column(row, "MAIL_ID")),
@@ -80,10 +123,28 @@ public class SearchService {
                     toBoolean(column(row, "STAR_FLAG")),
                     (String) column(row, "PRIORITY"),
                     toBoolean(column(row, "HAS_ATTACHMENT")),
-                    toLocalDateTime(column(row, "RECEIVED_AT"))
+                    toLocalDateTime(column(row, "RECEIVED_AT")),
+                    rowAccountId,
+                    accountEmail,
+                    providerType
             ));
         }
         return new PageResponse<>(records, total, safePage, safeSize);
+    }
+
+    private Map<Long, MailAccount> loadAccountMap(Long userId) {
+        if (mailAccountMapper == null) {
+            return Map.of();
+        }
+        List<MailAccount> accounts = mailAccountMapper.listByUser(userId);
+        if (accounts == null || accounts.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, MailAccount> map = new HashMap<>();
+        for (MailAccount account : accounts) {
+            map.put(account.getId(), account);
+        }
+        return map;
     }
 
     private String normalizeFolder(String folder) {

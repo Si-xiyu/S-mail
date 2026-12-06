@@ -1,6 +1,8 @@
 package com.smartmail.internal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.smartmail.account.entity.MailAccount;
+import com.smartmail.account.mapper.MailAccountMapper;
 import com.smartmail.ai.entity.MailAiResult;
 import com.smartmail.ai.mapper.MailAiResultMapper;
 import com.smartmail.category.service.CategoryService;
@@ -16,11 +18,14 @@ import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mail.mapper.MailRecipientMapper;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -32,6 +37,7 @@ public class InternalToolService {
     private final MailboxItemMapper mailboxMapper;
     private final MailAiResultMapper aiResultMapper;
     private final CategoryService categoryService;
+    private final MailAccountMapper mailAccountMapper;
 
     public InternalToolService(
             MailMessageMapper mailMapper,
@@ -40,11 +46,41 @@ public class InternalToolService {
             MailAiResultMapper aiResultMapper,
             CategoryService categoryService
     ) {
+        this(mailMapper, recipientMapper, mailboxMapper, aiResultMapper, categoryService, null);
+    }
+
+    @Autowired
+    public InternalToolService(
+            MailMessageMapper mailMapper,
+            MailRecipientMapper recipientMapper,
+            MailboxItemMapper mailboxMapper,
+            MailAiResultMapper aiResultMapper,
+            CategoryService categoryService,
+            MailAccountMapper mailAccountMapper
+    ) {
         this.mailMapper = mailMapper;
         this.recipientMapper = recipientMapper;
         this.mailboxMapper = mailboxMapper;
         this.aiResultMapper = aiResultMapper;
         this.categoryService = categoryService;
+        this.mailAccountMapper = mailAccountMapper;
+    }
+
+    public List<Map<String, Object>> listAccounts(Long userId) {
+        if (mailAccountMapper == null) {
+            return List.of();
+        }
+        return mailAccountMapper.listByUser(userId).stream()
+                .map(acc -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("accountId", acc.getId());
+                    row.put("providerType", acc.getProviderType());
+                    row.put("emailAddress", acc.getEmailAddress());
+                    row.put("displayName", acc.getDisplayName());
+                    row.put("status", acc.getStatus());
+                    return row;
+                })
+                .toList();
     }
 
     public InternalMailResponse getMail(Long mailId, Long userId) {
@@ -67,7 +103,9 @@ public class InternalToolService {
                 mail.getContentText(),
                 mail.getContentHtml(),
                 item.getPriority(),
-                recipients
+                recipients,
+                item.getAccountId(),
+                mail.getProviderType()
         );
     }
 
@@ -88,15 +126,22 @@ public class InternalToolService {
                 mail.getContentText(),
                 mail.getContentHtml(),
                 item.getPriority(),
-                recipients
+                recipients,
+                item.getAccountId(),
+                mail.getProviderType()
         );
     }
 
     public List<InternalMailSearchResponse> search(Long userId, String keyword, String folder, long limit) {
+        return search(userId, keyword, folder, null, limit);
+    }
+
+    public List<InternalMailSearchResponse> search(Long userId, String keyword, String folder, Long accountId, long limit) {
         String normalizedFolder = folder == null || folder.isBlank() ? null : folder.trim().toUpperCase(Locale.ROOT);
         String needle = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         long safeLimit = Math.min(Math.max(limit, 1), 20);
         return mailboxMapper.listVisibleByUser(userId).stream()
+                .filter(item -> accountId == null || accountId.equals(item.getAccountId()))
                 .filter(item -> normalizedFolder == null || normalizedFolder.equals(item.getFolder()))
                 .filter(item -> matchesKeyword(item, needle))
                 .limit(safeLimit)
@@ -212,7 +257,8 @@ public class InternalToolService {
                 item.getPriority(),
                 item.getReadFlag(),
                 item.getStarFlag(),
-                item.getReceivedAt()
+                item.getReceivedAt(),
+                item.getAccountId()
         );
     }
 }

@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/internal/v1/tools")
@@ -52,16 +53,26 @@ public class InternalToolController {
         return ApiResponse.ok(internalToolService.getMailContext(itemId, userId));
     }
 
+    @GetMapping("/accounts")
+    public ApiResponse<List<Map<String, Object>>> listAccounts(
+            @RequestHeader("X-Internal-Token") String token,
+            @RequestParam Long userId
+    ) {
+        verify(token);
+        return ApiResponse.ok(internalToolService.listAccounts(userId));
+    }
+
     @GetMapping("/mail-search")
     public ApiResponse<List<InternalMailSearchResponse>> search(
             @RequestHeader("X-Internal-Token") String token,
             @RequestParam Long userId,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String folder,
+            @RequestParam(required = false) Long accountId,
             @RequestParam(defaultValue = "10") long limit
     ) {
         verify(token);
-        return ApiResponse.ok(internalToolService.search(userId, keyword, folder, limit));
+        return ApiResponse.ok(internalToolService.search(userId, keyword, folder, accountId, limit));
     }
 
     @PostMapping("/mails/{mailId}/priority")

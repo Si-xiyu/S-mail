@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useTheme } from '../composables/useTheme'
 import { useMailStore } from '../stores/mailStore'
-import type { TestLlmResponse } from '../types/mail'
+import type { MailAccount, TestLlmResponse } from '../types/mail'
 
 interface LlmPreset {
   id: string
@@ -38,7 +38,17 @@ const emit = defineEmits<{
 
 const mailStore = useMailStore()
 const { theme, setTheme } = useTheme()
-const activeTab = ref<'ai' | 'account' | 'sync'>('ai')
+const activeTab = ref<'ai' | 'mailboxes' | 'account' | 'sync'>('ai')
+
+// 邮箱账户管理状态
+const newPrefix = ref('')
+const newDisplayName = ref('')
+const newInviteCode = ref('')
+const provisioningAccount = ref(false)
+const accountBusyId = ref<number | null>(null)
+const disconnectTarget = ref<MailAccount | null>(null)
+const disconnectPurgeData = ref(false)
+const disconnecting = ref(false)
 
 // 自定义大模型配置
 const llmProvider = ref('DEEPSEEK')
@@ -75,6 +85,8 @@ watch(
       username.value = mailStore.user?.name || ''
       syncLlmFormFromStore()
       void mailStore.refreshAgentHealth()
+      void mailStore.loadAccounts()
+      void mailStore.loadProviderDescriptors()
     }
   },
   { immediate: true }
@@ -262,6 +274,82 @@ const submitPassword = async () => {
     savingPassword.value = false
   }
 }
+
+const handleProvisionAccount = async () => {
+  const prefix = newPrefix.value.trim().toLowerCase()
+  if (prefix.length < 2) {
+    ElMessage.warning('请输入至少 2 位字符的邮箱前缀')
+    return
+  }
+  provisioningAccount.value = true
+  try {
+    const created = await mailStore.provisionSmartMailAccount({
+      prefix,
+      displayName: newDisplayName.value.trim() || undefined,
+      inviteCode: newInviteCode.value.trim() || undefined
+    })
+    newPrefix.value = ''
+    newDisplayName.value = ''
+    newInviteCode.value = ''
+    ElMessage.success(`已开通邮箱：${created.emailAddress}`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '开通自有邮箱失败')
+  } finally {
+    provisioningAccount.value = false
+  }
+}
+
+const makeDefaultAccount = async (account: MailAccount) => {
+  accountBusyId.value = account.id
+  try {
+    await mailStore.setDefaultAccount(account.id)
+    ElMessage.success(`已将 ${account.emailAddress} 设为默认发件邮箱`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '设置默认邮箱失败')
+  } finally {
+    accountBusyId.value = null
+  }
+}
+
+const triggerAccountSync = async (account: MailAccount) => {
+  accountBusyId.value = account.id
+  try {
+    const res = await mailStore.syncAccount(account.id)
+    ElMessage.success(res.message || '邮箱同步完成')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '同步失败')
+  } finally {
+    accountBusyId.value = null
+  }
+}
+
+const startDisconnect = (account: MailAccount) => {
+  disconnectTarget.value = account
+  disconnectPurgeData.value = false
+}
+
+const cancelDisconnect = () => {
+  disconnectTarget.value = null
+  disconnectPurgeData.value = false
+}
+
+const confirmDisconnect = async () => {
+  if (!disconnectTarget.value) return
+  disconnecting.value = true
+  try {
+    const res = await mailStore.disconnectAccount(disconnectTarget.value.id, disconnectPurgeData.value)
+    ElMessage.success(
+      res.purgedData
+        ? `已解绑并彻底清除 ${res.purgedItemsCount} 条缓存邮件与 AI 记录`
+        : '已断开邮箱连接，已同步历史邮件保持只读可见'
+    )
+    cancelDisconnect()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '解绑失败')
+  } finally {
+    disconnecting.value = false
+  }
+}
 </script>
 
 <template>
@@ -273,6 +361,7 @@ const submitPassword = async () => {
   >
     <div class="tabs">
       <button type="button" :class="{ active: activeTab === 'ai' }" @click="activeTab = 'ai'">AI 插件配置</button>
+      <button type="button" :class="{ active: activeTab === 'mailboxes' }" @click="activeTab = 'mailboxes'">邮箱账户</button>
       <button type="button" :class="{ active: activeTab === 'account' }" @click="activeTab = 'account'">账户与安全</button>
       <button type="button" :class="{ active: activeTab === 'sync' }" @click="activeTab = 'sync'">邮件同步</button>
     </div>
@@ -416,6 +505,100 @@ const submitPassword = async () => {
           <span v-else class="warn">
             规则引擎降级模式 (RULES · 未配置 API Key)
           </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 邮箱账户管理 -->
+    <section v-if="activeTab === 'mailboxes'" class="settings-section">
+      <div class="mailbox-list">
+        <div v-if="mailStore.accounts.length === 0" class="empty-accounts">
+          当前尚未绑定任何邮箱账户，可在下方一键开通 SmartMail 自有邮箱。
+        </div>
+        <div v-for="acc in mailStore.accounts" :key="acc.id" class="mailbox-row">
+          <div class="mailbox-info">
+            <div class="mailbox-title-row">
+              <strong>{{ acc.emailAddress }}</strong>
+              <span class="provider-badge">{{ acc.providerType }}</span>
+              <span v-if="acc.isDefault" class="default-badge">默认发件</span>
+              <span v-if="acc.status !== 'ACTIVE'" class="status-badge disconnected">{{ acc.status }}</span>
+            </div>
+            <small>
+              {{ acc.displayName || '未命名邮箱' }} · 未读 {{ acc.unreadCount }}
+              <template v-if="acc.lastSyncedAt"> · 上次同步 {{ new Date(acc.lastSyncedAt).toLocaleString() }}</template>
+            </small>
+          </div>
+          <div class="mailbox-actions">
+            <button
+              v-if="acc.status === 'ACTIVE' && !acc.isDefault"
+              type="button"
+              class="ghost-btn"
+              :disabled="accountBusyId === acc.id"
+              @click="makeDefaultAccount(acc)"
+            >
+              设为默认
+            </button>
+            <button
+              v-if="acc.status === 'ACTIVE'"
+              type="button"
+              class="ghost-btn"
+              :disabled="accountBusyId === acc.id"
+              @click="triggerAccountSync(acc)"
+            >
+              同步
+            </button>
+            <button
+              type="button"
+              class="danger-btn"
+              :disabled="accountBusyId === acc.id"
+              @click="startDisconnect(acc)"
+            >
+              {{ acc.status === 'DISCONNECTED' ? '清理记录' : '解绑' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 两段式安全解绑确认面板 -->
+      <div v-if="disconnectTarget" class="disconnect-confirm-card">
+        <strong>确认解绑 {{ disconnectTarget.emailAddress }}？</strong>
+        <small>
+          默认仅断开连接（立即清除凭据、停止同步与发信，已同步历史邮件保留只读可见）。
+        </small>
+        <label class="purge-checkbox">
+          <input v-model="disconnectPurgeData" type="checkbox" />
+          <span>同时彻底清除该账户的本地缓存邮件与 AI 记录（Zero 模式）</span>
+        </label>
+        <div class="llm-actions">
+          <button type="button" class="danger-btn" :disabled="disconnecting" @click="confirmDisconnect">
+            {{ disconnecting ? '处理中…' : '确认解绑' }}
+          </button>
+          <button type="button" class="ghost-btn" :disabled="disconnecting" @click="cancelDisconnect">
+            取消
+          </button>
+        </div>
+      </div>
+
+      <hr class="divider" />
+
+      <div class="llm-config-card">
+        <div class="llm-header">
+          <div>
+            <strong>开通新的 SmartMail 自有邮箱（@{{ mailStore.mailDomain }}）</strong>
+            <small>同一应用账号下可添加多个自有邮箱；Gmail / QQ 外部邮箱将于 Phase 2–3 接入</small>
+          </div>
+        </div>
+        <div class="inline-form">
+          <input v-model="newPrefix" placeholder="邮箱前缀（如 work）" />
+          <input v-model="newDisplayName" placeholder="显示名称（选填）" />
+          <input v-model="newInviteCode" placeholder="邀请码（未配置可留空）" />
+          <button
+            type="button"
+            :disabled="provisioningAccount || !mailStore.selfProvisionEnabled"
+            @click="handleProvisionAccount"
+          >
+            {{ provisioningAccount ? '开通中…' : '开通邮箱' }}
+          </button>
         </div>
       </div>
     </section>
@@ -803,5 +986,106 @@ h4 {
   margin: 0;
   font-size: 14px;
   color: var(--text-primary);
+}
+
+.mailbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.empty-accounts {
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 12px;
+  border: 1px dashed var(--border-default);
+  border-radius: 8px;
+  text-align: center;
+}
+
+.mailbox-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+
+.mailbox-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mailbox-info small {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.mailbox-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.provider-badge,
+.default-badge,
+.status-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.provider-badge {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+
+.default-badge {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.status-badge.disconnected {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.mailbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.disconnect-confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  border-radius: 10px;
+}
+
+.disconnect-confirm-card small {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.purge-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--danger-text);
+  cursor: pointer;
 }
 </style>

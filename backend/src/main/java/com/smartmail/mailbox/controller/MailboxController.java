@@ -76,11 +76,12 @@ public class MailboxController {
             @RequestParam(required = false) Boolean read,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
+            @RequestParam(required = false) Long accountId,
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize
     ) {
         return ApiResponse.ok(searchService.search(
-                keyword, folder, categoryId, starred, sender, read, dateFrom, dateTo, page, pageSize));
+                keyword, folder, categoryId, starred, sender, read, dateFrom, dateTo, accountId, page, pageSize));
     }
 
     @PatchMapping("/items/{itemId}/category")

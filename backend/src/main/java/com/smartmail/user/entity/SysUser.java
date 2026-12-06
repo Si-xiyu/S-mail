@@ -13,6 +13,7 @@ public class SysUser {
     private String email;
     private String username;
     private String passwordHash;
+    private Long defaultAccountId;
     private String status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -25,6 +26,8 @@ public class SysUser {
     public void setUsername(String username) { this.username = username; }
     public String getPasswordHash() { return passwordHash; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+    public Long getDefaultAccountId() { return defaultAccountId; }
+    public void setDefaultAccountId(Long defaultAccountId) { this.defaultAccountId = defaultAccountId; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public LocalDateTime getCreatedAt() { return createdAt; }
