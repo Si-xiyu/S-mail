@@ -27,6 +27,7 @@ CREATE TABLE user_setting (
     user_id BIGINT NOT NULL UNIQUE,
     ai_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     agent_auto_write_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    pre_send_check_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     llm_provider VARCHAR(40),
     llm_base_url VARCHAR(255),
     llm_model VARCHAR(128),

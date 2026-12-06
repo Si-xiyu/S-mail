@@ -127,6 +127,18 @@ const toggleAutoWrite = async (val: boolean) => {
   }
 }
 
+const togglePreSendCheck = async (val: boolean) => {
+  savingAi.value = true
+  try {
+    await mailStore.updateSettings({ preSendCheckEnabled: val })
+    ElMessage.success(val ? '已开启发送前 AI 静默检查' : '已关闭发送前 AI 静默检查')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '更新发信检查设置失败')
+  } finally {
+    savingAi.value = false
+  }
+}
+
 const testLlmConnection = async () => {
   if (!llmBaseUrl.value.trim() || !llmModel.value.trim()) {
     ElMessage.warning('请填写 Base URL 和模型名称')
@@ -287,6 +299,19 @@ const submitPassword = async () => {
           :checked="mailStore.userSettings.agentAutoWriteEnabled"
           :disabled="savingAi || !mailStore.userSettings.aiEnabled"
           @change="toggleAutoWrite(($event.target as HTMLInputElement).checked)"
+        />
+      </label>
+
+      <label class="setting-row">
+        <div>
+          <strong>发送前 AI 智能检查</strong>
+          <small>默认开启：发信时静默检查漏传附件、错别字或生硬措辞，仅发现问题时提醒</small>
+        </div>
+        <input
+          type="checkbox"
+          :checked="mailStore.userSettings.preSendCheckEnabled !== false"
+          :disabled="savingAi || !mailStore.userSettings.aiEnabled"
+          @change="togglePreSendCheck(($event.target as HTMLInputElement).checked)"
         />
       </label>
 

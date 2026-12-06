@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as apiClient from '../api/client'
@@ -80,11 +80,16 @@ describe('SettingsDialog', () => {
 
     expect(wrapper.text()).toContain('启用 AI Plugin 工作台')
     expect(wrapper.text()).toContain('Agent 自动执行写操作')
+    expect(wrapper.text()).toContain('发送前 AI 智能检查')
     expect(wrapper.text()).toContain('自定义大模型 API')
 
     const checkboxes = wrapper.findAll('input[type="checkbox"]')
-    expect(checkboxes.length).toBe(2)
+    expect(checkboxes.length).toBe(3)
+    await checkboxes[2].setValue(false)
+    await flushPromises()
+    expect(apiClient.updateUserSettings).toHaveBeenCalledWith({ preSendCheckEnabled: false })
     await checkboxes[0].setValue(false)
+    await flushPromises()
     expect(apiClient.updateUserSettings).toHaveBeenCalledWith({ aiEnabled: false })
   })
 

@@ -7,9 +7,22 @@ public record UserSettingResponse(
         String llmBaseUrl,
         String llmModel,
         Boolean hasApiKey,
-        String apiKeyMasked
+        String apiKeyMasked,
+        Boolean preSendCheckEnabled
 ) {
     public UserSettingResponse(Boolean aiEnabled, Boolean agentAutoWriteEnabled) {
-        this(aiEnabled, agentAutoWriteEnabled, null, null, null, false, null);
+        this(aiEnabled, agentAutoWriteEnabled, null, null, null, false, null, true);
+    }
+
+    public UserSettingResponse(
+            Boolean aiEnabled,
+            Boolean agentAutoWriteEnabled,
+            String llmProvider,
+            String llmBaseUrl,
+            String llmModel,
+            Boolean hasApiKey,
+            String apiKeyMasked
+    ) {
+        this(aiEnabled, agentAutoWriteEnabled, llmProvider, llmBaseUrl, llmModel, hasApiKey, apiKeyMasked, true);
     }
 }

@@ -7,10 +7,13 @@ import type {
   AgentPendingAction,
   AgentToolCall,
   MailDetail,
+  PreSendCheckResponse,
+  RewriteAction,
   ThreadMessage,
   WorkspaceMailDetail
 } from '../types/mail'
 import { sanitizeHtml } from '../utils/sanitizeHtml'
+import PreSendCheckModal from './PreSendCheckModal.vue'
 
 const props = defineProps<{ itemId?: number | null }>()
 const emit = defineEmits<{ close: []; openSettings: [] }>()
@@ -24,7 +27,22 @@ const replyMode = ref<'none' | 'reply' | 'forward'>('none')
 const replyTo = ref('')
 const replyContent = ref('')
 const sending = ref(false)
+const checkingReply = ref(false)
+const showReplyPolish = ref(false)
+const polishingReply = ref(false)
+const replyUndoBackup = ref<string | null>(null)
+const replyPreSendVisible = ref(false)
+const replyPreSendResult = ref<PreSendCheckResponse | null>(null)
 const labelSelectValue = ref('')
+
+const REPLY_REWRITE_OPTIONS: Array<{ value: RewriteAction; label: string }> = [
+  { value: 'FORMAL', label: '更正式' },
+  { value: 'CONCISE', label: '更简洁' },
+  { value: 'EXPAND', label: '扩写补充' },
+  { value: 'PROOFREAD', label: '语法纠错' },
+  { value: 'TRANSLATE_EN', label: '译为英文' },
+  { value: 'TRANSLATE_ZH', label: '译为中文' }
+]
 
 // AI 状态
 const retryingAnalysis = ref(false)
@@ -162,11 +180,41 @@ const retryAnalysis = async () => {
   }
 }
 
-const sendReply = async () => {
-  if (!detail.value || !replyTo.value.trim() || !replyContent.value.trim()) {
-    ElMessage.warning('请填写收件人和正文')
+const polishReplyContent = async (action: RewriteAction) => {
+  if (!replyContent.value.trim() || polishingReply.value) {
+    ElMessage.warning('请先输入需要润色的回复内容')
     return
   }
+  polishingReply.value = true
+  try {
+    const res = await apiClient.aiRewrite({
+      content: replyContent.value,
+      action,
+      subject: detail.value?.subject
+    })
+    replyUndoBackup.value = replyContent.value
+    replyContent.value = res.content
+    showReplyPolish.value = false
+    if (res.mode === 'rules-fallback' && res.fallbackReason) {
+      ElMessage.warning(`已用规则引擎润色（${res.fallbackReason}）`)
+    } else {
+      ElMessage.success('已完成 AI 润色（可点击撤销恢复）')
+    }
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : 'AI 润色失败')
+  } finally {
+    polishingReply.value = false
+  }
+}
+
+const undoReplyPolish = () => {
+  if (replyUndoBackup.value === null) return
+  replyContent.value = replyUndoBackup.value
+  replyUndoBackup.value = null
+}
+
+const executeSendReply = async () => {
+  if (!detail.value) return
   sending.value = true
   try {
     const isReply = replyMode.value === 'reply'
@@ -183,12 +231,61 @@ const sendReply = async () => {
     }
     replyMode.value = 'none'
     replyContent.value = ''
+    replyUndoBackup.value = null
+    showReplyPolish.value = false
     ElMessage.success(isReply ? '回复已发送' : '转发已发送')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '发送失败')
   } finally {
     sending.value = false
   }
+}
+
+const sendReply = async () => {
+  if (!detail.value || !replyTo.value.trim() || !replyContent.value.trim()) {
+    ElMessage.warning('请填写收件人和正文')
+    return
+  }
+  if (mailStore.aiEnabled && mailStore.userSettings.preSendCheckEnabled !== false) {
+    checkingReply.value = true
+    try {
+      const isReply = replyMode.value === 'reply'
+      const subject = isReply && !detail.value.subject.startsWith('Re:')
+        ? `Re: ${detail.value.subject}`
+        : isReply ? detail.value.subject : `Fwd: ${detail.value.subject}`
+      const check = await apiClient.aiPreSendCheck({
+        subject,
+        content: replyContent.value,
+        recipients: replyTo.value.split(',').map(v => v.trim()).filter(Boolean),
+        attachmentCount: 0
+      })
+      if (check.needsAttention && check.issues?.length) {
+        replyPreSendResult.value = check
+        replyPreSendVisible.value = true
+        return
+      }
+    } catch {
+      // 静默检查超时或失败时不阻塞回复发送
+    } finally {
+      checkingReply.value = false
+    }
+  }
+  await executeSendReply()
+}
+
+const applyReplySuggestion = () => {
+  if (!replyPreSendResult.value) return
+  if (replyPreSendResult.value.suggestedContent) {
+    replyUndoBackup.value = replyContent.value
+    replyContent.value = replyPreSendResult.value.suggestedContent
+  }
+  replyPreSendVisible.value = false
+  ElMessage.success('已采纳修改建议，请确认后发送')
+}
+
+const sendReplyAnyway = async () => {
+  replyPreSendVisible.value = false
+  await executeSendReply()
 }
 
 const toggleStar = async () => {
@@ -467,12 +564,46 @@ const cancelAction = (action: AgentPendingAction) => {
 
           <section v-if="replyMode !== 'none'" class="reply-panel">
             <input v-model="replyTo" placeholder="收件人，多个地址用逗号分隔" />
+            <div v-if="mailStore.aiEnabled" class="reply-polish-bar">
+              <button
+                type="button"
+                class="polish-toggle"
+                :disabled="polishingReply"
+                @click="showReplyPolish = !showReplyPolish"
+              >
+                {{ polishingReply ? '润色中…' : '✨ AI 润色' }}
+              </button>
+              <button v-if="replyUndoBackup !== null" type="button" class="polish-undo" @click="undoReplyPolish">
+                ↩ 撤销润色
+              </button>
+              <div v-if="showReplyPolish" class="polish-chips">
+                <button
+                  v-for="act in REPLY_REWRITE_OPTIONS"
+                  :key="act.value"
+                  type="button"
+                  :disabled="polishingReply"
+                  @click="polishReplyContent(act.value)"
+                >
+                  {{ act.label }}
+                </button>
+              </div>
+            </div>
             <textarea v-model="replyContent" :placeholder="replyMode === 'reply' ? '撰写回复' : '补充转发说明'"></textarea>
             <div>
-              <button type="button" :disabled="sending" @click="sendReply">{{ sending ? '发送中…' : '发送' }}</button>
+              <button type="button" :disabled="sending || checkingReply" @click="sendReply">
+                {{ checkingReply ? '检查中…' : sending ? '发送中…' : '发送' }}
+              </button>
               <button type="button" class="cancel" @click="replyMode = 'none'">取消</button>
             </div>
           </section>
+
+          <PreSendCheckModal
+            :visible="replyPreSendVisible"
+            :result="replyPreSendResult"
+            @apply="applyReplySuggestion"
+            @edit="replyPreSendVisible = false"
+            @send-anyway="sendReplyAnyway"
+          />
 
           <!-- 当前邮件 Agent 对话区 -->
           <section v-if="mailStore.aiEnabled" class="agent-box">
@@ -893,6 +1024,44 @@ h1 {
   color: #374151;
   background: #e5e7eb;
   margin-left: 8px;
+}
+
+.reply-polish-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.reply-polish-bar .polish-toggle {
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.reply-polish-bar .polish-undo {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.polish-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.polish-chips button {
+  background: #fff;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
 }
 
 .agent-box {

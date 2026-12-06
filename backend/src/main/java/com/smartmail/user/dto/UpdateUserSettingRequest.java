@@ -7,9 +7,22 @@ public record UpdateUserSettingRequest(
         String llmBaseUrl,
         String llmModel,
         String llmApiKey,
-        Boolean clearApiKey
+        Boolean clearApiKey,
+        Boolean preSendCheckEnabled
 ) {
     public UpdateUserSettingRequest(Boolean aiEnabled, Boolean agentAutoWriteEnabled) {
-        this(aiEnabled, agentAutoWriteEnabled, null, null, null, null, null);
+        this(aiEnabled, agentAutoWriteEnabled, null, null, null, null, null, null);
+    }
+
+    public UpdateUserSettingRequest(
+            Boolean aiEnabled,
+            Boolean agentAutoWriteEnabled,
+            String llmProvider,
+            String llmBaseUrl,
+            String llmModel,
+            String llmApiKey,
+            Boolean clearApiKey
+    ) {
+        this(aiEnabled, agentAutoWriteEnabled, llmProvider, llmBaseUrl, llmModel, llmApiKey, clearApiKey, null);
     }
 }

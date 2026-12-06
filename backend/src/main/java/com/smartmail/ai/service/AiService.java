@@ -15,11 +15,13 @@ import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
 public class AiService {
     private final RestTemplate restTemplate;
+    private final RestTemplate quickRestTemplate;
     private final String agentBaseUrl;
     private final boolean enabled;
     private final String pluginToken;
@@ -34,6 +36,10 @@ public class AiService {
         this.restTemplate = builder
                 .setConnectTimeout(Duration.ofSeconds(timeoutSeconds))
                 .setReadTimeout(Duration.ofSeconds(timeoutSeconds))
+                .build();
+        this.quickRestTemplate = builder
+                .setConnectTimeout(Duration.ofSeconds(3))
+                .setReadTimeout(Duration.ofSeconds(6))
                 .build();
         this.agentBaseUrl = agentBaseUrl.replaceAll("/+$", "");
         this.enabled = enabled;
@@ -195,6 +201,55 @@ public class AiService {
             result.put("execution", "NONE");
             result.put("message", "AI 助手服务暂不可用: " + ex.getMessage());
             return result;
+        }
+    }
+
+    public Map<String, Object> composeMail(Map<String, Object> request) {
+        return postPlugin("/plugin/v1/writing/compose", request, restTemplate, "AI 写作服务暂不可用");
+    }
+
+    public Map<String, Object> rewriteMail(Map<String, Object> request) {
+        return postPlugin("/plugin/v1/writing/rewrite", request, restTemplate, "AI 润色服务暂不可用");
+    }
+
+    public Map<String, Object> preSendCheck(Map<String, Object> request) {
+        if (!enabled) {
+            return Map.of("needsAttention", false, "issues", List.of(), "mode", "disabled");
+        }
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = quickRestTemplate.postForObject(
+                    agentBaseUrl + "/plugin/v1/writing/pre-send-check",
+                    new HttpEntity<>(request, pluginHeaders()),
+                    Map.class
+            );
+            return response != null ? response : Map.of("needsAttention", false, "issues", List.of(), "mode", "error-bypass");
+        } catch (RestClientException ex) {
+            return Map.of("needsAttention", false, "issues", List.of(), "mode", "error-bypass");
+        }
+    }
+
+    public Map<String, Object> dailyBriefing(Map<String, Object> request) {
+        return postPlugin("/plugin/v1/briefing/daily", request, restTemplate, "AI 简报服务暂不可用");
+    }
+
+    private Map<String, Object> postPlugin(String path, Map<String, Object> request, RestTemplate client, String errPrefix) {
+        if (!enabled) {
+            throw new BusinessException(400, "全局 AI 功能未开启");
+        }
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = client.postForObject(
+                    agentBaseUrl + path,
+                    new HttpEntity<>(request, pluginHeaders()),
+                    Map.class
+            );
+            if (response == null) {
+                throw new BusinessException(502, "Agent 返回为空");
+            }
+            return response;
+        } catch (RestClientException ex) {
+            throw new BusinessException(502, errPrefix + ": " + ex.getMessage());
         }
     }
 

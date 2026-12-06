@@ -19,15 +19,27 @@ from app.schemas.plugin import (
     PluginChatRequest,
     PluginChatResponse,
 )
+from app.schemas.writing import (
+    ComposeRequest,
+    ComposeResponse,
+    DailyBriefingRequest,
+    DailyBriefingResponse,
+    PreSendCheckRequest,
+    PreSendCheckResponse,
+    RewriteRequest,
+    RewriteResponse,
+)
 from app.services.agent_loop import SmartMailAgent
 from app.services.analysis_provider import RulesAnalysisProvider
 from app.services.tool_router import ToolRouter
+from app.services.writing_service import WritingAndBriefingService
 
 router = APIRouter()
 plugin_router = APIRouter(prefix="/plugin/v1/agent", tags=["agent-plugin"])
 agent = SmartMailAgent()
 analysis_provider = RulesAnalysisProvider()
 tool_router = ToolRouter()
+writing_service = WritingAndBriefingService()
 
 
 def verify_plugin_token(x_plugin_token: str | None = Header(default=None, alias="X-Plugin-Token")) -> None:
@@ -108,3 +120,43 @@ def chat(request: PluginChatRequest) -> PluginChatResponse:
 )
 def execute_action(request: ConfirmedActionExecuteRequest) -> ConfirmedActionExecuteResponse:
     return tool_router.execute_action(request)
+
+
+@router.post(
+    "/plugin/v1/writing/compose",
+    response_model=ComposeResponse,
+    tags=["plugin-writing"],
+    dependencies=[Depends(verify_plugin_token)],
+)
+def compose_mail(request: ComposeRequest) -> ComposeResponse:
+    return writing_service.compose(request)
+
+
+@router.post(
+    "/plugin/v1/writing/rewrite",
+    response_model=RewriteResponse,
+    tags=["plugin-writing"],
+    dependencies=[Depends(verify_plugin_token)],
+)
+def rewrite_mail(request: RewriteRequest) -> RewriteResponse:
+    return writing_service.rewrite(request)
+
+
+@router.post(
+    "/plugin/v1/writing/pre-send-check",
+    response_model=PreSendCheckResponse,
+    tags=["plugin-writing"],
+    dependencies=[Depends(verify_plugin_token)],
+)
+def pre_send_check(request: PreSendCheckRequest) -> PreSendCheckResponse:
+    return writing_service.pre_send_check(request)
+
+
+@router.post(
+    "/plugin/v1/briefing/daily",
+    response_model=DailyBriefingResponse,
+    tags=["plugin-briefing"],
+    dependencies=[Depends(verify_plugin_token)],
+)
+def daily_briefing(request: DailyBriefingRequest) -> DailyBriefingResponse:
+    return writing_service.daily_briefing(request)

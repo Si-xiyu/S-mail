@@ -2,6 +2,7 @@
 export interface UserSettings {
   aiEnabled: boolean
   agentAutoWriteEnabled: boolean
+  preSendCheckEnabled?: boolean
   llmProvider?: string | null
   llmBaseUrl?: string | null
   llmModel?: string | null
@@ -274,4 +275,85 @@ export interface WorkspaceViewResponse {
   views: WorkspaceView[]
   folders: WorkspaceView[]
   categories: Category[]
+}
+
+// ============ AI Writing, Pre-Send & Briefing ============
+export type WritingTone = 'FORMAL' | 'FRIENDLY' | 'CONCISE' | 'APOLOGY' | 'URGENT'
+export type WritingLanguage = 'ZH' | 'EN'
+export type RewriteAction = 'FORMAL' | 'CONCISE' | 'EXPAND' | 'PROOFREAD' | 'TRANSLATE_EN' | 'TRANSLATE_ZH'
+
+export interface AiComposePayload {
+  intent: string
+  tone: WritingTone
+  language: WritingLanguage
+  recipients?: string[]
+  context?: string
+}
+
+export interface AiComposeResponse {
+  subject: string
+  content: string
+  mode: string
+  provider: string
+  model: string
+  fallbackReason?: string | null
+}
+
+export interface AiRewritePayload {
+  content: string
+  action: RewriteAction
+  subject?: string
+}
+
+export interface AiRewriteResponse {
+  content: string
+  mode: string
+  provider: string
+  model: string
+  fallbackReason?: string | null
+}
+
+export interface PreSendIssue {
+  type: string
+  severity: 'HIGH' | 'MEDIUM' | 'LOW' | string
+  message: string
+  suggestion: string
+}
+
+export interface PreSendCheckPayload {
+  subject: string
+  content: string
+  recipients: string[]
+  attachmentCount: number
+}
+
+export interface PreSendCheckResponse {
+  needsAttention: boolean
+  issues: PreSendIssue[]
+  suggestedSubject?: string | null
+  suggestedContent?: string | null
+  mode: string
+  provider?: string
+  model?: string
+  fallbackReason?: string | null
+}
+
+export interface BriefingTodoItem {
+  title: string
+  deadline?: string | null
+  priority: string
+  mailItemId?: number | null
+  subject?: string | null
+}
+
+export interface DailyBriefingResponse {
+  overview: string
+  highlights: string[]
+  todos: BriefingTodoItem[]
+  mailCount: number
+  unreadCount: number
+  mode: string
+  provider: string
+  model: string
+  fallbackReason?: string | null
 }
