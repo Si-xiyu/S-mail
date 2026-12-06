@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { Bot, Sliders, Sparkles, X } from 'lucide-vue-next'
 import { ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
@@ -101,17 +102,23 @@ const openMail = (mailItemId?: number) => {
       <aside class="panel">
         <header class="header">
           <div>
-            <strong>✨ 全局 AI 邮箱助手</strong>
+            <strong class="header-title">
+              <Sparkles :size="15" /> 全局 AI 邮箱助手
+            </strong>
             <small>跨全邮箱检索并定位邮件上下文</small>
           </div>
-          <button type="button" class="close-btn" @click="emit('update:modelValue', false)">✕</button>
+          <button type="button" class="close-btn" @click="emit('update:modelValue', false)">
+            <X :size="15" />
+          </button>
         </header>
 
         <div class="engine-bar" :class="mailStore.agentHealth?.llmConfigured ? 'llm' : 'rules'">
-          <span v-if="mailStore.agentHealth?.llmConfigured">
-            🤖 当前模型：{{ mailStore.agentHealth.provider }} · {{ mailStore.agentHealth.model }}
+          <span v-if="mailStore.agentHealth?.llmConfigured" class="engine-label">
+            <Bot :size="13" /> 当前模型：{{ mailStore.agentHealth.provider }} · {{ mailStore.agentHealth.model }}
           </span>
-          <span v-else>⚙ 当前为规则检索模式（未配置个人 API Key）</span>
+          <span v-else class="engine-label">
+            <Sliders :size="13" /> 规则检索模式（未配置个人 API Key）
+          </span>
           <button type="button" class="engine-config-btn" @click="emit('openSettings'); emit('update:modelValue', false)">
             {{ mailStore.agentHealth?.llmConfigured ? '切换模型' : '去设置 API' }}
           </button>
@@ -127,9 +134,11 @@ const openMail = (mailItemId?: number) => {
               <p>{{ m.text }}</p>
               <div class="msg-meta">
                 <span v-if="m.source" class="source-tag">来源: {{ m.source }}</span>
-                <span v-if="m.mode === 'llm'" class="source-tag ok">🤖 {{ m.model || 'LLM' }}</span>
+                <span v-if="m.mode === 'llm'" class="source-tag ok">
+                  <Bot :size="11" /> {{ m.model || 'LLM' }}
+                </span>
                 <span v-else-if="m.mode === 'rules-fallback'" class="source-tag warn">
-                  ⚙ 规则降级{{ m.fallbackReason ? '：' + m.fallbackReason : '' }}
+                  <Sliders :size="11" /> 规则降级{{ m.fallbackReason ? '：' + m.fallbackReason : '' }}
                 </span>
               </div>
               <div v-if="m.matches && m.matches.length" class="citations">
@@ -148,7 +157,7 @@ const openMail = (mailItemId?: number) => {
               </div>
             </div>
           </div>
-          <div v-if="loading" class="thinking">正在检索并分析邮件…</div>
+          <div v-if="loading" class="thinking ai-pulse">正在检索并分析邮件…</div>
         </div>
 
         <footer class="footer">
@@ -171,16 +180,18 @@ const openMail = (mailItemId?: number) => {
   z-index: 400;
   display: flex;
   justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.25);
+  background: var(--overlay-backdrop);
 }
 
 .panel {
   width: min(460px, 95vw);
   height: 100%;
-  background: #fff;
+  background: var(--bg-surface);
+  color: var(--text-primary);
   display: flex;
   flex-direction: column;
-  box-shadow: -8px 0 30px rgba(15, 23, 42, 0.16);
+  box-shadow: var(--shadow-lg);
+  border-left: 1px solid var(--border-subtle);
 }
 
 .header {
@@ -188,20 +199,72 @@ const openMail = (mailItemId?: number) => {
   justify-content: space-between;
   align-items: center;
   padding: 14px 18px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.header-title svg {
+  color: var(--accent);
 }
 
 .header small {
   display: block;
-  color: #6b7280;
+  color: var(--text-muted);
   font-size: 12px;
+  margin-top: 2px;
 }
 
 .close-btn {
-  border: 1px solid #d1d5db;
-  background: #fff;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.engine-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 16px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.engine-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.engine-bar.llm {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
+.engine-bar.rules {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.engine-config-btn {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
   border-radius: 6px;
-  padding: 4px 10px;
+  padding: 2px 8px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -210,13 +273,13 @@ const openMail = (mailItemId?: number) => {
   flex-wrap: wrap;
   gap: 6px;
   padding: 10px 16px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .quick-prompts button {
-  border: 1px solid #ddd6fe;
-  background: #f5f3ff;
-  color: #5b21b6;
+  border: 1px solid var(--ai-border);
+  background: var(--ai-surface);
+  color: var(--accent-text);
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 12px;
@@ -238,13 +301,14 @@ const openMail = (mailItemId?: number) => {
 }
 
 .msg.user .bubble {
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
 }
 
 .msg.assistant .bubble {
-  background: #f3f4f6;
-  color: #111827;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
 }
 
 .bubble {
@@ -260,55 +324,27 @@ const openMail = (mailItemId?: number) => {
   white-space: pre-wrap;
 }
 
-.source-tag {
-  display: inline-block;
-  margin-top: 6px;
-  font-size: 11px;
-  color: #6b7280;
-}
-
-.engine-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 16px;
-  font-size: 12px;
-  border-bottom: 1px solid #f3f4f6;
-}
-
-.engine-bar.llm {
-  background: #ecfdf5;
-  color: #065f46;
-}
-
-.engine-bar.rules {
-  background: #fffbeb;
-  color: #92400e;
-}
-
-.engine-config-btn {
-  border: 1px solid currentColor;
-  background: transparent;
-  color: inherit;
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 11px;
-  cursor: pointer;
-}
-
 .msg-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
+.source-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .source-tag.ok {
-  color: #047857;
+  color: var(--success-text);
 }
 
 .source-tag.warn {
-  color: #b45309;
+  color: var(--warning-text);
 }
 
 .citations {
@@ -320,8 +356,9 @@ const openMail = (mailItemId?: number) => {
 
 .citation-card {
   text-align: left;
-  border: 1px solid #e5e7eb;
-  background: #fff;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   border-radius: 8px;
   padding: 8px 10px;
   cursor: pointer;
@@ -331,42 +368,45 @@ const openMail = (mailItemId?: number) => {
 }
 
 .citation-card:hover:not(:disabled) {
-  border-color: #6366f1;
+  border-color: var(--accent);
 }
 
 .citation-card small {
-  color: #6b7280;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
 .citation-card span {
-  color: #4b5563;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
 .thinking {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--accent-text);
 }
 
 .footer {
   display: flex;
   gap: 8px;
   padding: 12px 16px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .footer input {
   flex: 1;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 13px;
+  outline: none;
 }
 
 .footer button {
   border: 0;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   border-radius: 8px;
   padding: 8px 16px;

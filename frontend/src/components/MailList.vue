@@ -1,9 +1,28 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Inbox,
+  Mail,
+  MailOpen,
+  Paperclip,
+  RefreshCw,
+  Star,
+  Trash2,
+  X
+} from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { SMART_VIEW_IDS, useMailStore } from '../stores/mailStore'
 import type { MailboxItem } from '../types/mail'
+import { formatRelativeTimeZh, senderAvatarStyle } from '../utils/formatTime'
 import DailyBriefingCard from './DailyBriefingCard.vue'
+
+const props = defineProps<{
+  compact?: boolean
+  activeItemId?: number | null
+}>()
 
 const mailStore = useMailStore()
 const selectedItemId = ref<number | null>(null)
@@ -24,6 +43,7 @@ const allSelected = computed(() =>
 )
 
 const isChecked = (itemId: number) => mailStore.selectedItemIds.includes(itemId)
+const isRowSelected = (itemId: number) => (props.activeItemId ?? selectedItemId.value) === itemId
 
 const handleSelectMail = async (item: MailboxItem) => {
   selectedItemId.value = item.itemId
@@ -41,7 +61,24 @@ const handleToggleStar = async (item: MailboxItem) => {
   try {
     await mailStore.starMail(item.itemId, !item.starred)
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '更新星标失败')
+    ElMessage.error(error instanceof Error ? error.message : '更新星标状态失败')
+  }
+}
+
+const handleToggleRead = async (item: MailboxItem) => {
+  try {
+    await mailStore.markMailRead(item.itemId, !item.read)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '更新已读状态失败')
+  }
+}
+
+const handleQuickDelete = async (item: MailboxItem) => {
+  try {
+    await mailStore.deleteItem(item.itemId)
+    ElMessage.success(item.folder === 'TRASH' ? '已永久删除' : '已移至垃圾箱')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '删除失败')
   }
 }
 
@@ -73,22 +110,10 @@ const priorityLabel = (priority: string) => {
   const map: Record<string, string> = { URGENT: '紧急', HIGH: '高', NORMAL: '普通', LOW: '低' }
   return map[priority] || priority
 }
-
-const formatTime = (iso: string) => {
-  const timestamp = new Date(iso).getTime()
-  const diff = Date.now() - timestamp
-  const minutes = Math.max(0, Math.floor(diff / 60000))
-  const hours = Math.floor(diff / 3600000)
-  const days = Math.floor(diff / 86400000)
-  if (minutes < 60) return `${minutes}m ago`
-  if (hours < 24) return `${hours}h ago`
-  if (days < 7) return `${days}d ago`
-  return new Date(timestamp).toLocaleDateString()
-}
 </script>
 
 <template>
-  <div class="mail-list">
+  <div class="mail-list" :class="{ compact: props.compact }">
     <div class="list-header">
       <div class="header-left">
         <input
@@ -103,7 +128,9 @@ const formatTime = (iso: string) => {
           title="刷新"
           :disabled="mailStore.isLoading"
           @click="mailStore.refreshCurrent()"
-        >🔄</button>
+        >
+          <RefreshCw :size="15" :class="{ spinning: mailStore.isLoading }" />
+        </button>
 
         <div v-if="mailStore.selectedItemIds.length > 0" class="batch-bar">
           <span class="batch-count">已选 {{ mailStore.selectedItemIds.length }} 项</span>
@@ -115,15 +142,21 @@ const formatTime = (iso: string) => {
         </div>
 
         <span v-else-if="mailStore.hasActiveFilters" class="filter-chip">
-          筛选结果
-          <button type="button" @click="mailStore.clearSearch()">清除</button>
+          <span>筛选结果</span>
+          <button type="button" @click="mailStore.clearSearch()">
+            <X :size="12" />
+          </button>
         </span>
       </div>
 
       <div class="header-right">
         <span class="pagination">{{ rangeStart }}-{{ rangeEnd }} / {{ mailStore.total }}</span>
-        <button type="button" :disabled="!hasPrevious" @click="changePage(mailStore.page - 1)">‹</button>
-        <button type="button" :disabled="!hasNext" @click="changePage(mailStore.page + 1)">›</button>
+        <button type="button" :disabled="!hasPrevious" title="上一页" @click="changePage(mailStore.page - 1)">
+          <ChevronLeft :size="14" />
+        </button>
+        <button type="button" :disabled="!hasNext" title="下一页" @click="changePage(mailStore.page + 1)">
+          <ChevronRight :size="14" />
+        </button>
       </div>
     </div>
 
@@ -134,40 +167,86 @@ const formatTime = (iso: string) => {
 
     <DailyBriefingCard v-if="showBriefing" @select-mail="emit('selectMail', $event)" />
 
-    <div v-if="mailStore.isLoading" class="loading-state">正在加载…</div>
+    <div v-if="mailStore.isLoading" class="skeleton-list">
+      <div v-for="idx in 6" :key="idx" class="skeleton-row">
+        <div class="skeleton-avatar skeleton-shimmer" />
+        <div class="skeleton-lines">
+          <div class="skeleton-line short skeleton-shimmer" />
+          <div class="skeleton-line long skeleton-shimmer" />
+        </div>
+      </div>
+    </div>
+
     <div v-else class="list-container">
       <div
         v-for="item in items"
         :key="item.itemId"
         class="mail-row"
         :class="{
-          selected: selectedItemId === item.itemId,
-          unread: !item.read
+          selected: isRowSelected(item.itemId),
+          unread: !item.read,
+          compact: props.compact
         }"
         @click="handleSelectMail(item)"
       >
-        <div class="row-checkbox" @click.stop>
+        <div class="row-leading" @click.stop>
+          <span class="unread-dot" :class="{ visible: !item.read }" />
           <input
             type="checkbox"
             class="checkbox"
             :checked="isChecked(item.itemId)"
             @change="mailStore.toggleSelectItem(item.itemId)"
           />
-        </div>
-
-        <div class="row-star">
           <button
             class="star-btn"
             :class="{ starred: item.starred }"
+            title="标星"
             @click.stop="handleToggleStar(item)"
-          >⭐</button>
+          >
+            <Star :size="15" :fill="item.starred ? 'currentColor' : 'none'" />
+          </button>
         </div>
 
-        <div class="row-sender">
-          <span class="sender-name">{{ item.senderEmail }}</span>
+        <div
+          class="sender-avatar"
+          :style="{ backgroundColor: senderAvatarStyle(item.senderEmail).bg, color: senderAvatarStyle(item.senderEmail).fg }"
+        >
+          {{ senderAvatarStyle(item.senderEmail).letter }}
         </div>
 
-        <div class="row-main">
+        <div class="row-content">
+          <div class="top-meta">
+            <span class="sender-name">{{ item.senderEmail }}</span>
+            <div class="right-slot">
+              <span class="time-text">{{ formatRelativeTimeZh(item.receivedAt) }}</span>
+              <div class="row-actions" @click.stop>
+                <button
+                  type="button"
+                  :title="item.read ? '标为未读' : '标为已读'"
+                  @click="handleToggleRead(item)"
+                >
+                  <MailOpen v-if="item.read" :size="13" />
+                  <Mail v-else :size="13" />
+                </button>
+                <button
+                  type="button"
+                  title="标星"
+                  @click="handleToggleStar(item)"
+                >
+                  <Star :size="13" :fill="item.starred ? 'currentColor' : 'none'" />
+                </button>
+                <button
+                  type="button"
+                  class="danger"
+                  title="删除"
+                  @click="handleQuickDelete(item)"
+                >
+                  <Trash2 :size="13" />
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div class="subject-line">
             <span
               v-if="mailStore.aiEnabled && (item.priority === 'URGENT' || item.priority === 'HIGH')"
@@ -180,10 +259,12 @@ const formatTime = (iso: string) => {
               class="risk-badge"
               :class="item.riskLevel?.toLowerCase()"
               title="存在安全风险提示"
-            >⚠ 风险</span>
+            >
+              <AlertTriangle :size="11" /> 风险
+            </span>
 
             <span class="subject-text">{{ item.subject }}</span>
-            <span v-if="item.hasAttachment" class="attachment-icon">📎</span>
+            <Paperclip v-if="item.hasAttachment" :size="13" class="attachment-icon" />
 
             <span
               v-for="cat in (item.categories || []).slice(0, 2)"
@@ -198,16 +279,14 @@ const formatTime = (iso: string) => {
             <span class="preview-text">{{ item.summaryPreview || item.preview }}</span>
           </div>
         </div>
-
-        <div class="row-time">
-          <span class="time-text">{{ formatTime(item.receivedAt) }}</span>
-        </div>
       </div>
-    </div>
 
-    <div v-if="!mailStore.isLoading && items.length === 0" class="empty-state">
-      <div class="empty-icon">📭</div>
-      <p>当前视图暂无邮件</p>
+      <div v-if="items.length === 0" class="empty-state">
+        <div class="empty-icon">
+          <Inbox :size="36" :stroke-width="1.4" />
+        </div>
+        <p>当前视图暂无邮件</p>
+      </div>
     </div>
   </div>
 </template>
@@ -218,19 +297,25 @@ const formatTime = (iso: string) => {
   flex-direction: column;
   height: 100%;
   flex: 1;
-  background: white;
+  background: var(--bg-surface);
   min-width: 0;
+}
+
+.mail-list.compact {
+  flex: 0 0 400px;
+  width: 400px;
+  border-right: 1px solid var(--border-subtle);
 }
 
 .list-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 16px;
-  border-bottom: 1px solid #e5e7eb;
-  background: #fafbfc;
-  min-height: 46px;
-  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  min-height: 44px;
+  gap: 8px;
 }
 
 .header-left {
@@ -243,17 +328,22 @@ const formatTime = (iso: string) => {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .header-right button {
-  border: 1px solid #d1d5db;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-default);
   border-radius: 6px;
-  background: #fff;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   cursor: pointer;
-  padding: 2px 8px;
 }
 
 .header-right button:disabled {
@@ -262,67 +352,149 @@ const formatTime = (iso: string) => {
 }
 
 .checkbox {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   cursor: pointer;
+  accent-color: var(--accent);
 }
 
 .refresh-btn {
   border: 0;
   background: transparent;
-  font-size: 16px;
+  color: var(--text-secondary);
   cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border-radius: 6px;
+}
+
+.refresh-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.spinning {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .batch-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
 .batch-count {
   font-size: 12px;
-  color: #4f46e5;
+  color: var(--accent-text);
   font-weight: 600;
 }
 
-.batch-bar button,
-.filter-chip button {
-  border: 1px solid #d1d5db;
-  background: #fff;
+.batch-bar button {
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   border-radius: 6px;
   padding: 3px 8px;
   font-size: 12px;
   cursor: pointer;
 }
 
+.batch-bar button:hover {
+  background: var(--bg-hover);
+}
+
 .batch-bar button.danger {
-  color: #dc2626;
-  border-color: #fecaca;
+  color: var(--danger-text);
+  border-color: var(--danger-border);
 }
 
 .filter-chip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: 12px;
-  color: #4338ca;
-  background: #eef2ff;
-  padding: 3px 10px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 2px 9px;
   border-radius: 999px;
 }
 
-.loading-state,
-.error-state {
-  padding: 18px;
-  text-align: center;
-  color: #6b7280;
+.filter-chip button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
 }
 
 .error-state {
-  color: #b91c1c;
-  background: #fef2f2;
+  padding: 12px 16px;
+  text-align: center;
+  color: var(--danger-text);
+  background: var(--danger-bg);
+  font-size: 13px;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.error-state button {
+  border: 1px solid var(--danger-border);
+  background: var(--bg-surface);
+  color: var(--danger-text);
+  padding: 2px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.skeleton-list {
+  padding: 8px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px;
+}
+
+.skeleton-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+.skeleton-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.skeleton-line {
+  height: 11px;
+  border-radius: 6px;
+}
+
+.skeleton-line.short {
+  width: 38%;
+}
+
+.skeleton-line.long {
+  width: 82%;
 }
 
 .list-container {
@@ -334,64 +506,81 @@ const formatTime = (iso: string) => {
 
 .mail-row {
   display: flex;
-  align-items: center;
-  padding: 11px 16px;
-  border-bottom: 1px solid #f3f4f6;
+  align-items: flex-start;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border-subtle);
   cursor: pointer;
   gap: 10px;
+  transition: background-color 0.12s ease;
 }
 
 .mail-row:hover {
-  background: #f9fafb;
-}
-
-.mail-row.selected {
-  background: #eef2ff;
+  background: var(--bg-hover);
 }
 
 .mail-row.unread {
-  background: #f8faff;
+  background: var(--bg-unread);
+}
+
+.mail-row.selected {
+  background: var(--bg-selected);
 }
 
 .mail-row.unread .sender-name,
 .mail-row.unread .subject-text {
   font-weight: 600;
-  color: #111827;
+  color: var(--text-primary);
 }
 
-.row-checkbox,
-.row-star {
-  flex: 0 0 22px;
+.row-leading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  flex-shrink: 0;
+}
+
+.unread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.unread-dot.visible {
+  background: var(--accent);
 }
 
 .star-btn {
   background: none;
   border: none;
   cursor: pointer;
-  font-size: 15px;
-  opacity: 0.28;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
   padding: 0;
+  opacity: 0.45;
 }
 
+.star-btn:hover,
 .star-btn.starred {
   opacity: 1;
+  color: #f59e0b;
 }
 
-.row-sender {
-  flex: 0 0 175px;
-  min-width: 120px;
-}
-
-.sender-name {
+.sender-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
   font-size: 13px;
-  color: #374151;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: block;
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
-.row-main {
+.row-content {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -399,23 +588,91 @@ const formatTime = (iso: string) => {
   gap: 3px;
 }
 
-.subject-line {
+.top-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.subject-text {
-  font-size: 14px;
-  color: #1f2937;
+.sender-name {
+  font-size: 13px;
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.priority-badge {
+.right-slot {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.time-text {
   font-size: 11px;
+  color: var(--text-muted);
+}
+
+.row-actions {
+  display: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.mail-row:hover .time-text {
+  display: none;
+}
+
+.mail-row:hover .row-actions {
+  display: flex;
+}
+
+.row-actions button {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.row-actions button:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.row-actions button.danger:hover {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  border-color: var(--danger-border);
+}
+
+.subject-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.subject-text {
+  font-size: 13.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attachment-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.priority-badge {
+  font-size: 10.5px;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 4px;
@@ -423,27 +680,30 @@ const formatTime = (iso: string) => {
 }
 
 .priority-badge.urgent {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .priority-badge.high {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .risk-badge {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #fff1f2;
-  color: #be123c;
+  background: var(--danger-bg);
+  color: var(--danger-text);
   flex-shrink: 0;
 }
 
 .cat-pill {
-  font-size: 11px;
+  font-size: 10.5px;
   border: 1px solid;
   border-radius: 999px;
   padding: 0 6px;
@@ -460,8 +720,8 @@ const formatTime = (iso: string) => {
 .ai-tag {
   font-size: 10px;
   font-weight: 700;
-  color: #4f46e5;
-  background: #eef2ff;
+  color: var(--accent-text);
+  background: var(--accent-soft);
   padding: 0 5px;
   border-radius: 4px;
   flex-shrink: 0;
@@ -469,20 +729,10 @@ const formatTime = (iso: string) => {
 
 .preview-text {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.row-time {
-  flex: 0 0 72px;
-  text-align: right;
-}
-
-.time-text {
-  font-size: 12px;
-  color: #9ca3af;
 }
 
 .empty-state {
@@ -491,11 +741,13 @@ const formatTime = (iso: string) => {
   align-items: center;
   justify-content: center;
   flex: 1;
-  gap: 10px;
-  color: #9ca3af;
+  min-height: 240px;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .empty-icon {
-  font-size: 42px;
+  color: var(--border-strong);
 }
 </style>

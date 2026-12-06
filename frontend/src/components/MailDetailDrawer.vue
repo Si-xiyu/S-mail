@@ -1,5 +1,24 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import {
+  AlertTriangle,
+  Bot,
+  Forward,
+  Paperclip,
+  RefreshCw,
+  Reply,
+  RotateCcw,
+  RotateCw,
+  Send,
+  ShieldAlert,
+  Sliders,
+  Sparkles,
+  Star,
+  Trash2,
+  Wand2,
+  Wrench,
+  X
+} from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
@@ -12,10 +31,11 @@ import type {
   ThreadMessage,
   WorkspaceMailDetail
 } from '../types/mail'
+import { senderAvatarStyle } from '../utils/formatTime'
 import { sanitizeHtml } from '../utils/sanitizeHtml'
 import PreSendCheckModal from './PreSendCheckModal.vue'
 
-const props = defineProps<{ itemId?: number | null }>()
+const props = defineProps<{ itemId?: number | null; inline?: boolean }>()
 const emit = defineEmits<{ close: []; openSettings: [] }>()
 const mailStore = useMailStore()
 
@@ -424,29 +444,53 @@ const cancelAction = (action: AgentPendingAction) => {
 </script>
 
 <template>
-  <transition name="drawer">
-    <div v-if="itemId" class="drawer-overlay" @click.self="emit('close')">
-      <aside class="drawer-panel">
+  <transition :name="props.inline ? undefined : 'drawer'">
+    <div v-if="itemId" :class="props.inline ? 'reading-inline' : 'drawer-overlay'" @click.self="!props.inline && emit('close')">
+      <aside :class="props.inline ? 'inline-panel' : 'drawer-panel'">
         <header class="drawer-header">
-          <button type="button" @click="emit('close')">✕ 关闭</button>
+          <button type="button" class="close-btn" @click="emit('close')">
+            <X :size="14" />
+            <span>{{ props.inline ? '收起' : '关闭' }}</span>
+          </button>
           <div v-if="detail" class="header-actions">
-            <button type="button" @click="toggleStar">{{ detail.starred ? '★ 已标星' : '☆ 标星' }}</button>
+            <button type="button" :class="{ starred: detail.starred }" @click="toggleStar">
+              <Star :size="14" :fill="detail.starred ? 'currentColor' : 'none'" />
+              <span>{{ detail.starred ? '已标星' : '标星' }}</span>
+            </button>
             <select v-model="labelSelectValue" aria-label="添加标签" @change="assignLabel">
               <option value="">+ 添加标签</option>
               <option v-for="label in customLabels" :key="label.id" :value="label.id">{{ label.name }}</option>
             </select>
-            <button v-if="isTrash" type="button" @click="restoreMail">恢复</button>
-            <button v-else-if="!isSent" type="button" @click="moveToJunk">移至 Junk</button>
-            <button type="button" class="danger-btn" @click="deleteMail">{{ isTrash ? '永久删除' : '删除' }}</button>
+            <button v-if="isTrash" type="button" @click="restoreMail">
+              <RotateCw :size="13" />
+              <span>恢复</span>
+            </button>
+            <button v-else-if="!isSent" type="button" @click="moveToJunk">
+              <ShieldAlert :size="13" />
+              <span>移至 Junk</span>
+            </button>
+            <button type="button" class="danger-btn" @click="deleteMail">
+              <Trash2 :size="13" />
+              <span>{{ isTrash ? '永久删除' : '删除' }}</span>
+            </button>
           </div>
         </header>
 
-        <div v-if="loading" class="state">正在加载邮件…</div>
+        <div v-if="loading" class="loading-skeleton">
+          <div class="sk-title skeleton-shimmer" />
+          <div class="sk-meta skeleton-shimmer" />
+          <div class="sk-card skeleton-shimmer" />
+          <div class="sk-line skeleton-shimmer" />
+          <div class="sk-line short skeleton-shimmer" />
+        </div>
         <div v-else-if="!detail" class="state">{{ mailStore.error || '邮件不存在' }}</div>
         <div v-else class="drawer-content">
           <h1>{{ detail.subject }}</h1>
           <div class="meta">
-            <span class="avatar">{{ detail.senderEmail.charAt(0).toUpperCase() }}</span>
+            <span
+              class="avatar"
+              :style="{ backgroundColor: senderAvatarStyle(detail.senderEmail).bg, color: senderAvatarStyle(detail.senderEmail).fg }"
+            >{{ senderAvatarStyle(detail.senderEmail).letter }}</span>
             <div>
               <strong>{{ detail.senderEmail }}</strong>
               <small>发送至 {{ detail.recipients.join(', ') }}</small>
@@ -469,10 +513,11 @@ const cancelAction = (action: AgentPendingAction) => {
           </div>
 
           <!-- AI 智能分析卡片（AI Plugin 开启时展示） -->
-          <section v-if="mailStore.aiEnabled && workspaceDetail" class="ai-card">
+          <section v-if="mailStore.aiEnabled && workspaceDetail" class="ai-card" :class="{ 'ai-pulse': retryingAnalysis }">
             <div class="ai-card-header">
               <div class="ai-title">
-                <span>✨ AI 智能分析</span>
+                <Sparkles :size="15" />
+                <span>AI 智能分析</span>
                 <span class="status-pill" :class="workspaceDetail.analysis.status.toLowerCase()">
                   {{ workspaceDetail.analysis.status }}
                 </span>
@@ -480,7 +525,7 @@ const cancelAction = (action: AgentPendingAction) => {
                   v-if="workspaceDetail.analysis.mode === 'llm'"
                   class="engine-pill llm"
                 >
-                  🤖 {{ workspaceDetail.analysis.model || workspaceDetail.analysis.provider }}
+                  <Bot :size="12" /> {{ workspaceDetail.analysis.model || workspaceDetail.analysis.provider }}
                 </span>
                 <button
                   v-else
@@ -489,11 +534,12 @@ const cancelAction = (action: AgentPendingAction) => {
                   title="点击配置自己的大模型 API"
                   @click="emit('openSettings')"
                 >
-                  ⚙ 规则模式 · 配置 API
+                  <Sliders :size="11" /> 规则模式 · 配置 API
                 </button>
               </div>
               <button type="button" class="retry-btn" :disabled="retryingAnalysis" @click="retryAnalysis">
-                {{ retryingAnalysis ? '分析中…' : '🔄 重新分析' }}
+                <RefreshCw :size="12" :class="{ spinning: retryingAnalysis }" />
+                <span>{{ retryingAnalysis ? '分析中…' : '重新分析' }}</span>
               </button>
             </div>
 
@@ -509,7 +555,9 @@ const cancelAction = (action: AgentPendingAction) => {
               class="risk-alert"
               :class="workspaceDetail.analysis.riskLevel?.toLowerCase()"
             >
-              <strong>⚠ 安全风险提示（{{ workspaceDetail.analysis.riskLevel }}）</strong>
+              <strong class="risk-title">
+                <AlertTriangle :size="14" /> 安全风险提示（{{ workspaceDetail.analysis.riskLevel }}）
+              </strong>
               <ul>
                 <li v-for="(hint, idx) in workspaceDetail.analysis.riskHints" :key="idx">{{ hint }}</li>
               </ul>
@@ -543,14 +591,19 @@ const cancelAction = (action: AgentPendingAction) => {
               type="button"
               @click="downloadAttachment(attachment.id, attachment.fileName)"
             >
-              📎 {{ attachment.fileName }} · {{ Math.max(1, Math.ceil(attachment.fileSize / 1024)) }} KB
+              <Paperclip :size="14" />
+              <span>{{ attachment.fileName }} · {{ Math.max(1, Math.ceil(attachment.fileSize / 1024)) }} KB</span>
             </button>
           </section>
 
           <!-- 回复/转发/AI草稿按钮 -->
           <div class="reply-actions">
-            <button type="button" @click="startReply">回复</button>
-            <button type="button" class="secondary" @click="startForward">转发</button>
+            <button type="button" @click="startReply">
+              <Reply :size="14" /> 回复
+            </button>
+            <button type="button" class="secondary" @click="startForward">
+              <Forward :size="14" /> 转发
+            </button>
             <button
               v-if="mailStore.aiEnabled"
               type="button"
@@ -558,7 +611,8 @@ const cancelAction = (action: AgentPendingAction) => {
               :disabled="generatingDraft"
               @click="generateAiDraft"
             >
-              {{ generatingDraft ? '生成草稿中…' : '✨ AI 生成回复草稿' }}
+              <Sparkles :size="14" />
+              <span>{{ generatingDraft ? '生成草稿中…' : 'AI 生成回复草稿' }}</span>
             </button>
           </div>
 
@@ -571,10 +625,12 @@ const cancelAction = (action: AgentPendingAction) => {
                 :disabled="polishingReply"
                 @click="showReplyPolish = !showReplyPolish"
               >
-                {{ polishingReply ? '润色中…' : '✨ AI 润色' }}
+                <Wand2 :size="13" />
+                <span>{{ polishingReply ? '润色中…' : 'AI 润色' }}</span>
               </button>
               <button v-if="replyUndoBackup !== null" type="button" class="polish-undo" @click="undoReplyPolish">
-                ↩ 撤销润色
+                <RotateCcw :size="13" />
+                <span>撤销润色</span>
               </button>
               <div v-if="showReplyPolish" class="polish-chips">
                 <button
@@ -589,9 +645,10 @@ const cancelAction = (action: AgentPendingAction) => {
               </div>
             </div>
             <textarea v-model="replyContent" :placeholder="replyMode === 'reply' ? '撰写回复' : '补充转发说明'"></textarea>
-            <div>
+            <div class="reply-send-row">
               <button type="button" :disabled="sending || checkingReply" @click="sendReply">
-                {{ checkingReply ? '检查中…' : sending ? '发送中…' : '发送' }}
+                <Send :size="13" />
+                <span>{{ checkingReply ? '检查中…' : sending ? '发送中…' : '发送' }}</span>
               </button>
               <button type="button" class="cancel" @click="replyMode = 'none'">取消</button>
             </div>
@@ -608,7 +665,9 @@ const cancelAction = (action: AgentPendingAction) => {
           <!-- 当前邮件 Agent 对话区 -->
           <section v-if="mailStore.aiEnabled" class="agent-box">
             <div class="agent-header">
-              <strong>🤖 当前邮件助手</strong>
+              <strong class="agent-title">
+                <Bot :size="15" /> 当前邮件助手
+              </strong>
               <div class="quick-chips">
                 <button type="button" @click="askCurrentMailAgent('这封邮件需要我做什么？')">需要我做什么</button>
                 <button type="button" @click="askCurrentMailAgent('这封邮件安全吗？')">安全检查</button>
@@ -621,9 +680,11 @@ const cancelAction = (action: AgentPendingAction) => {
                 <div class="agent-bubble">
                   <p>{{ msg.text }}</p>
                   <div v-if="msg.role === 'assistant' && msg.mode" class="msg-engine-row">
-                    <span v-if="msg.mode === 'llm'">🤖 {{ msg.model || 'LLM' }}</span>
-                    <span v-else>
-                      ⚙ 规则降级{{ msg.fallbackReason ? '（' + msg.fallbackReason + '）' : '' }}
+                    <span v-if="msg.mode === 'llm'" class="inline-tag">
+                      <Bot :size="11" /> {{ msg.model || 'LLM' }}
+                    </span>
+                    <span v-else class="inline-tag">
+                      <Sliders :size="11" /> 规则降级{{ msg.fallbackReason ? '（' + msg.fallbackReason + '）' : '' }}
                     </span>
                     <button
                       v-if="msg.mode !== 'llm'"
@@ -635,7 +696,9 @@ const cancelAction = (action: AgentPendingAction) => {
                     </button>
                   </div>
                   <div v-if="msg.toolCalls && msg.toolCalls.length" class="tool-pills">
-                    <span v-for="(tc, ti) in msg.toolCalls" :key="ti">🔧 {{ tc.tool }} ({{ tc.status }})</span>
+                    <span v-for="(tc, ti) in msg.toolCalls" :key="ti" class="inline-tag">
+                      <Wrench :size="11" /> {{ tc.tool }} ({{ tc.status }})
+                    </span>
                   </div>
                   <div v-if="msg.pendingActions && msg.pendingActions.length" class="action-cards">
                     <div v-for="act in msg.pendingActions" :key="act.actionId" class="action-card">
@@ -678,7 +741,7 @@ const cancelAction = (action: AgentPendingAction) => {
   z-index: 300;
   display: flex;
   justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.28);
+  background: var(--overlay-backdrop);
 }
 
 .drawer-panel {
@@ -686,66 +749,145 @@ const cancelAction = (action: AgentPendingAction) => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  box-shadow: -12px 0 35px rgba(15, 23, 42, 0.18);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.reading-inline {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.inline-panel {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .drawer-header {
-  min-height: 56px;
-  padding: 0 18px;
+  min-height: 44px;
+  padding: 6px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  gap: 8px;
 }
 
 .drawer-header button,
 .drawer-header select {
-  border: 1px solid #d1d5db;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-default);
   border-radius: 7px;
-  background: #fff;
-  padding: 6px 10px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  padding: 5px 10px;
   font-size: 12px;
   cursor: pointer;
 }
 
+.drawer-header button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.drawer-header button.starred {
+  color: #f59e0b;
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
 .danger-btn {
-  color: #dc2626 !important;
-  border-color: #fecaca !important;
+  color: var(--danger-text) !important;
+  border-color: var(--danger-border) !important;
 }
 
 .header-actions {
   display: flex;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
+.loading-skeleton {
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sk-title {
+  height: 26px;
+  width: 65%;
+  border-radius: 8px;
+}
+
+.sk-meta {
+  height: 40px;
+  width: 45%;
+  border-radius: 8px;
+}
+
+.sk-card {
+  height: 90px;
+  width: 100%;
+  border-radius: 10px;
+}
+
+.sk-line {
+  height: 14px;
+  width: 92%;
+  border-radius: 6px;
+}
+
+.sk-line.short {
+  width: 60%;
+}
+
 .drawer-content {
+  flex: 1;
   overflow-y: auto;
-  padding: 24px 30px 44px;
+  padding: 22px 28px 44px;
 }
 
 h1 {
-  margin: 0 0 18px;
-  font-size: 22px;
-  color: #111827;
+  margin: 0 0 16px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
 }
 
 .meta {
   display: grid;
-  grid-template-columns: 40px 1fr auto;
+  grid-template-columns: 38px 1fr auto;
   gap: 12px;
   align-items: center;
+}
+
+.meta strong {
+  color: var(--text-primary);
+  font-size: 13.5px;
 }
 
 .meta small {
   display: block;
   margin-top: 2px;
-  color: #6b7280;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .meta time {
-  color: #6b7280;
+  color: var(--text-muted);
   font-size: 12px;
 }
 
@@ -754,10 +896,9 @@ h1 {
   height: 38px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  color: #4338ca;
-  background: #e0e7ff;
+  border-radius: 10px;
   font-weight: 700;
+  font-size: 15px;
 }
 
 .tag-strip {
@@ -768,21 +909,22 @@ h1 {
 }
 
 .priority-pill {
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
   padding: 2px 9px;
   border-radius: 999px;
-  background: #f3f4f6;
-  color: #374151;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 .priority-pill.urgent {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .priority-pill.high {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .category-chip {
@@ -807,36 +949,42 @@ h1 {
 .ai-card {
   margin-top: 18px;
   padding: 14px 16px;
-  background: #f8faff;
-  border: 1px solid #dbeafe;
-  border-radius: 10px;
+  background: var(--ai-bg);
+  border: 1px solid var(--ai-border);
+  border-radius: 11px;
 }
 
 .ai-card-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 10px;
 }
 
 .ai-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 7px;
   font-weight: 600;
-  color: #1e3a8a;
-  font-size: 14px;
+  color: var(--accent-text);
+  font-size: 13.5px;
 }
 
 .status-pill {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #e0e7ff;
-  color: #3730a3;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .engine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
@@ -844,22 +992,22 @@ h1 {
 }
 
 .engine-pill.llm {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 
 .engine-pill.rules {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-bg);
+  color: var(--warning-text);
   cursor: pointer;
 }
 
 .fallback-banner {
   font-size: 12px;
-  color: #92400e;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 6px;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  border-radius: 7px;
   padding: 6px 10px;
   margin-bottom: 10px;
 }
@@ -870,13 +1018,19 @@ h1 {
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-muted);
+}
+
+.inline-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .config-link-btn {
   border: 0;
   background: transparent;
-  color: #4f46e5;
+  color: var(--accent-text);
   padding: 0;
   font-size: 11px;
   cursor: pointer;
@@ -884,29 +1038,48 @@ h1 {
 }
 
 .retry-btn {
-  border: 1px solid #bfdbfe;
-  background: #fff;
-  color: #1d4ed8;
-  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--ai-border);
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  border-radius: 7px;
   padding: 4px 10px;
   font-size: 12px;
   cursor: pointer;
+}
+
+.spinning {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .risk-alert {
   padding: 10px 12px;
   border-radius: 8px;
   margin-bottom: 10px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
   font-size: 13px;
 }
 
 .risk-alert.medium {
-  background: #fffbeb;
-  border-color: #fde68a;
-  color: #92400e;
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+}
+
+.risk-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .risk-alert ul,
@@ -919,20 +1092,20 @@ h1 {
 
 .summary-box {
   font-size: 13px;
-  color: #1f2937;
+  color: var(--text-primary);
 }
 
 .summary-empty {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-muted);
 }
 
 .body,
 .thread {
-  margin-top: 22px;
+  margin-top: 20px;
   white-space: pre-wrap;
   line-height: 1.75;
-  color: #1f2937;
+  color: var(--text-primary);
   font-size: 14px;
 }
 
@@ -942,12 +1115,12 @@ h1 {
 
 .thread details {
   padding: 10px 0;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .thread summary {
   cursor: pointer;
-  color: #4b5563;
+  color: var(--text-secondary);
   font-size: 13px;
 }
 
@@ -956,49 +1129,63 @@ h1 {
 }
 
 .attachments h2 {
-  font-size: 14px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
   margin-bottom: 8px;
 }
 
 .attachments button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   width: 100%;
   padding: 9px 12px;
   margin: 6px 0;
   text-align: left;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-default);
   border-radius: 8px;
-  background: #f9fafb;
-  cursor: pointer;
-}
-
-.reply-actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid #e5e7eb;
-}
-
-.reply-actions button,
-.reply-panel button {
-  padding: 8px 16px;
-  border: 0;
-  border-radius: 8px;
-  color: #fff;
-  background: #4f46e5;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
   cursor: pointer;
   font-size: 13px;
 }
 
+.attachments button:hover {
+  border-color: var(--accent);
+}
+
+.reply-actions {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.reply-actions button,
+.reply-panel button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--accent);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .reply-actions button.secondary {
-  background: #e5e7eb;
-  color: #374151;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
 }
 
 .reply-actions button.ai-draft-btn {
-  background: #7c3aed;
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
 }
 
 .reply-panel {
@@ -1010,9 +1197,12 @@ h1 {
 .reply-panel input,
 .reply-panel textarea {
   padding: 10px 12px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
   border-radius: 8px;
   font: inherit;
+  font-size: 13px;
 }
 
 .reply-panel textarea {
@@ -1020,9 +1210,15 @@ h1 {
   resize: vertical;
 }
 
+.reply-send-row {
+  display: flex;
+  align-items: center;
+}
+
 .reply-panel button.cancel {
-  color: #374151;
-  background: #e5e7eb;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
   margin-left: 8px;
 }
 
@@ -1034,17 +1230,17 @@ h1 {
 }
 
 .reply-polish-bar .polish-toggle {
-  background: #eef2ff;
-  color: #4338ca;
-  border: 1px solid #c7d2fe;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--ai-border);
   padding: 4px 10px;
   font-size: 12px;
 }
 
 .reply-polish-bar .polish-undo {
-  background: #fffbeb;
-  color: #92400e;
-  border: 1px solid #fde68a;
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  border: 1px solid var(--warning-border);
   padding: 4px 10px;
   font-size: 12px;
 }
@@ -1056,20 +1252,20 @@ h1 {
 }
 
 .polish-chips button {
-  background: #fff;
-  color: #374151;
-  border: 1px solid #d1d5db;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
   border-radius: 999px;
   padding: 3px 9px;
   font-size: 11px;
 }
 
 .agent-box {
-  margin-top: 24px;
+  margin-top: 22px;
   padding: 14px 16px;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  background: #fafafa;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  background: var(--bg-subtle);
 }
 
 .agent-header {
@@ -1081,6 +1277,18 @@ h1 {
   margin-bottom: 10px;
 }
 
+.agent-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.agent-title svg {
+  color: var(--accent);
+}
+
 .quick-chips {
   display: flex;
   gap: 6px;
@@ -1088,9 +1296,9 @@ h1 {
 }
 
 .quick-chips button {
-  border: 1px solid #ddd6fe;
-  background: #fff;
-  color: #5b21b6;
+  border: 1px solid var(--ai-border);
+  background: var(--bg-surface);
+  color: var(--accent-text);
   border-radius: 999px;
   padding: 3px 10px;
   font-size: 12px;
@@ -1110,15 +1318,17 @@ h1 {
 }
 
 .agent-msg.user .agent-bubble {
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
+  border-color: transparent;
 }
 
 .agent-bubble {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 8px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 9px;
+  padding: 9px 12px;
   font-size: 13px;
   max-width: 92%;
 }
@@ -1134,7 +1344,7 @@ h1 {
   gap: 6px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-muted);
 }
 
 .action-cards {
@@ -1150,14 +1360,14 @@ h1 {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  background: #f5f3ff;
-  border: 1px solid #ddd6fe;
+  background: var(--ai-surface);
+  border: 1px solid var(--ai-border);
   border-radius: 8px;
 }
 
 .action-info small {
   display: block;
-  color: #6b7280;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
@@ -1168,7 +1378,7 @@ h1 {
 
 .action-btns .confirm {
   border: 0;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   border-radius: 6px;
   padding: 5px 10px;
@@ -1177,9 +1387,9 @@ h1 {
 }
 
 .action-btns .cancel {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   border-radius: 6px;
   padding: 5px 10px;
   font-size: 12px;
@@ -1189,7 +1399,7 @@ h1 {
 .action-done {
   font-size: 11px;
   font-weight: 600;
-  color: #047857;
+  color: var(--success-text);
 }
 
 .agent-input-row {
@@ -1199,15 +1409,18 @@ h1 {
 
 .agent-input-row input {
   flex: 1;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 13px;
+  outline: none;
 }
 
 .agent-input-row button {
   border: 0;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   border-radius: 8px;
   padding: 8px 14px;
@@ -1216,7 +1429,7 @@ h1 {
 
 .state {
   margin: auto;
-  color: #6b7280;
+  color: var(--text-muted);
 }
 
 .drawer-enter-active,

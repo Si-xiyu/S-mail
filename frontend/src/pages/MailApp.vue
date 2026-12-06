@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ElMessage, ElNotification } from 'element-plus'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as apiClient from '../api/client'
 import ComposeDialog from '../components/ComposeDialog.vue'
+import EmptyReadingPane from '../components/EmptyReadingPane.vue'
 import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import HelpDialog from '../components/HelpDialog.vue'
 import MailDetailDrawer from '../components/MailDetailDrawer.vue'
@@ -22,6 +23,23 @@ const showGlobalAgent = ref(false)
 const showHelp = ref(false)
 const syncing = ref(false)
 const lastSyncedAt = ref<Date | null>(null)
+
+const savedLayout = localStorage.getItem('smartmail_layout')
+const layoutMode = ref<'split' | 'list'>(savedLayout === 'list' ? 'list' : 'split')
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
+
+const canSplit = computed(() => viewportWidth.value >= 1080)
+const isSplitMode = computed(() => canSplit.value && layoutMode.value === 'split')
+
+const toggleLayout = () => {
+  layoutMode.value = layoutMode.value === 'split' ? 'list' : 'split'
+  localStorage.setItem('smartmail_layout', layoutMode.value)
+}
+
+const handleResize = () => {
+  viewportWidth.value = window.innerWidth
+}
+
 const savedPollInterval = Number(localStorage.getItem('smartmail_poll_interval'))
 const pollInterval = ref([15, 30, 60, 120].includes(savedPollInterval) ? savedPollInterval : 30)
 let pollTimer: number | undefined
@@ -66,6 +84,7 @@ const pollMailbox = async (manual: boolean) => {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', handleResize)
   window.addEventListener('smartmail:unauthorized', handleUnauthorized)
   window.addEventListener('smartmail:draft-changed', handleDraftChanged)
   mailStore.refreshDraftCount()
@@ -74,6 +93,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
   window.removeEventListener('smartmail:unauthorized', handleUnauthorized)
   window.removeEventListener('smartmail:draft-changed', handleDraftChanged)
   window.clearInterval(pollTimer)
@@ -100,9 +120,12 @@ const handleSelectMail = (itemId: number) => {
 <template>
   <div class="mail-app">
     <TopBar
+      :layout-mode="layoutMode"
+      :can-split="canSplit"
       @global-agent-click="showGlobalAgent = true"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
+      @toggle-layout="toggleLayout"
     />
 
     <div class="main-container">
@@ -114,7 +137,27 @@ const handleSelectMail = (itemId: number) => {
         @help-click="showHelp = true"
       />
 
-      <MailList @select-mail="handleSelectMail" />
+      <MailList
+        :compact="isSplitMode"
+        :active-item-id="selectedItemId"
+        @select-mail="handleSelectMail"
+      />
+
+      <div v-if="isSplitMode" class="reading-pane">
+        <MailDetailDrawer
+          v-if="selectedItemId"
+          :item-id="selectedItemId"
+          :inline="true"
+          @close="selectedItemId = null"
+          @open-settings="showSettings = true"
+        />
+        <EmptyReadingPane
+          v-else
+          @compose-click="showCompose = true"
+          @global-agent-click="showGlobalAgent = true"
+          @settings-click="showSettings = true"
+        />
+      </div>
     </div>
 
     <ComposeDialog v-model="showCompose" />
@@ -125,7 +168,13 @@ const handleSelectMail = (itemId: number) => {
       :syncing="syncing"
       @sync-now="pollMailbox(true)"
     />
-    <MailDetailDrawer :item-id="selectedItemId" @close="selectedItemId = null" @open-settings="showSettings = true" />
+    <MailDetailDrawer
+      v-if="!isSplitMode"
+      :item-id="selectedItemId"
+      :inline="false"
+      @close="selectedItemId = null"
+      @open-settings="showSettings = true"
+    />
     <GlobalAgentDrawer v-model="showGlobalAgent" @open-item="handleSelectMail" @open-settings="showSettings = true" />
     <HelpDialog v-model="showHelp" />
   </div>
@@ -136,14 +185,23 @@ const handleSelectMail = (itemId: number) => {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #f9fafb;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+  background: var(--bg-app);
+  color: var(--text-primary);
 }
 
 .main-container {
   display: flex;
   flex: 1;
+  min-height: 0;
   overflow: hidden;
-  gap: 0;
+}
+
+.reading-pane {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
 }
 </style>

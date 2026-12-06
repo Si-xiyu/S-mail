@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { ChevronDown, ChevronUp, Paperclip, RotateCcw, Send, Sparkles, X } from 'lucide-vue-next'
 import { reactive, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
@@ -329,9 +330,14 @@ const discardDraft = async () => {
     <section v-if="modelValue" class="compose-dialog" :class="{ minimized: isMinimized }">
       <header class="compose-header">
         <strong>新邮件</strong>
-        <div>
-          <button type="button" class="icon-btn" @click="isMinimized = !isMinimized">{{ isMinimized ? '▲' : '▼' }}</button>
-          <button type="button" class="icon-btn" title="保存草稿并关闭" @click="emit('update:modelValue', false)">✕</button>
+        <div class="header-btns">
+          <button type="button" class="icon-btn" @click="isMinimized = !isMinimized">
+            <ChevronUp v-if="isMinimized" :size="15" />
+            <ChevronDown v-else :size="15" />
+          </button>
+          <button type="button" class="icon-btn" title="保存草稿并关闭" @click="emit('update:modelValue', false)">
+            <X :size="15" />
+          </button>
         </div>
       </header>
       <div v-if="!isMinimized" class="compose-body">
@@ -351,7 +357,8 @@ const discardDraft = async () => {
             :class="{ active: showAiPanel }"
             @click="showAiPanel = !showAiPanel"
           >
-            ✨ AI 写作
+            <Sparkles :size="13" />
+            <span>AI 写作</span>
           </button>
           <button
             v-if="undoSnapshot"
@@ -359,7 +366,8 @@ const discardDraft = async () => {
             class="undo-trigger"
             @click="undoAiApply"
           >
-            ↩ 撤销
+            <RotateCcw :size="13" />
+            <span>撤销</span>
           </button>
           <label class="html-toggle">
             <input v-model="htmlMode" type="checkbox" /> HTML 格式
@@ -448,17 +456,21 @@ const discardDraft = async () => {
 
         <div v-if="attachments.length" class="attachment-list">
           <div v-for="attachment in attachments" :key="attachment.pendingAttachmentId" class="attachment">
-            <span>📎 {{ attachment.fileName }} · {{ Math.max(1, Math.ceil(attachment.fileSize / 1024)) }} KB</span>
+            <span class="attach-name">
+              <Paperclip :size="13" /> {{ attachment.fileName }} · {{ Math.max(1, Math.ceil(attachment.fileSize / 1024)) }} KB
+            </span>
             <button type="button" @click="removeAttachment(attachment)">移除</button>
           </div>
         </div>
 
         <footer class="compose-footer">
           <button type="button" class="send-btn" :disabled="sending || checking || uploading" @click="handleSend">
-            {{ checking ? '检查中…' : sending ? '发送中…' : '发送' }}
+            <Send :size="13" />
+            <span>{{ checking ? '检查中…' : sending ? '发送中…' : '发送' }}</span>
           </button>
           <label class="attach-btn" :class="{ disabled: uploading }">
-            {{ uploading ? '上传中…' : '📎 添加附件' }}
+            <Paperclip :size="14" />
+            <span>{{ uploading ? '上传中…' : '添加附件' }}</span>
             <input type="file" multiple :disabled="uploading" @change="handleFiles" />
           </label>
           <button type="button" class="discard-btn" @click="discardDraft">丢弃草稿</button>
@@ -486,11 +498,12 @@ const discardDraft = async () => {
   max-width: calc(100vw - 32px);
   max-height: 92vh;
   overflow-y: auto;
-  background: #fff;
-  border: 1px solid #dfe3e8;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
   border-bottom: 0;
   border-radius: 12px 12px 0 0;
-  box-shadow: 0 -8px 30px rgba(15, 23, 42, 0.16);
+  box-shadow: var(--shadow-lg);
 }
 
 .compose-dialog.minimized {
@@ -501,17 +514,33 @@ const discardDraft = async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  color: #fff;
-  background: #312e81;
+  padding: 11px 16px;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
   border-radius: 11px 11px 0 0;
+}
+
+.header-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .icon-btn {
   border: 0;
-  color: inherit;
+  color: var(--text-secondary);
   background: transparent;
   cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border-radius: 5px;
+}
+
+.icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .compose-body {
@@ -521,10 +550,12 @@ const discardDraft = async () => {
 
 .field {
   border: 0;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border-subtle);
   padding: 10px 16px;
   outline: none;
   font-size: 13px;
+  background: transparent;
+  color: var(--text-primary);
 }
 
 .format-bar {
@@ -533,40 +564,44 @@ const discardDraft = async () => {
   flex-wrap: wrap;
   gap: 6px;
   padding: 6px 14px;
-  border-bottom: 1px solid #f3f4f6;
-  background: #fafafa;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
 }
 
 .format-bar button {
-  border: 1px solid #e5e7eb;
-  background: #fff;
-  border-radius: 4px;
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: 5px;
+  padding: 3px 8px;
   cursor: pointer;
   font-size: 12px;
 }
 
 .format-bar button.ai-write-trigger {
-  border-color: #c7d2fe;
-  background: #eef2ff;
-  color: #4338ca;
+  border-color: var(--ai-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
 .format-bar button.ai-write-trigger.active {
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
 }
 
 .format-bar button.undo-trigger {
-  border-color: #fde68a;
-  background: #fffbeb;
-  color: #92400e;
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .ai-writer-panel {
-  background: #f8faff;
-  border-bottom: 1px solid #e0e7ff;
+  background: var(--ai-bg);
+  border-bottom: 1px solid var(--ai-border);
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
@@ -580,9 +615,9 @@ const discardDraft = async () => {
 }
 
 .ai-writer-tabs button {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   border-radius: 6px;
   padding: 3px 10px;
   font-size: 12px;
@@ -590,8 +625,8 @@ const discardDraft = async () => {
 }
 
 .ai-writer-tabs button.active {
-  border-color: #4f46e5;
-  background: #4f46e5;
+  border-color: var(--accent);
+  background: var(--accent);
   color: #fff;
 }
 
@@ -599,13 +634,15 @@ const discardDraft = async () => {
   margin-left: auto;
   border: 0;
   background: transparent;
-  color: #6b7280;
+  color: var(--text-muted);
 }
 
 .ai-compose-box textarea {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
   border-radius: 7px;
   padding: 7px 10px;
   font: inherit;
@@ -623,13 +660,13 @@ const discardDraft = async () => {
 
 .opt-label {
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-muted);
 }
 
 .opt-chip {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   border-radius: 999px;
   padding: 2px 9px;
   font-size: 11px;
@@ -637,9 +674,9 @@ const discardDraft = async () => {
 }
 
 .opt-chip.active {
-  border-color: #4f46e5;
-  background: #eef2ff;
-  color: #4338ca;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -648,7 +685,7 @@ const discardDraft = async () => {
   border: 0;
   border-radius: 6px;
   padding: 4px 12px;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   font-size: 12px;
   cursor: pointer;
@@ -660,8 +697,8 @@ const discardDraft = async () => {
 }
 
 .ai-preview-box {
-  background: #fff;
-  border: 1px solid #dbeafe;
+  background: var(--bg-surface);
+  border: 1px solid var(--ai-border);
   border-radius: 8px;
   padding: 8px 10px;
   display: flex;
@@ -671,13 +708,13 @@ const discardDraft = async () => {
 
 .preview-meta {
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-muted);
 }
 
 .preview-subject {
   font-size: 12px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--text-primary);
 }
 
 .preview-content {
@@ -685,7 +722,7 @@ const discardDraft = async () => {
   white-space: pre-wrap;
   font-family: inherit;
   font-size: 12px;
-  color: #1f2937;
+  color: var(--text-secondary);
   max-height: 120px;
   overflow-y: auto;
 }
@@ -700,18 +737,18 @@ const discardDraft = async () => {
   border: 0;
   border-radius: 6px;
   padding: 4px 10px;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   font-size: 11px;
   cursor: pointer;
 }
 
 .sub-btn {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
   border-radius: 6px;
   padding: 4px 9px;
-  background: #fff;
-  color: #374151;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
 }
@@ -719,7 +756,7 @@ const discardDraft = async () => {
 .html-toggle {
   margin-left: auto;
   font-size: 12px;
-  color: #4b5563;
+  color: var(--text-secondary);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -733,25 +770,27 @@ const discardDraft = async () => {
   outline: none;
   font: inherit;
   font-size: 14px;
+  background: transparent;
+  color: var(--text-primary);
 }
 
 .upload-progress {
   padding: 6px 16px;
   font-size: 12px;
-  color: #4338ca;
+  color: var(--accent-text);
 }
 
 .upload-progress .bar {
   margin-top: 4px;
   height: 5px;
-  background: #e0e7ff;
+  background: var(--accent-soft);
   border-radius: 999px;
   overflow: hidden;
 }
 
 .upload-progress .fill {
   height: 100%;
-  background: #4f46e5;
+  background: var(--accent);
   transition: width 0.15s;
 }
 
@@ -764,18 +803,25 @@ const discardDraft = async () => {
 .attachment {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
   padding: 8px 10px;
-  background: #f3f4f6;
+  background: var(--bg-subtle);
   border-radius: 8px;
   font-size: 13px;
+}
+
+.attach-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .attachment button,
 .discard-btn {
   border: 0;
   background: transparent;
-  color: #dc2626;
+  color: var(--danger-text);
   cursor: pointer;
 }
 
@@ -784,16 +830,20 @@ const discardDraft = async () => {
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .send-btn {
-  padding: 8px 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 20px;
   border: 0;
   border-radius: 8px;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   cursor: pointer;
+  font-weight: 500;
 }
 
 .send-btn:disabled {
@@ -802,8 +852,11 @@ const discardDraft = async () => {
 }
 
 .attach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   cursor: pointer;
-  color: #4338ca;
+  color: var(--accent-text);
   font-size: 13px;
 }
 
