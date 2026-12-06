@@ -14,6 +14,9 @@ const attachments = ref<PendingAttachment[]>([])
 const isMinimized = ref(false)
 const sending = ref(false)
 const uploading = ref(false)
+const uploadPercent = ref(0)
+const uploadingFileName = ref('')
+const htmlMode = ref(false)
 let saveTimer: number | undefined
 
 const draftKey = () => `smartmail_draft_${mailStore.user?.id || 'anonymous'}`
@@ -56,6 +59,11 @@ watch(() => props.modelValue, open => {
 watch(form, saveDraft, { deep: true })
 watch(attachments, saveDraft, { deep: true })
 
+const insertSnippet = (before: string, after: string = '') => {
+  form.content = `${form.content}${before}${after}`
+  htmlMode.value = true
+}
+
 const handleFiles = async (event: Event) => {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
@@ -63,12 +71,19 @@ const handleFiles = async (event: Event) => {
   uploading.value = true
   try {
     for (const file of files) {
-      attachments.value.push(await apiClient.uploadPendingAttachment(file))
+      uploadingFileName.value = file.name
+      uploadPercent.value = 0
+      const uploaded = await apiClient.uploadPendingAttachment(file, pct => {
+        uploadPercent.value = pct
+      })
+      attachments.value.push(uploaded)
     }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '附件上传失败')
   } finally {
     uploading.value = false
+    uploadPercent.value = 0
+    uploadingFileName.value = ''
     input.value = ''
   }
 }
@@ -85,6 +100,7 @@ const removeAttachment = async (attachment: PendingAttachment) => {
 const clearDraft = () => {
   Object.assign(form, { to: '', cc: '', bcc: '', subject: '', content: '' })
   attachments.value = []
+  htmlMode.value = false
   localStorage.removeItem(draftKey())
   notifyDraftChanged()
 }
@@ -97,12 +113,14 @@ const handleSend = async () => {
   }
   sending.value = true
   try {
+    const plainText = form.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || form.content
     const result = await mailStore.sendMessage({
       to,
       cc: addresses(form.cc),
       bcc: addresses(form.bcc),
       subject: form.subject.trim(),
-      contentText: form.content,
+      contentText: htmlMode.value ? plainText : form.content,
+      contentHtml: htmlMode.value ? form.content : undefined,
       pendingAttachmentIds: attachments.value.map(item => item.pendingAttachmentId)
     })
     if (result.delivery.failed.length) {
@@ -135,7 +153,7 @@ const discardDraft = async () => {
         <strong>新邮件</strong>
         <div>
           <button type="button" class="icon-btn" @click="isMinimized = !isMinimized">{{ isMinimized ? '▲' : '▼' }}</button>
-          <button type="button" class="icon-btn" title="保存并关闭" @click="emit('update:modelValue', false)">✕</button>
+          <button type="button" class="icon-btn" title="保存草稿并关闭" @click="emit('update:modelValue', false)">✕</button>
         </div>
       </header>
       <div v-if="!isMinimized" class="compose-body">
@@ -143,11 +161,26 @@ const discardDraft = async () => {
         <input v-model="form.cc" class="field" placeholder="抄送" />
         <input v-model="form.bcc" class="field" placeholder="密送" />
         <input v-model="form.subject" class="field" placeholder="主题" />
-        <textarea v-model="form.content" class="content" placeholder="撰写邮件"></textarea>
+
+        <div class="format-bar">
+          <button type="button" @click="insertSnippet('<strong>粗体文本</strong>')"><b>B</b></button>
+          <button type="button" @click="insertSnippet('<em>斜体文本</em>')"><i>I</i></button>
+          <button type="button" @click="insertSnippet('\n<ul><li>要点一</li></ul>')">• 列表</button>
+          <label class="html-toggle">
+            <input v-model="htmlMode" type="checkbox" /> HTML 格式
+          </label>
+        </div>
+
+        <textarea v-model="form.content" class="content" placeholder="撰写邮件（支持本地草稿自动保存）"></textarea>
+
+        <div v-if="uploading" class="upload-progress">
+          <span>正在上传 {{ uploadingFileName }} ({{ uploadPercent }}%)</span>
+          <div class="bar"><div class="fill" :style="{ width: uploadPercent + '%' }" /></div>
+        </div>
 
         <div v-if="attachments.length" class="attachment-list">
           <div v-for="attachment in attachments" :key="attachment.pendingAttachmentId" class="attachment">
-            <span>{{ attachment.fileName }} · {{ Math.ceil(attachment.fileSize / 1024) }} KB</span>
+            <span>📎 {{ attachment.fileName }} · {{ Math.max(1, Math.ceil(attachment.fileSize / 1024)) }} KB</span>
             <button type="button" @click="removeAttachment(attachment)">移除</button>
           </div>
         </div>
@@ -168,24 +201,172 @@ const discardDraft = async () => {
 </template>
 
 <style scoped>
-.compose-dialog { position: fixed; right: 24px; bottom: 0; z-index: 500; width: 520px; max-width: calc(100vw - 32px); background: #fff; border: 1px solid #dfe3e8; border-bottom: 0; border-radius: 12px 12px 0 0; box-shadow: 0 -8px 30px rgba(15, 23, 42, .16); }
-.compose-dialog.minimized { width: 300px; }
-.compose-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; color: #fff; background: #312e81; border-radius: 11px 11px 0 0; }
-.icon-btn { border: 0; color: inherit; background: transparent; cursor: pointer; }
-.compose-body { display: flex; flex-direction: column; }
-.field { border: 0; border-bottom: 1px solid #e5e7eb; padding: 11px 16px; outline: none; }
-.content { min-height: 220px; padding: 16px; border: 0; resize: vertical; outline: none; font: inherit; }
-.attachment-list { padding: 0 16px 8px; display: grid; gap: 6px; }
-.attachment { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; background: #f3f4f6; border-radius: 8px; font-size: 13px; }
-.attachment button, .discard-btn { border: 0; background: transparent; color: #dc2626; cursor: pointer; }
-.compose-footer { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid #e5e7eb; }
-.send-btn { padding: 9px 24px; border: 0; border-radius: 8px; background: #4f46e5; color: #fff; cursor: pointer; }
-.send-btn:disabled { opacity: .55; cursor: wait; }
-.attach-btn { cursor: pointer; color: #4338ca; font-size: 13px; }
-.attach-btn.disabled { opacity: .55; }
-.attach-btn input { display: none; }
-.discard-btn { margin-left: auto; }
-.compose-enter-active, .compose-leave-active { transition: transform .2s ease, opacity .2s ease; }
-.compose-enter-from, .compose-leave-to { transform: translateY(100%); opacity: 0; }
-@media (max-width: 640px) { .compose-dialog { right: 8px; width: calc(100vw - 16px); } }
+.compose-dialog {
+  position: fixed;
+  right: 24px;
+  bottom: 0;
+  z-index: 500;
+  width: 540px;
+  max-width: calc(100vw - 32px);
+  background: #fff;
+  border: 1px solid #dfe3e8;
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  box-shadow: 0 -8px 30px rgba(15, 23, 42, 0.16);
+}
+
+.compose-dialog.minimized {
+  width: 300px;
+}
+
+.compose-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  color: #fff;
+  background: #312e81;
+  border-radius: 11px 11px 0 0;
+}
+
+.icon-btn {
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.compose-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.field {
+  border: 0;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 10px 16px;
+  outline: none;
+  font-size: 13px;
+}
+
+.format-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-bottom: 1px solid #f3f4f6;
+  background: #fafafa;
+}
+
+.format-bar button {
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.html-toggle {
+  margin-left: auto;
+  font-size: 12px;
+  color: #4b5563;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.content {
+  min-height: 200px;
+  padding: 14px 16px;
+  border: 0;
+  resize: vertical;
+  outline: none;
+  font: inherit;
+  font-size: 14px;
+}
+
+.upload-progress {
+  padding: 6px 16px;
+  font-size: 12px;
+  color: #4338ca;
+}
+
+.upload-progress .bar {
+  margin-top: 4px;
+  height: 5px;
+  background: #e0e7ff;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.upload-progress .fill {
+  height: 100%;
+  background: #4f46e5;
+  transition: width 0.15s;
+}
+
+.attachment-list {
+  padding: 0 16px 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.attachment {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  background: #f3f4f6;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.attachment button,
+.discard-btn {
+  border: 0;
+  background: transparent;
+  color: #dc2626;
+  cursor: pointer;
+}
+
+.compose-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.send-btn {
+  padding: 8px 22px;
+  border: 0;
+  border-radius: 8px;
+  background: #4f46e5;
+  color: #fff;
+  cursor: pointer;
+}
+
+.send-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.attach-btn {
+  cursor: pointer;
+  color: #4338ca;
+  font-size: 13px;
+}
+
+.attach-btn.disabled {
+  opacity: 0.55;
+}
+
+.attach-btn input {
+  display: none;
+}
+
+.discard-btn {
+  margin-left: auto;
+}
 </style>

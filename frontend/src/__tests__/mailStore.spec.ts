@@ -1,0 +1,142 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as apiClient from '../api/client'
+import { useMailStore } from '../stores/mailStore'
+import type { MailboxItem } from '../types/mail'
+
+vi.mock('../api/client', () => ({
+  login: vi.fn(),
+  register: vi.fn(),
+  logoutServer: vi.fn(),
+  getCurrentUser: vi.fn(),
+  updateUserProfile: vi.fn(),
+  updateUserSettings: vi.fn(),
+  listMailbox: vi.fn(),
+  listWorkspaceMailItems: vi.fn(),
+  getWorkspaceViews: vi.fn(),
+  getWorkspaceMailItemDetail: vi.fn(),
+  getMailDetail: vi.fn(),
+  getMailDetailByItem: vi.fn(),
+  searchMailbox: vi.fn(),
+  deleteMail: vi.fn(),
+  markMailRead: vi.fn(),
+  starMail: vi.fn(),
+  moveMail: vi.fn(),
+  batchMarkRead: vi.fn(),
+  batchStar: vi.fn(),
+  batchDelete: vi.fn(),
+  batchMove: vi.fn(),
+  listCategories: vi.fn(),
+  pollNotifications: vi.fn(),
+  getAgentHealth: vi.fn()
+}))
+
+function sampleItem(itemId: number, mailId: number, starred = false): MailboxItem {
+  return {
+    itemId,
+    mailId,
+    senderEmail: 'teacher@smartmail.local',
+    subject: `Mail ${itemId}`,
+    preview: 'Preview',
+    folder: 'INBOX',
+    read: false,
+    starred,
+    priority: 'NORMAL',
+    hasAttachment: false,
+    receivedAt: '2026-12-06T10:00:00'
+  }
+}
+
+describe('useMailStore', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(apiClient.pollNotifications).mockResolvedValue({
+      unreadCount: 0,
+      newMailCount: 0,
+      inboxCount: 1,
+      junkCount: 0,
+      unreadByLabel: {},
+      cursor: '2026-12-06T10:00:00'
+    })
+    vi.mocked(apiClient.getWorkspaceViews).mockResolvedValue({
+      views: [],
+      folders: [],
+      categories: []
+    })
+  })
+
+  it('deleteMail in STARRED view calls loadStarredMails instead of folder=STARRED', async () => {
+    const store = useMailStore()
+    store.currentLabel = 'STARRED'
+    vi.mocked(apiClient.deleteMail).mockResolvedValue(undefined)
+    vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
+      records: [sampleItem(22, 100, true)],
+      total: 1,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.deleteMail('22')
+
+    expect(apiClient.deleteMail).toHaveBeenCalledWith(22)
+    expect(apiClient.listWorkspaceMailItems).toHaveBeenCalledWith('starred', undefined, undefined, 1, 20)
+  })
+
+  it('selectLabel clears active searchQuery and advancedFilters', async () => {
+    const store = useMailStore()
+    store.searchQuery = 'old query'
+    store.advancedFilters = { sender: 'someone@smartmail.local' }
+    vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
+      records: [],
+      total: 0,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.selectLabel('SENT')
+
+    expect(store.searchQuery).toBe('')
+    expect(store.advancedFilters).toEqual({})
+    expect(apiClient.listWorkspaceMailItems).toHaveBeenCalledWith('sent', undefined, undefined, 1, 20)
+  })
+
+  it('switches to basic mode mailbox endpoint when aiEnabled is turned off', async () => {
+    const store = useMailStore()
+    store.currentLabel = 'VIEW_TODAY'
+    vi.mocked(apiClient.updateUserSettings).mockResolvedValue({
+      aiEnabled: false,
+      agentAutoWriteEnabled: false
+    })
+    vi.mocked(apiClient.listMailbox).mockResolvedValue({
+      records: [sampleItem(1, 10)],
+      total: 1,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.updateSettings({ aiEnabled: false })
+
+    expect(store.aiEnabled).toBe(false)
+    expect(store.currentLabel).toBe('INBOX')
+    expect(apiClient.listMailbox).toHaveBeenCalledWith('INBOX', 1, 20)
+  })
+
+  it('batchMarkRead forwards selected itemIds and clears selection', async () => {
+    const store = useMailStore()
+    store.toggleSelectItem(11)
+    store.toggleSelectItem(12)
+    vi.mocked(apiClient.batchMarkRead).mockResolvedValue(undefined)
+    vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
+      records: [],
+      total: 0,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.batchMarkRead(true)
+
+    expect(apiClient.batchMarkRead).toHaveBeenCalledWith([11, 12], true)
+    expect(store.selectedItemIds).toEqual([])
+  })
+})

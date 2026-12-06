@@ -1,4 +1,40 @@
-// ============ Auth ============
+// ============ Auth & User ============
+export interface UserSettings {
+  aiEnabled: boolean
+  agentAutoWriteEnabled: boolean
+  llmProvider?: string | null
+  llmBaseUrl?: string | null
+  llmModel?: string | null
+  hasApiKey?: boolean
+  apiKeyMasked?: string | null
+}
+
+export interface UpdateUserSettingsPayload extends Partial<UserSettings> {
+  llmApiKey?: string
+  clearApiKey?: boolean
+}
+
+export interface TestLlmPayload {
+  llmProvider?: string | null
+  llmBaseUrl?: string | null
+  llmModel?: string | null
+  llmApiKey?: string | null
+}
+
+export interface TestLlmResponse {
+  ok: boolean
+  provider: string
+  model: string
+  latencyMs: number
+  message: string
+}
+
+export interface ReanalyzeRecentResponse {
+  queuedCount: number
+  checkedCount: number
+  status: string
+}
+
 export interface UserProfile {
   id: number
   email: string
@@ -7,16 +43,22 @@ export interface UserProfile {
   settings?: UserSettings
 }
 
-export interface UserSettings {
-  aiEnabled: boolean
-  agentAutoWriteEnabled: boolean
+// ============ Categories ============
+export interface CategoryBrief {
+  id: number | null
+  name: string
+  color: string
+}
+
+export interface Category {
+  id: number
+  name: string
+  color: string
+  sortOrder?: number
+  count?: number
 }
 
 // ============ Mailbox Items ============
-/**
- * 邮箱项 - 对应后端 MailboxItemResponse
- * 代表用户对一封邮件的个人视图（已读、标星、优先级等）
- */
 export interface MailboxItem {
   itemId: number
   mailId: number
@@ -28,13 +70,15 @@ export interface MailboxItem {
   starred: boolean
   priority: string
   hasAttachment: boolean
-  receivedAt: string // ISO 8601 format: "2026-06-10T10:30:00"
+  receivedAt: string
+  // Workspace AI 增强字段（AI 开启时填充）
+  summaryPreview?: string
+  category?: CategoryBrief
+  categories?: CategoryBrief[]
+  analysisStatus?: string
+  riskLevel?: string
 }
 
-/**
- * 邮件详情 - 对应后端 MailDetailResponse
- * 包含完整的邮件内容和附件信息
- */
 export interface MailDetail {
   mailId: number
   itemId: number
@@ -51,11 +95,42 @@ export interface MailDetail {
   recipients: string[]
   attachments: Attachment[]
   aiResults: Array<Record<string, unknown>>
+  categories?: CategoryBrief[]
 }
 
-/**
- * 附件 - 对应后端 AttachmentResponse
- */
+export interface WorkspaceMailDetail {
+  itemId: number
+  mailId: number
+  folder: string
+  senderEmail: string
+  recipients: string[]
+  subject: string
+  contentText: string
+  contentHtml: string | null
+  read: boolean
+  starred: boolean
+  priority: string
+  analysis: {
+    status: string
+    summary: string[]
+    category: CategoryBrief
+    categories: CategoryBrief[]
+    junk: boolean
+    riskLevel: string
+    riskHints: string[]
+    priorityScore: number | null
+    mode?: string | null
+    provider?: string | null
+    model?: string | null
+    fallbackReason?: string | null
+  }
+  attachments: Attachment[]
+  agent: {
+    currentMailAgentAvailable: boolean
+  }
+  sentAt: string
+}
+
 export interface Attachment {
   id: number
   fileName: string
@@ -83,9 +158,6 @@ export interface ThreadMessage {
 }
 
 // ============ Send Mail ============
-/**
- * 发送邮件的请求体 - 对应后端 SendMailRequest
- */
 export interface SendMailPayload {
   to: string[]
   cc?: string[]
@@ -97,9 +169,6 @@ export interface SendMailPayload {
   parentMailId?: number
 }
 
-/**
- * 邮件发送响应 - 对应后端 MailSendResponse
- */
 export interface MailSendResponse {
   mailId: number
   messageNo: string
@@ -109,8 +178,21 @@ export interface MailSendResponse {
   }
 }
 
-// ============ Mail synchronization ============
-/** 对应后端 NotificationPollResponse。 */
+// ============ Search ============
+export interface AdvancedSearchParams {
+  keyword?: string
+  folder?: string
+  categoryId?: number
+  starred?: boolean
+  sender?: string
+  read?: boolean
+  dateFrom?: string
+  dateTo?: string
+  page?: number
+  pageSize?: number
+}
+
+// ============ Notifications ============
 export interface NotificationPollResponse {
   unreadCount: number
   newMailCount: number
@@ -120,7 +202,7 @@ export interface NotificationPollResponse {
   cursor: string
 }
 
-// ============ AI Agent ============
+// ============ AI & Agent ============
 export interface AgentTaskResponse {
   task: string
   status: string
@@ -128,29 +210,66 @@ export interface AgentTaskResponse {
   steps?: Array<{ name: string; detail: string }>
 }
 
+export interface AgentHealthResponse {
+  globalEnabled: boolean
+  userAiEnabled: boolean
+  agentAutoWriteEnabled: boolean
+  reachable: boolean
+  status: string
+  pluginVersion: string
+  provider: string
+  model: string
+  llmConfigured?: boolean
+  capabilities: Record<string, unknown>
+  llmUsage: Record<string, unknown>
+}
+
+export interface AgentPendingAction {
+  actionId: string
+  type: 'SET_PRIORITY' | 'SET_CATEGORY' | 'MOVE_TO_JUNK' | 'MARK_READ' | string
+  label: string
+  payload: Record<string, unknown>
+  reason: string
+  status: 'PENDING' | 'EXECUTED' | 'CANCELLED' | 'FAILED' | string
+  execution?: string
+}
+
+export interface AgentToolCall {
+  tool: string
+  status: string
+  source?: string
+  input?: Record<string, unknown>
+  output?: Record<string, unknown>
+  error?: string
+}
+
+export interface AgentChatResponse {
+  sessionId: string
+  status: 'SUCCEEDED' | 'DISABLED' | 'FAILED' | 'PARTIAL' | string
+  answer: string
+  mode?: string
+  provider?: string | null
+  model?: string | null
+  fallbackReason?: string | null
+  toolCalls: AgentToolCall[]
+  pendingActions: AgentPendingAction[]
+}
+
+export interface AgentActionExecuteResponse {
+  status: string
+  actionId: string
+  execution: string
+  message: string
+  details?: Record<string, unknown>
+}
+
 // ============ Workspace API ============
-/**
- * 工作区视图项 - 对应后端 WorkspaceView
- */
 export interface WorkspaceView {
   key: string
   label: string
   count: number
 }
 
-/**
- * 邮件分类 - 对应后端 CategoryResponse
- */
-export interface Category {
-  id: number
-  name: string
-  color?: string
-  count?: number
-}
-
-/**
- * 工作区导航数据 - 对应后端 WorkspaceViewResponse
- */
 export interface WorkspaceViewResponse {
   views: WorkspaceView[]
   folders: WorkspaceView[]

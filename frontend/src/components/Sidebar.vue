@@ -1,47 +1,69 @@
 <script setup lang="ts">
-import { useMailStore } from '../stores/mailStore'
+import { ElMessage } from 'element-plus'
 import { computed, ref } from 'vue'
+import { SMART_VIEW_IDS, STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
+import type { Label } from '../types'
 
 const mailStore = useMailStore()
+
 const showAddTagInput = ref(false)
 const newTagName = ref('')
+const newTagColor = ref('#4f46e5')
 const hoveredLabelId = ref<string | null>(null)
+
+const editingLabel = ref<Label | null>(null)
+const editName = ref('')
+const editColor = ref('#4f46e5')
+const savingEdit = ref(false)
+
 const emit = defineEmits<{
   composeClick: []
   draftClick: []
   settingsClick: []
+  globalAgentClick: []
+  helpClick: []
 }>()
 
-// 系统自带标签的 ID 列表
-const SYSTEM_LABEL_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'TRASH', 'SPAM', 'JUNK']
+const PRESET_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#64748b']
 
-// 系统自带标签（按照指定的顺序）
 const systemLabels = computed(() => {
-  return SYSTEM_LABEL_IDS
+  return STANDARD_FOLDER_IDS
     .map(id => mailStore.labels.find(l => l.id === id))
-    .filter(l => l !== undefined) as typeof mailStore.labels
+    .filter((l): l is Label => l !== undefined)
 })
 
-// 用户个性化标签
-const customLabels = computed(() => {
-  return mailStore.labels.filter(l => !SYSTEM_LABEL_IDS.includes(l.id))
+const smartViews = computed(() => {
+  const keyMap: Record<string, string> = {
+    VIEW_TODAY: 'today',
+    VIEW_IMPORTANT: 'important',
+    VIEW_UNREAD: 'unread',
+    VIEW_JUNK: 'junk'
+  }
+  return SMART_VIEW_IDS.map(id => {
+    const viewKey = keyMap[id]
+    const view = mailStore.workspaceViews.find(v => v.key === viewKey)
+    return {
+      id,
+      name: view?.label || viewKey,
+      count: view?.count ?? 0
+    }
+  })
 })
+
+const customLabels = computed(() => {
+  return mailStore.labels.filter(l => !STANDARD_FOLDER_IDS.includes(l.id))
+})
+
 const isProtectedLabel = (name: string) => name === 'Other' || name === 'Junk Mail'
 
-const isActive = (labelId: string) => {
-  return mailStore.currentLabel === labelId
-}
+const isActive = (labelId: string) => mailStore.currentLabel === labelId
 
 const selectLabel = (labelId: string) => {
   if (labelId === 'DRAFTS') {
     emit('draftClick')
     return
   }
-  mailStore.selectLabel(labelId)
-}
-
-const handleComposeClick = () => {
-  emit('composeClick')
+  void mailStore.selectLabel(labelId)
 }
 
 const getLabelIcon = (labelId: string) => {
@@ -51,24 +73,27 @@ const getLabelIcon = (labelId: string) => {
     SENT: '📤',
     DRAFTS: '✏️',
     TRASH: '🗑️',
-    SPAM: '🚫',
-    JUNK: '🚫'
+    JUNK: '🚫',
+    VIEW_TODAY: '📅',
+    VIEW_IMPORTANT: '🔥',
+    VIEW_UNREAD: '🔔',
+    VIEW_JUNK: '🛡️'
   }
-  return icons[labelId] || '📁'
+  return icons[labelId] || '🏷️'
 }
 
 const handleAddTag = async () => {
   if (!newTagName.value.trim()) {
-    alert('Please enter a tag name')
+    ElMessage.warning('请输入分类名称')
     return
   }
-
   try {
-    await mailStore.addLabel(newTagName.value.trim())
+    await mailStore.addLabel(newTagName.value.trim(), newTagColor.value)
     newTagName.value = ''
     showAddTagInput.value = false
+    ElMessage.success('分类已创建')
   } catch (err) {
-    alert('Failed to add tag: ' + (err instanceof Error ? err.message : 'Unknown error'))
+    ElMessage.error(err instanceof Error ? err.message : '创建分类失败')
   }
 }
 
@@ -77,14 +102,37 @@ const handleCancelAddTag = () => {
   showAddTagInput.value = false
 }
 
-const handleDeleteLabel = async (labelId: string) => {
-  if (confirm(`Delete label "${mailStore.labels.find(l => l.id === labelId)?.name}"?`)) {
-    try {
-      await mailStore.deleteLabel(labelId)
-      hoveredLabelId.value = null
-    } catch (err) {
-      alert('Failed to delete label: ' + (err instanceof Error ? err.message : 'Unknown error'))
-    }
+const openEditDialog = (label: Label) => {
+  editingLabel.value = label
+  editName.value = label.name
+  editColor.value = label.color || '#4f46e5'
+}
+
+const saveEditLabel = async () => {
+  if (!editingLabel.value || !editName.value.trim()) {
+    ElMessage.warning('分类名称不能为空')
+    return
+  }
+  savingEdit.value = true
+  try {
+    await mailStore.editLabel(editingLabel.value.id, editName.value.trim(), editColor.value)
+    editingLabel.value = null
+    ElMessage.success('分类已更新')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '更新分类失败')
+  } finally {
+    savingEdit.value = false
+  }
+}
+
+const handleDeleteLabel = async (label: Label) => {
+  if (!confirm(`确定删除分类 "${label.name}"？该分类下的邮件将保留在收件箱中。`)) return
+  try {
+    await mailStore.deleteLabel(label.id)
+    hoveredLabelId.value = null
+    ElMessage.success('分类已删除')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '删除分类失败')
   }
 }
 </script>
@@ -92,19 +140,44 @@ const handleDeleteLabel = async (labelId: string) => {
 <template>
   <aside class="sidebar">
     <div class="compose-btn-container">
-      <button class="compose-btn" @click="handleComposeClick">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <button class="compose-btn" @click="emit('composeClick')">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="12" y1="5" x2="12" y2="19" />
           <line x1="5" y1="12" x2="19" y2="12" />
         </svg>
-        <span>Compose</span>
+        <span>写邮件</span>
+      </button>
+
+      <button
+        v-if="mailStore.aiEnabled"
+        type="button"
+        class="global-agent-btn"
+        @click="emit('globalAgentClick')"
+      >
+        <span>✨ 全局 AI 助手</span>
       </button>
     </div>
 
     <nav class="labels-section">
-      <!-- 系统自带标签 -->
+      <!-- AI 智能视图（仅 AI Workspace 模式） -->
+      <div v-if="mailStore.aiEnabled" class="labels-group">
+        <div class="group-title">智能视图</div>
+        <button
+          v-for="view in smartViews"
+          :key="view.id"
+          class="label-item"
+          :class="{ active: isActive(view.id) }"
+          @click="selectLabel(view.id)"
+        >
+          <span class="label-icon">{{ getLabelIcon(view.id) }}</span>
+          <span class="label-name">{{ view.name }}</span>
+          <span v-if="view.count > 0" class="label-count">{{ view.count }}</span>
+        </button>
+      </div>
+
+      <!-- 系统文件夹 -->
       <div class="labels-group">
-        <div class="group-title">System Tags</div>
+        <div class="group-title">邮箱文件夹</div>
         <button
           v-for="label in systemLabels"
           :key="label.id"
@@ -118,10 +191,10 @@ const handleDeleteLabel = async (labelId: string) => {
         </button>
       </div>
 
-      <!-- 用户个性化标签 -->
+      <!-- 自定义分类 -->
       <div v-if="customLabels.length > 0" class="labels-group">
-        <div class="group-title">Custom Tags</div>
-        <button
+        <div class="group-title">分类标签</div>
+        <div
           v-for="label in customLabels"
           :key="label.id"
           class="label-item custom-label"
@@ -130,18 +203,24 @@ const handleDeleteLabel = async (labelId: string) => {
           @mouseenter="hoveredLabelId = label.id"
           @mouseleave="hoveredLabelId = null"
         >
-          <span class="label-icon">{{ getLabelIcon(label.id) }}</span>
+          <span class="color-dot" :style="{ backgroundColor: label.color || '#64748b' }" />
           <span class="label-name">{{ label.name }}</span>
           <span v-if="label.count > 0" class="label-count">{{ label.count }}</span>
-          <button
-            v-if="hoveredLabelId === label.id && !isProtectedLabel(label.name)"
-            class="label-delete-btn"
-            @click.stop="handleDeleteLabel(label.id)"
-            title="Delete label"
-          >
-            ✕
-          </button>
-        </button>
+          <div v-if="hoveredLabelId === label.id && !isProtectedLabel(label.name)" class="label-actions">
+            <button
+              type="button"
+              class="label-action-btn"
+              title="编辑分类"
+              @click.stop="openEditDialog(label)"
+            >✎</button>
+            <button
+              type="button"
+              class="label-action-btn danger"
+              title="删除分类"
+              @click.stop="handleDeleteLabel(label)"
+            >✕</button>
+          </div>
+        </div>
       </div>
     </nav>
 
@@ -151,77 +230,130 @@ const handleDeleteLabel = async (labelId: string) => {
           v-model="newTagName"
           type="text"
           class="tag-input"
-          placeholder="Tag name"
+          placeholder="输入分类名称"
           @keyup.enter="handleAddTag"
           @keyup.esc="handleCancelAddTag"
-          autofocus
         />
+        <div class="color-picker-row">
+          <button
+            v-for="c in PRESET_COLORS"
+            :key="c"
+            type="button"
+            class="color-swatch"
+            :class="{ selected: newTagColor === c }"
+            :style="{ backgroundColor: c }"
+            @click="newTagColor = c"
+          />
+        </div>
         <div class="input-actions">
-          <button class="action-btn confirm" @click="handleAddTag" title="Confirm">✓</button>
-          <button class="action-btn cancel" @click="handleCancelAddTag" title="Cancel">✕</button>
+          <button class="action-btn confirm" @click="handleAddTag" title="确认">✓ 确定</button>
+          <button class="action-btn cancel" @click="handleCancelAddTag" title="取消">✕ 取消</button>
         </div>
       </div>
-      <button v-else class="add-tag-btn" @click="showAddTagInput = true" title="Add Tag">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        <span>Add Tag</span>
+      <button v-else class="add-tag-btn" @click="showAddTagInput = true">
+        <span>+ 新建分类</span>
       </button>
+
       <div class="footer-buttons">
-        <button class="settings-btn" title="Settings" @click="emit('settingsClick')">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M12 1v6m0 6v6M4.22 4.22l4.24 4.24m3.08 3.08l4.24 4.24M1 12h6m6 0h6m-16.78 7.78l4.24-4.24m3.08-3.08l4.24-4.24" />
-          </svg>
+        <button class="settings-btn" title="设置" @click="emit('settingsClick')">
+          ⚙ 设置
         </button>
-        <button class="help-btn">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 16v-4M12 8h.01" />
-          </svg>
+        <button class="help-btn" title="使用帮助" @click="emit('helpClick')">
+          ❓ 帮助
         </button>
       </div>
     </div>
+
+    <el-dialog
+      :model-value="Boolean(editingLabel)"
+      title="编辑分类"
+      width="360px"
+      @update:model-value="editingLabel = null"
+    >
+      <div class="edit-form">
+        <label>
+          <span>分类名称</span>
+          <input v-model="editName" class="tag-input" placeholder="分类名称" />
+        </label>
+        <div class="color-picker-row">
+          <button
+            v-for="c in PRESET_COLORS"
+            :key="c"
+            type="button"
+            class="color-swatch"
+            :class="{ selected: editColor === c }"
+            :style="{ backgroundColor: c }"
+            @click="editColor = c"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" class="action-btn cancel" @click="editingLabel = null">取消</button>
+        <button type="button" class="action-btn confirm" :disabled="savingEdit" @click="saveEditLabel">
+          {{ savingEdit ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </el-dialog>
   </aside>
 </template>
 
 <style scoped>
 .sidebar {
-  width: 240px;
+  width: 244px;
   flex-shrink: 0;
   background: #fff;
   border-right: 1px solid #e5e7eb;
   display: flex;
   flex-direction: column;
-  padding: 16px 0;
+  padding: 14px 0;
   overflow-y: auto;
 }
 
 .compose-btn-container {
-  padding: 0 12px 16px;
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .compose-btn {
   width: 100%;
   padding: 10px 12px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
   color: white;
   border: none;
-  border-radius: 12px;
+  border-radius: 10px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: all 0.2s;
-  box-shadow: 0 2px 4px rgba(102, 126, 234, 0.3);
+  transition: transform 0.15s, box-shadow 0.15s;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
 }
 
 .compose-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 8px rgba(102, 126, 234, 0.4);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.35);
+}
+
+.global-agent-btn {
+  width: 100%;
+  padding: 8px 12px;
+  background: #f5f3ff;
+  color: #5b21b6;
+  border: 1px solid #ddd6fe;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.global-agent-btn:hover {
+  background: #ede9fe;
 }
 
 .labels-section {
@@ -235,42 +367,31 @@ const handleDeleteLabel = async (labelId: string) => {
 .labels-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .group-title {
-  padding: 8px 10px;
+  padding: 6px 10px 4px;
   font-size: 11px;
   font-weight: 600;
-  text-transform: uppercase;
   color: #9ca3af;
-  letter-spacing: 0.5px;
-  margin-top: 4px;
-}
-
-.section-title {
-  display: none;
-}
-
-.labels-divider {
-  display: none;
+  letter-spacing: 0.4px;
 }
 
 .label-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 9px;
+  padding: 7px 10px;
   background: transparent;
   border: none;
-  border-radius: 0 20px 20px 0;
+  border-radius: 8px;
   cursor: pointer;
   color: #374151;
   font-size: 13px;
-  transition: all 0.2s;
+  transition: background 0.15s;
   width: 100%;
-  justify-content: flex-start;
-  position: relative;
+  box-sizing: border-box;
 }
 
 .label-item:hover {
@@ -278,19 +399,22 @@ const handleDeleteLabel = async (labelId: string) => {
 }
 
 .label-item.active {
-  background: #e0e7ff;
-  color: #667eea;
-  font-weight: 500;
-}
-
-.label-item.custom-label.hovered {
-  padding-right: 4px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-weight: 600;
 }
 
 .label-icon {
-  flex: 0 0 20px;
+  flex: 0 0 18px;
   text-align: center;
-  font-size: 16px;
+  font-size: 15px;
+}
+
+.color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .label-name {
@@ -303,38 +427,40 @@ const handleDeleteLabel = async (labelId: string) => {
 
 .label-count {
   flex: 0 0 auto;
-  padding: 2px 6px;
+  padding: 1px 6px;
   background: #f3f4f6;
   border-radius: 10px;
   font-size: 11px;
   color: #6b7280;
-  font-weight: 500;
 }
 
 .label-item.active .label-count {
-  background: transparent;
-  color: #667eea;
+  background: #e0e7ff;
+  color: #4338ca;
 }
 
-.label-delete-btn {
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  background: none;
-  border: none;
-  color: #ef4444;
-  cursor: pointer;
-  font-size: 16px;
+.label-actions {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  transition: all 0.2s;
+  gap: 4px;
 }
 
-.label-delete-btn:hover {
-  background: #fef2f2;
+.label-action-btn {
+  border: 0;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.label-action-btn:hover {
+  background: #e5e7eb;
+  color: #111827;
+}
+
+.label-action-btn.danger:hover {
+  background: #fee2e2;
   color: #dc2626;
 }
 
@@ -348,52 +474,63 @@ const handleDeleteLabel = async (labelId: string) => {
 }
 
 .add-tag-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   background: transparent;
-  border: 1px solid #e5e7eb;
+  border: 1px dashed #cbd5e1;
   border-radius: 8px;
   cursor: pointer;
-  color: #667eea;
+  color: #4f46e5;
   font-size: 13px;
   font-weight: 500;
-  transition: all 0.2s;
-  width: 100%;
-  justify-content: center;
 }
 
 .add-tag-btn:hover {
-  background: #f0f4ff;
-  border-color: #667eea;
+  background: #f5f3ff;
+  border-color: #6366f1;
 }
 
-.add-tag-btn svg {
-  flex: 0 0 20px;
-}
-
-.add-tag-input-container {
+.add-tag-input-container,
+.edit-form {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 0;
+}
+
+.edit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #374151;
 }
 
 .tag-input {
-  padding: 8px 10px;
-  border: 1px solid #667eea;
+  padding: 7px 10px;
+  border: 1px solid #c7d2fe;
   border-radius: 6px;
   font-size: 13px;
   outline: none;
-  transition: all 0.2s;
   width: 100%;
   box-sizing: border-box;
 }
 
-.tag-input:focus {
-  border-color: #764ba2;
-  box-shadow: 0 0 4px rgba(102, 126, 234, 0.2);
+.color-picker-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.color-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.color-swatch.selected {
+  border-color: #111827;
+  transform: scale(1.1);
 }
 
 .input-actions {
@@ -401,36 +538,24 @@ const handleDeleteLabel = async (labelId: string) => {
   gap: 6px;
 }
 
-.input-actions .action-btn {
+.action-btn {
   flex: 1;
-  padding: 6px 8px;
+  padding: 6px 10px;
   border: 1px solid #e5e7eb;
   border-radius: 6px;
   background: white;
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  transition: all 0.2s;
+  font-size: 12px;
 }
 
-.input-actions .action-btn.confirm {
-  color: #10b981;
-  border-color: #10b981;
+.action-btn.confirm {
+  color: #fff;
+  background: #4f46e5;
+  border-color: #4f46e5;
 }
 
-.input-actions .action-btn.confirm:hover {
-  background: #f0fdf4;
-  border-color: #059669;
-}
-
-.input-actions .action-btn.cancel {
-  color: #ef4444;
-  border-color: #ef4444;
-}
-
-.input-actions .action-btn.cancel:hover {
-  background: #fef2f2;
-  border-color: #dc2626;
+.action-btn.cancel {
+  color: #4b5563;
 }
 
 .footer-buttons {
@@ -441,21 +566,18 @@ const handleDeleteLabel = async (labelId: string) => {
 .settings-btn,
 .help-btn {
   flex: 1;
-  padding: 8px;
-  background: transparent;
+  padding: 7px 8px;
+  background: #f9fafb;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   cursor: pointer;
-  color: #6b7280;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s;
+  color: #4b5563;
+  font-size: 12px;
 }
 
 .settings-btn:hover,
 .help-btn:hover {
-  background: #f9fafb;
-  color: #1f2937;
+  background: #f3f4f6;
+  color: #111827;
 }
 </style>
