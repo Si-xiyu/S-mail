@@ -5,12 +5,19 @@ import type {
   AgentChatResponse,
   AgentHealthResponse,
   AgentTaskResponse,
+  AiComposePayload,
+  AiComposeResponse,
+  AiRewritePayload,
+  AiRewriteResponse,
   Category,
+  DailyBriefingResponse,
   MailDetail,
   MailboxItem,
   MailSendResponse,
   NotificationPollResponse,
   PendingAttachment,
+  PreSendCheckPayload,
+  PreSendCheckResponse,
   ReanalyzeRecentResponse,
   SendMailPayload,
   TestLlmPayload,
@@ -521,6 +528,46 @@ export async function executeAgentAction(payload: {
   const { data } = await http.post<ApiResponse<AgentActionExecuteResponse>>('/agent/actions/execute', payload)
   if (data.code !== 0) {
     throw new Error(data.message)
+  }
+  return data.data
+}
+
+export async function aiCompose(payload: AiComposePayload): Promise<AiComposeResponse> {
+  const { data } = await http.post<ApiResponse<AiComposeResponse>>('/ai/compose', payload, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || 'AI 写邮件失败')
+  }
+  return data.data
+}
+
+export async function aiRewrite(payload: AiRewritePayload): Promise<AiRewriteResponse> {
+  const { data } = await http.post<ApiResponse<AiRewriteResponse>>('/ai/rewrite', payload, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || 'AI 润色失败')
+  }
+  return data.data
+}
+
+export async function aiPreSendCheck(payload: PreSendCheckPayload): Promise<PreSendCheckResponse> {
+  const { data } = await http.post<ApiResponse<PreSendCheckResponse>>('/ai/pre-send-check', payload, {
+    timeout: 7000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '发送前检查失败')
+  }
+  return data.data
+}
+
+export async function getDailyBriefing(): Promise<DailyBriefingResponse> {
+  const { data } = await http.post<ApiResponse<DailyBriefingResponse>>('/ai/briefing', {}, {
+    timeout: 35000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '生成今日简报失败')
   }
   return data.data
 }

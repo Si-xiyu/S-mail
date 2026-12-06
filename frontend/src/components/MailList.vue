@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { computed, ref } from 'vue'
-import { useMailStore } from '../stores/mailStore'
+import { SMART_VIEW_IDS, useMailStore } from '../stores/mailStore'
 import type { MailboxItem } from '../types/mail'
+import DailyBriefingCard from './DailyBriefingCard.vue'
 
 const mailStore = useMailStore()
 const selectedItemId = ref<number | null>(null)
@@ -10,6 +11,11 @@ const selectedItemId = ref<number | null>(null)
 const emit = defineEmits<{
   selectMail: [itemId: number]
 }>()
+
+const showBriefing = computed(() =>
+  mailStore.aiEnabled &&
+  (mailStore.currentLabel === 'INBOX' || SMART_VIEW_IDS.includes(mailStore.currentLabel))
+)
 
 const items = computed(() => mailStore.currentMailItems)
 
@@ -125,6 +131,8 @@ const formatTime = (iso: string) => {
       <span>{{ mailStore.error }}</span>
       <button type="button" @click="mailStore.refreshCurrent()">重试</button>
     </div>
+
+    <DailyBriefingCard v-if="showBriefing" @select-mail="emit('selectMail', $event)" />
 
     <div v-if="mailStore.isLoading" class="loading-state">正在加载…</div>
     <div v-else class="list-container">

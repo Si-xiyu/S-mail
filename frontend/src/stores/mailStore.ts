@@ -5,6 +5,7 @@ import type { Label, Mail, MailItem, User } from '../types'
 import type {
   AdvancedSearchParams,
   AgentHealthResponse,
+  DailyBriefingResponse,
   MailboxItem,
   MailDetail,
   MailSendResponse,
@@ -32,9 +33,12 @@ export const useMailStore = defineStore('mail', () => {
   const user = ref<User | null>(null)
   const userSettings = ref<UserSettings>({
     aiEnabled: true,
-    agentAutoWriteEnabled: false
+    agentAutoWriteEnabled: false,
+    preSendCheckEnabled: true
   })
   const agentHealth = ref<AgentHealthResponse | null>(null)
+  const dailyBriefing = ref<DailyBriefingResponse | null>(null)
+  const briefingLoading = ref(false)
 
   const currentLabel = ref<string>('INBOX')
 
@@ -214,6 +218,7 @@ export const useMailStore = defineStore('mail', () => {
     mailDetailCache.value.clear()
     workspaceDetailCache.value.clear()
     mailThreadCache.value.clear()
+    dailyBriefing.value = null
     currentLabel.value = 'INBOX'
     searchQuery.value = ''
     advancedFilters.value = {}
@@ -764,6 +769,17 @@ export const useMailStore = defineStore('mail', () => {
     return updated
   }
 
+  const generateDailyBriefing = async (): Promise<DailyBriefingResponse> => {
+    briefingLoading.value = true
+    try {
+      const res = await apiClient.getDailyBriefing()
+      dailyBriefing.value = res
+      return res
+    } finally {
+      briefingLoading.value = false
+    }
+  }
+
   const updateUsername = async (username: string): Promise<void> => {
     const profile = await apiClient.updateUserProfile(username)
     user.value = {
@@ -896,6 +912,9 @@ export const useMailStore = defineStore('mail', () => {
     deleteLabel,
     initializeCategories,
     updateSettings,
+    dailyBriefing,
+    briefingLoading,
+    generateDailyBriefing,
     updateUsername,
     getMailById,
     markAsRead,
