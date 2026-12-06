@@ -47,6 +47,11 @@ const handleLogin = async () => {
 const goToRegister = () => {
   router.push('/auth/register')
 }
+
+const fillDemoAccount = (email: string) => {
+  form.value.email = email
+  form.value.password = 'Password123!'
+}
 </script>
 
 <template>
@@ -87,6 +92,15 @@ const goToRegister = () => {
       <div class="register-link">
         <span>没有账户？</span>
         <el-button link @click="goToRegister" type="primary">去注册</el-button>
+      </div>
+
+      <div class="demo-box">
+        <p>演示账号（密码：<code>Password123!</code>）</p>
+        <div class="demo-buttons">
+          <button type="button" @click="fillDemoAccount('demo@smartmail.local')">demo@smartmail.local</button>
+          <button type="button" @click="fillDemoAccount('teacher@smartmail.local')">teacher@smartmail.local</button>
+          <button type="button" @click="fillDemoAccount('alice@smartmail.local')">alice@smartmail.local</button>
+        </div>
       </div>
     </div>
   </div>
@@ -157,6 +171,36 @@ const goToRegister = () => {
 .register-link :deep(.el-button) {
   padding: 0;
   font-size: 14px;
+}
+
+.demo-box {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed #e5e7eb;
+  text-align: center;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.demo-box p {
+  margin: 0 0 8px;
+}
+
+.demo-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.demo-buttons button {
+  border: 1px solid #ddd6fe;
+  background: #f5f3ff;
+  color: #4338ca;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
 }
 
 @media (max-width: 480px) {

@@ -1,21 +1,25 @@
 <script setup lang="ts">
 import { ElMessage, ElNotification } from 'element-plus'
-import { ref, onBeforeUnmount, onMounted, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as apiClient from '../api/client'
-import TopBar from '../components/TopBar.vue'
-import Sidebar from '../components/Sidebar.vue'
-import MailList from '../components/MailList.vue'
-import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import ComposeDialog from '../components/ComposeDialog.vue'
+import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
+import HelpDialog from '../components/HelpDialog.vue'
+import MailDetailDrawer from '../components/MailDetailDrawer.vue'
+import MailList from '../components/MailList.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
+import Sidebar from '../components/Sidebar.vue'
+import TopBar from '../components/TopBar.vue'
 import { useMailStore } from '../stores/mailStore'
 
 const mailStore = useMailStore()
 const router = useRouter()
-const selectedMailId = ref<string | null>(null)
+const selectedItemId = ref<number | null>(null)
 const showCompose = ref(false)
 const showSettings = ref(false)
+const showGlobalAgent = ref(false)
+const showHelp = ref(false)
 const syncing = ref(false)
 const lastSyncedAt = ref<Date | null>(null)
 const savedPollInterval = Number(localStorage.getItem('smartmail_poll_interval'))
@@ -61,7 +65,6 @@ const pollMailbox = async (manual: boolean) => {
   }
 }
 
-// 初始化用户信息
 onMounted(() => {
   window.addEventListener('smartmail:unauthorized', handleUnauthorized)
   window.addEventListener('smartmail:draft-changed', handleDraftChanged)
@@ -83,31 +86,32 @@ watch(pollInterval, value => {
 
 const handleUnauthorized = () => {
   window.clearInterval(pollTimer)
-  mailStore.logout()
+  mailStore.logout(false)
   router.replace('/auth/login')
 }
 
 const handleDraftChanged = () => mailStore.refreshDraftCount()
 
-const handleSelectMail = (mailId: string) => {
-  selectedMailId.value = mailId
+const handleSelectMail = (itemId: number) => {
+  selectedItemId.value = itemId
 }
-
-const handleComposeBtnClick = () => {
-  showCompose.value = true
-}
-
 </script>
 
 <template>
   <div class="mail-app">
-    <TopBar />
+    <TopBar
+      @global-agent-click="showGlobalAgent = true"
+      @settings-click="showSettings = true"
+      @help-click="showHelp = true"
+    />
 
     <div class="main-container">
       <Sidebar
-        @compose-click="handleComposeBtnClick"
-        @draft-click="handleComposeBtnClick"
+        @compose-click="showCompose = true"
+        @draft-click="showCompose = true"
         @settings-click="showSettings = true"
+        @global-agent-click="showGlobalAgent = true"
+        @help-click="showHelp = true"
       />
 
       <MailList @select-mail="handleSelectMail" />
@@ -121,7 +125,9 @@ const handleComposeBtnClick = () => {
       :syncing="syncing"
       @sync-now="pollMailbox(true)"
     />
-    <MailDetailDrawer :mail-id="selectedMailId" @close="selectedMailId = null" />
+    <MailDetailDrawer :item-id="selectedItemId" @close="selectedItemId = null" @open-settings="showSettings = true" />
+    <GlobalAgentDrawer v-model="showGlobalAgent" @open-item="handleSelectMail" @open-settings="showSettings = true" />
+    <HelpDialog v-model="showHelp" />
   </div>
 </template>
 
