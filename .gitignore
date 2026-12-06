@@ -17,6 +17,8 @@ venv/
 
 # Environment and secrets
 .env
+.env.*
+!.env.example
 *.local
 
 # IDE / OS
@@ -31,5 +33,6 @@ Thumbs.db
 doc/周报/
 
 # Runtime storage
+backend/storage/
 storage/attachments/*
 !storage/attachments/.gitkeep

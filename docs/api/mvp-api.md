@@ -65,9 +65,36 @@ Authorization: Bearer <token>
 }
 ```
 
+### POST `/api/v1/auth/logout`
+
+注销当前 Bearer Token（加入服务端内存黑名单，立即失效）。
+
+### POST `/api/v1/auth/refresh`
+
+携带有效 Bearer Token 换取新 Token。
+
 ### GET `/api/v1/users/me`
 
-返回当前用户和设置摘要。
+返回当前用户信息和 `settings`（`aiEnabled`、`agentAutoWriteEnabled`）。
+
+### PATCH `/api/v1/users/me`
+
+修改当前用户昵称（`{"username": "..."}`）。
+
+### POST `/api/v1/users/me/password`
+
+修改登录密码（`{"oldPassword": "...", "newPassword": "..."}`）。
+
+### PATCH `/api/v1/users/me/settings`
+
+更新用户 AI 插件开关与 Agent 自动写策略：
+
+```json
+{
+  "aiEnabled": true,
+  "agentAutoWriteEnabled": false
+}
+```
 
 ## 3. Workspace API
 
@@ -265,9 +292,17 @@ Authorization: Bearer <token>
 }
 ```
 
-### DELETE `/api/v1/mailbox/items/{itemId}`
+### DELETE `/api/v1/mailbox/items/{itemId}/categories/{categoryId}`
 
-第一次删除移入 Trash；Trash 中再次删除则对当前用户隐藏。
+从指定邮件移除某个标签。
+
+### POST `/api/v1/mailbox/items/batch/{read|star|delete|move}`
+
+批量更新选中邮件条目（`itemIds: number[]`）。
+
+### GET `/api/v1/mailbox/search`
+
+支持 `keyword`、`folder`、`categoryId`、`starred`、`sender`、`read`、`dateFrom`（`YYYY-MM-DD`）、`dateTo`、`page`、`pageSize` 组合搜索。
 
 ## 6. Category API
 
@@ -333,80 +368,30 @@ Authorization: Bearer <token>
 - `DELETED`
 - `MARKED_JUNK`
 
-## 8. Agent API
+## 8. 交互式 Agent API（已落地后端门面）
 
-### POST `/api/v1/agent/sessions`
+### GET `/api/v1/agent/health`
 
-创建交互式 Agent 会话。
+返回全局及当前用户的 AI 开关状态、Agent 可达性与当前推理引擎（`RULES` / `DEEPSEEK`）。
 
-当前邮件 Agent：
+### POST `/api/v1/agent/chat`
 
-```json
-{
-  "scope": "CURRENT_MAIL",
-  "itemId": 101
-}
-```
-
-全局 Agent：
-
-```json
-{
-  "scope": "GLOBAL"
-}
-```
-
-响应：
+向 Current-Mail Agent 或 Global Agent 发送消息：
 
 ```json
 {
   "sessionId": "as_123",
-  "scope": "CURRENT_MAIL"
+  "scope": "CURRENT_MAIL",
+  "mailItemId": 101,
+  "message": "把这封邮件设为高优先级"
 }
 ```
 
-### POST `/api/v1/agent/sessions/{sessionId}/messages`
+`agentAutoWriteEnabled=false` 时返回 `pendingActions` 供前端确认；为 `true` 时后端直接执行白名单动作并返回 `EXECUTED`。
 
-```json
-{
-  "content": "帮我总结这封邮件需要我做什么"
-}
-```
+### POST `/api/v1/agent/actions/execute`
 
-响应：
-
-```json
-{
-  "messageId": "msg_456",
-  "answer": "这封邮件要求你在明天下午前提交项目进度，并准备 5 分钟演示。",
-  "toolCalls": [
-    {
-      "tool": "mail_context_tool",
-      "status": "SUCCEEDED"
-    }
-  ],
-  "pendingActions": []
-}
-```
-
-写操作默认返回待确认动作：
-
-```json
-{
-  "answer": "我可以把这封邮件移动到 Junk。",
-  "pendingActions": [
-    {
-      "actionId": "act_789",
-      "type": "MOVE_TO_JUNK",
-      "label": "移入 Junk"
-    }
-  ]
-}
-```
-
-### POST `/api/v1/agent/actions/{actionId}/confirm`
-
-用户确认 Agent 写操作。
+用户确认后提交写操作，由后端校验权限并通过内部工具服务落地执行。
 
 ## 9. AI Analysis API
 
