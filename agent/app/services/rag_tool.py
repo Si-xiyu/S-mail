@@ -81,7 +81,7 @@ class RagTool:
                 tool="rag_tool",
                 status="MOCK",
                 input={"query": query, "futurePipeline": ["BM25", "VECTOR", "RRF"]},
-                output={"records": selected},
+                output={"records": selected, "retrievalFailed": uid > 0},
                 source="MOCK",
             ),
             "MOCK",

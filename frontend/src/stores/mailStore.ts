@@ -510,7 +510,8 @@ export const useMailStore = defineStore('mail', () => {
       mailThreadCache.value.clear()
       mailDetailCache.value.clear()
       workspaceDetailCache.value.clear()
-      await refreshCurrent()
+      // Delivery succeeded even if refreshing the current view fails.
+      await refreshCurrent().catch(() => undefined)
       return result
     } catch (err) {
       error.value = err instanceof Error ? err.message : '发送邮件失败'
@@ -578,7 +579,8 @@ export const useMailStore = defineStore('mail', () => {
       await apiClient.moveMail(itemId, folder)
       mailDetailCache.value.delete(itemId)
       workspaceDetailCache.value.delete(itemId)
-      await refreshCurrent()
+      // The move has already succeeded. Surface refresh errors through the list state.
+      await refreshCurrent().catch(() => undefined)
       void refreshUnreadCounts()
     } catch (err) {
       error.value = err instanceof Error ? err.message : '移动邮件失败'

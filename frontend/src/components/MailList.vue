@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, ref } from 'vue'
+import { computed, h, ref } from 'vue'
 import { SMART_VIEW_IDS, useMailStore } from '../stores/mailStore'
 import type { MailboxItem } from '../types/mail'
 import DailyBriefingCard from './DailyBriefingCard.vue'
@@ -37,13 +37,41 @@ const handleSelectMail = async (item: MailboxItem) => {
   emit('selectMail', item.itemId)
 }
 
-const handleToggleStar = async (item: MailboxItem) => {
+const pendingRows = ref(new Set<number>())
+
+const runRowAction = async (itemId: number, action: () => Promise<void>) => {
+  if (pendingRows.value.has(itemId)) return
+  pendingRows.value.add(itemId)
   try {
-    await mailStore.starMail(item.itemId, !item.starred)
+    await action()
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '更新星标失败')
+    ElMessage.error(error instanceof Error ? error.message : '邮件操作失败')
+  } finally {
+    pendingRows.value.delete(itemId)
   }
 }
+
+const moveToTrash = (item: MailboxItem) => runRowAction(item.itemId, async () => {
+  await mailStore.moveMail(item.itemId, 'TRASH')
+  const toast = ElMessage({
+    type: 'success',
+    duration: 6000,
+    message: h('span', [
+      '已移入垃圾箱 ',
+      h('button', {
+        type: 'button',
+        class: 'el-button is-link el-button--primary',
+        onClick: () => {
+          toast.close()
+          void runRowAction(item.itemId, async () => {
+            await mailStore.moveMail(item.itemId, 'RESTORE')
+            ElMessage.success('已恢复邮件')
+          })
+        }
+      }, '撤销')
+    ])
+  })
+})
 
 const runBatch = async (fn: () => Promise<void>, okText: string) => {
   try {
@@ -144,7 +172,9 @@ const formatTime = (iso: string) => {
           selected: selectedItemId === item.itemId,
           unread: !item.read
         }"
+        tabindex="0"
         @click="handleSelectMail(item)"
+        @keydown.enter.self.prevent="handleSelectMail(item)"
       >
         <div class="row-checkbox" @click.stop>
           <input
@@ -157,9 +187,13 @@ const formatTime = (iso: string) => {
 
         <div class="row-star">
           <button
+            type="button"
             class="star-btn"
+            :aria-label="item.starred ? '取消星标' : '标星'"
+            :aria-pressed="item.starred"
+            :disabled="pendingRows.has(item.itemId)"
             :class="{ starred: item.starred }"
-            @click.stop="handleToggleStar(item)"
+            @click.stop="runRowAction(item.itemId, () => mailStore.starMail(item.itemId, !item.starred))"
           >⭐</button>
         </div>
 
@@ -201,6 +235,19 @@ const formatTime = (iso: string) => {
 
         <div class="row-time">
           <span class="time-text">{{ formatTime(item.receivedAt) }}</span>
+          <div class="row-actions" @click.stop>
+            <button
+              type="button"
+              :disabled="pendingRows.has(item.itemId)"
+              @click="runRowAction(item.itemId, () => mailStore.markMailRead(item.itemId, !item.read))"
+            >{{ item.read ? '标未读' : '标已读' }}</button>
+            <button
+              v-if="item.folder !== 'TRASH'"
+              type="button"
+              :disabled="pendingRows.has(item.itemId)"
+              @click="moveToTrash(item)"
+            >移入垃圾箱</button>
+          </div>
         </div>
       </div>
     </div>
@@ -476,8 +523,45 @@ const formatTime = (iso: string) => {
 }
 
 .row-time {
+  position: relative;
   flex: 0 0 72px;
   text-align: right;
+}
+
+.row-actions {
+  position: absolute;
+  inset: 50% 0 auto auto;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 4px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mail-row:hover .row-actions,
+.mail-row:focus-within .row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.row-actions button {
+  background: #fff;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+
+@media (hover: none) {
+  .row-time { flex-basis: auto; }
+  .row-actions {
+    position: static;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .time-text {

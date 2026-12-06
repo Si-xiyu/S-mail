@@ -6,6 +6,7 @@ import { STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
 
 const emit = defineEmits<{
   globalAgentClick: []
+  quickSearchClick: []
   helpClick: []
   settingsClick: []
 }>()
@@ -128,6 +129,13 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
           title="高级筛选"
           @click="showAdvanced = !showAdvanced"
         >筛选 ▾</button>
+        <button
+          type="button"
+          class="filter-toggle"
+          aria-keyshortcuts="Meta+K Control+K"
+          title="快捷搜索 (⌘/Ctrl+K)"
+          @click="emit('quickSearchClick')"
+        >快捷搜索</button>
       </div>
 
       <div v-if="showAdvanced" class="advanced-panel">
@@ -266,6 +274,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 
 .search-box input {
   flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   outline: none;
@@ -280,6 +289,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 }
 
 .filter-toggle {
+  white-space: nowrap;
   border: 1px solid #e5e7eb;
   background: #fff;
   color: #4b5563;

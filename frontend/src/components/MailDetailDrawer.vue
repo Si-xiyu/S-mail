@@ -2,6 +2,7 @@
 import { ElMessage } from 'element-plus'
 import { computed, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
+import { useSendUndo } from '../composables/useSendUndo'
 import { STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
 import type {
   AgentPendingAction,
@@ -15,7 +16,7 @@ import type {
 import { sanitizeHtml } from '../utils/sanitizeHtml'
 import PreSendCheckModal from './PreSendCheckModal.vue'
 
-const props = defineProps<{ itemId?: number | null }>()
+const props = defineProps<{ itemId?: number | null; fromAssistant?: boolean }>()
 const emit = defineEmits<{ close: []; openSettings: [] }>()
 const mailStore = useMailStore()
 
@@ -24,9 +25,12 @@ const workspaceDetail = ref<WorkspaceMailDetail | null>(null)
 const thread = ref<ThreadMessage[]>([])
 const loading = ref(false)
 const replyMode = ref<'none' | 'reply' | 'forward'>('none')
+const replyParent = ref<Pick<ThreadMessage, 'mailId' | 'subject' | 'senderEmail'> | null>(null)
+const replyDrafts = ref<Record<number, { to: string; content: string }>>({})
 const replyTo = ref('')
 const replyContent = ref('')
 const sending = ref(false)
+const { pending: pendingSend, cancel: cancelSend, waitForSend } = useSendUndo()
 const checkingReply = ref(false)
 const showReplyPolish = ref(false)
 const polishingReply = ref(false)
@@ -79,7 +83,12 @@ const displayCategories = computed(() => {
 })
 
 const load = async () => {
-  if (!props.itemId) {
+  const itemId = props.itemId
+  cancelSend()
+  replyMode.value = 'none'
+  replyParent.value = null
+  replyPreSendVisible.value = false
+  if (!itemId) {
     detail.value = null
     workspaceDetail.value = null
     thread.value = []
@@ -87,18 +96,24 @@ const load = async () => {
     return
   }
   loading.value = true
-  replyMode.value = 'none'
   agentSessionId.value = `item_${props.itemId}_${Date.now()}`
   agentMessages.value = []
   try {
     const [mailRes, wsRes] = await Promise.all([
-      mailStore.getMailDetailByItem(props.itemId, true),
-      mailStore.aiEnabled ? mailStore.getWorkspaceDetail(props.itemId, true) : Promise.resolve(null)
+      mailStore.getMailDetailByItem(itemId, true),
+      mailStore.aiEnabled ? mailStore.getWorkspaceDetail(itemId, true) : Promise.resolve(null)
     ])
+    if (props.itemId !== itemId) return
     detail.value = mailRes
     workspaceDetail.value = wsRes
     if (mailRes) {
-      thread.value = await mailStore.getMailThread(mailRes.mailId, true)
+      const messages = await mailStore.getMailThread(mailRes.mailId, true)
+      if (props.itemId !== itemId) return
+      thread.value = messages
+      replyDrafts.value = {}
+      for (const mailId of new Set([mailRes.mailId, ...messages.map(message => message.mailId)])) {
+        restoreReplyDraft(mailId)
+      }
       if (!mailRes.read) {
         await mailStore.markMailRead(mailRes.itemId, true)
         mailRes.read = true
@@ -107,23 +122,60 @@ const load = async () => {
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '加载邮件失败')
   } finally {
-    loading.value = false
+    if (props.itemId === itemId) loading.value = false
   }
 }
 
+const replyDraftKey = (mailId: number) => `smartmail_reply_${mailStore.user?.id ?? 'anonymous'}_${mailId}`
+
+const restoreReplyDraft = (mailId: number) => {
+  try {
+    const raw = localStorage.getItem(replyDraftKey(mailId))
+    if (!raw) return
+    const draft = JSON.parse(raw)
+    if (typeof draft.to === 'string' && typeof draft.content === 'string') {
+      replyDrafts.value[mailId] = draft
+    }
+  } catch {
+    // An unavailable or invalid browser draft leaves the reply ready for new text.
+  }
+}
+
+const updateReplyDraft = (mailId: number, draft?: { to: string; content: string }) => {
+  if (draft) replyDrafts.value[mailId] = draft
+  else delete replyDrafts.value[mailId]
+  try {
+    if (draft) localStorage.setItem(replyDraftKey(mailId), JSON.stringify(draft))
+    else localStorage.removeItem(replyDraftKey(mailId))
+  } catch {
+    // Keep the in-memory draft usable when browser storage is unavailable.
+  }
+}
+
+watch([replyTo, replyContent], ([to, content]) => {
+  if (replyMode.value === 'reply' && replyParent.value) {
+    updateReplyDraft(replyParent.value.mailId, content.trim() ? { to, content } : undefined)
+  }
+}, { flush: 'sync' })
+
 watch(() => props.itemId, load, { immediate: true })
 
-const startReply = () => {
-  if (!detail.value) return
-  replyMode.value = 'reply'
-  replyTo.value = detail.value.senderEmail === mailStore.user?.email
+const startReply = (parent: typeof replyParent.value = detail.value) => {
+  if (!parent || !detail.value || sending.value || pendingSend.value || checkingReply.value) return
+  replyMode.value = 'none'
+  const saved = replyDrafts.value[parent.mailId]
+  replyParent.value = parent
+  replyTo.value = saved?.to ?? (parent.senderEmail === mailStore.user?.email
     ? detail.value.recipients[0] || ''
-    : detail.value.senderEmail
-  replyContent.value = ''
+    : parent.senderEmail)
+  replyContent.value = saved?.content ?? ''
+  replyUndoBackup.value = null
+  replyMode.value = 'reply'
 }
 
 const startForward = () => {
   if (!detail.value) return
+  replyParent.value = detail.value
   replyMode.value = 'forward'
   replyTo.value = ''
   replyContent.value = `\n\n---------- 转发邮件 ----------\n发件人：${detail.value.senderEmail}\n主题：${detail.value.subject}\n\n${detail.value.contentText}`
@@ -133,7 +185,10 @@ const generateAiDraft = async () => {
   if (!detail.value || generatingDraft.value) return
   generatingDraft.value = true
   try {
-    const res = await apiClient.generateAiReplyDraft(detail.value.mailId)
+    const parent = replyMode.value === 'reply' && replyParent.value ? replyParent.value : detail.value
+    const itemId = props.itemId
+    const res = await apiClient.generateAiReplyDraft(parent.mailId)
+    if (props.itemId !== itemId) return
     if (res.status === 'DISABLED') {
       ElMessage.warning('AI 插件当前已关闭')
       return
@@ -143,8 +198,8 @@ const generateAiDraft = async () => {
       ElMessage.warning('未能生成回复草稿')
       return
     }
-    if (replyMode.value !== 'reply') {
-      startReply()
+    if (replyMode.value !== 'reply' || replyParent.value?.mailId !== parent.mailId) {
+      startReply(parent)
     }
     replyContent.value = draft
     const mode = res.result?.mode
@@ -213,27 +268,43 @@ const undoReplyPolish = () => {
   replyUndoBackup.value = null
 }
 
+const replySubject = () => {
+  const subject = replyParent.value?.subject ?? ''
+  if (replyMode.value === 'forward') return `Fwd: ${subject}`
+  return /^re:/i.test(subject) ? subject : `Re: ${subject}`
+}
+
 const executeSendReply = async () => {
-  if (!detail.value) return
+  if (!detail.value || !replyParent.value || sending.value || pendingSend.value) return
+  const itemId = props.itemId
+  const parentId = replyParent.value.mailId
+  const isReply = replyMode.value === 'reply'
+  const payload = {
+    to: replyTo.value.split(',').map(value => value.trim()).filter(Boolean),
+    subject: replySubject(),
+    contentText: replyContent.value,
+    parentMailId: isReply ? parentId : undefined
+  }
+  if (!await waitForSend() || props.itemId !== itemId) return
   sending.value = true
   try {
-    const isReply = replyMode.value === 'reply'
-    await mailStore.sendMessage({
-      to: replyTo.value.split(',').map(value => value.trim()).filter(Boolean),
-      subject: isReply && !detail.value.subject.startsWith('Re:')
-        ? `Re: ${detail.value.subject}`
-        : isReply ? detail.value.subject : `Fwd: ${detail.value.subject}`,
-      contentText: replyContent.value,
-      parentMailId: isReply ? detail.value.mailId : undefined
-    })
-    if (isReply) {
-      thread.value = await mailStore.getMailThread(detail.value.mailId, true)
+    const result = await mailStore.sendMessage(payload)
+    if (result.delivery.failed.length) {
+      ElMessage.warning(`以下地址投递失败：${result.delivery.failed.join(', ')}`)
+    } else {
+      ElMessage.success(isReply ? '回复已发送' : '转发已发送')
     }
-    replyMode.value = 'none'
-    replyContent.value = ''
-    replyUndoBackup.value = null
-    showReplyPolish.value = false
-    ElMessage.success(isReply ? '回复已发送' : '转发已发送')
+    if (isReply) updateReplyDraft(parentId)
+    if (props.itemId === itemId) {
+      replyMode.value = 'none'
+      replyContent.value = ''
+      replyUndoBackup.value = null
+      showReplyPolish.value = false
+      if (isReply) {
+        const refreshed = await mailStore.getMailThread(parentId, true)
+        if (props.itemId === itemId) thread.value = refreshed
+      }
+    }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '发送失败')
   } finally {
@@ -242,23 +313,22 @@ const executeSendReply = async () => {
 }
 
 const sendReply = async () => {
-  if (!detail.value || !replyTo.value.trim() || !replyContent.value.trim()) {
+  if (pendingSend.value || sending.value || checkingReply.value || polishingReply.value || generatingDraft.value) return
+  if (!detail.value || !replyParent.value || !replyTo.value.split(',').some(value => value.trim()) || !replyContent.value.trim()) {
     ElMessage.warning('请填写收件人和正文')
     return
   }
+  const itemId = props.itemId
   if (mailStore.aiEnabled && mailStore.userSettings.preSendCheckEnabled !== false) {
     checkingReply.value = true
     try {
-      const isReply = replyMode.value === 'reply'
-      const subject = isReply && !detail.value.subject.startsWith('Re:')
-        ? `Re: ${detail.value.subject}`
-        : isReply ? detail.value.subject : `Fwd: ${detail.value.subject}`
       const check = await apiClient.aiPreSendCheck({
-        subject,
+        subject: replySubject(),
         content: replyContent.value,
         recipients: replyTo.value.split(',').map(v => v.trim()).filter(Boolean),
         attachmentCount: 0
       })
+      if (props.itemId !== itemId) return
       if (check.needsAttention && check.issues?.length) {
         replyPreSendResult.value = check
         replyPreSendVisible.value = true
@@ -270,7 +340,7 @@ const sendReply = async () => {
       checkingReply.value = false
     }
   }
-  await executeSendReply()
+  if (props.itemId === itemId) await executeSendReply()
 }
 
 const applyReplySuggestion = () => {
@@ -428,7 +498,7 @@ const cancelAction = (action: AgentPendingAction) => {
     <div v-if="itemId" class="drawer-overlay" @click.self="emit('close')">
       <aside class="drawer-panel">
         <header class="drawer-header">
-          <button type="button" @click="emit('close')">✕ 关闭</button>
+          <button type="button" @click="emit('close')">{{ fromAssistant ? '← 返回 AI 助手' : '✕ 关闭' }}</button>
           <div v-if="detail" class="header-actions">
             <button type="button" @click="toggleStar">{{ detail.starred ? '★ 已标星' : '☆ 标星' }}</button>
             <select v-model="labelSelectValue" aria-label="添加标签" @change="assignLabel">
@@ -529,6 +599,12 @@ const cancelAction = (action: AgentPendingAction) => {
             <details v-for="message in thread" :key="message.mailId" :open="message.mailId === detail.mailId">
               <summary>{{ message.senderEmail }} · {{ new Date(message.sentAt).toLocaleString() }}</summary>
               <p>{{ message.contentText }}</p>
+              <button
+                v-if="message.senderEmail !== mailStore.user?.email || replyDrafts[message.mailId]"
+                type="button"
+                :disabled="pendingSend || checkingReply || sending || generatingDraft || polishingReply"
+                @click="startReply(message)"
+              >{{ replyDrafts[message.mailId] ? '继续回复草稿' : '回复这封邮件' }}</button>
             </details>
           </section>
           <article v-else-if="sanitizedHtml" class="body html-body" v-html="sanitizedHtml" />
@@ -548,8 +624,8 @@ const cancelAction = (action: AgentPendingAction) => {
           </section>
 
           <!-- 回复/转发/AI草稿按钮 -->
-          <div class="reply-actions">
-            <button type="button" @click="startReply">回复</button>
+          <div class="reply-actions" :inert="pendingSend || checkingReply || sending || generatingDraft || polishingReply">
+            <button type="button" @click="startReply()">{{ replyDrafts[detail.mailId] ? '继续回复草稿' : '回复' }}</button>
             <button type="button" class="secondary" @click="startForward">转发</button>
             <button
               v-if="mailStore.aiEnabled"
@@ -562,7 +638,11 @@ const cancelAction = (action: AgentPendingAction) => {
             </button>
           </div>
 
-          <section v-if="replyMode !== 'none'" class="reply-panel">
+          <p v-if="pendingSend" role="status">
+            邮件将在 5 秒内发送 <button type="button" @click="cancelSend">撤销发送</button>
+          </p>
+          <section v-if="replyMode !== 'none'" class="reply-panel" :inert="pendingSend || checkingReply || sending">
+            <strong v-if="replyMode === 'reply' && replyParent">回复 {{ replyParent.subject }}</strong>
             <input v-model="replyTo" placeholder="收件人，多个地址用逗号分隔" />
             <div v-if="mailStore.aiEnabled" class="reply-polish-bar">
               <button
@@ -590,10 +670,14 @@ const cancelAction = (action: AgentPendingAction) => {
             </div>
             <textarea v-model="replyContent" :placeholder="replyMode === 'reply' ? '撰写回复' : '补充转发说明'"></textarea>
             <div>
-              <button type="button" :disabled="sending || checkingReply" @click="sendReply">
+              <button type="button" :disabled="sending || checkingReply || pendingSend || generatingDraft || polishingReply" @click="sendReply">
                 {{ checkingReply ? '检查中…' : sending ? '发送中…' : '发送' }}
               </button>
-              <button type="button" class="cancel" @click="replyMode = 'none'">取消</button>
+              <button type="button" class="cancel" @click="replyMode = 'none'">关闭编辑</button>
+              <button v-if="replyMode === 'reply' && replyParent && replyDrafts[replyParent.mailId]"
+                type="button" class="cancel"
+                @click="updateReplyDraft(replyParent.mailId); replyMode = 'none'"
+              >丢弃草稿</button>
             </div>
           </section>
 

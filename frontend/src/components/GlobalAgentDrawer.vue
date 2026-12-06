@@ -24,6 +24,7 @@ interface ChatMessage {
   model?: string | null
   fallbackReason?: string | null
   source?: string
+  retrievalFailed?: boolean
   matches?: Array<{ mailItemId?: number; subject?: string; senderEmail?: string; snippet?: string }>
 }
 
@@ -74,11 +75,14 @@ const sendQuestion = async (question?: string) => {
     }))
     messages.value.push({
       role: 'assistant',
-      text: res.answer,
+      text: ragTool?.source === 'MOCK'
+        ? (ragTool.output?.retrievalFailed ? '暂时无法检索你的邮箱。下面是演示结果，可以稍后重试。' : '下面是演示结果。')
+        : res.answer,
       mode: res.mode,
       model: res.model,
       fallbackReason: res.fallbackReason,
-      source: ragTool?.source || 'BACKEND',
+      source: ragTool?.source,
+      retrievalFailed: ragTool?.output?.retrievalFailed === true,
       matches
     })
   } catch (err) {
@@ -91,8 +95,19 @@ const sendQuestion = async (question?: string) => {
 const openMail = (mailItemId?: number) => {
   if (!mailItemId) return
   emit('openItem', mailItemId)
-  emit('update:modelValue', false)
 }
+
+const answerParts = (message: ChatMessage) =>
+  message.text.split(/(\[\[mail:\d+\]\])/g).map(part => {
+    const citation = /^\[\[mail:(\d+)\]\]$/.exec(part)
+    const index = citation && message.role === 'assistant' && message.source === 'BACKEND'
+      ? message.matches?.findIndex(mail => mail.mailItemId === Number(citation[1])) ?? -1
+      : -1
+    return {
+      text: index >= 0 ? `[${index + 1}]` : part,
+      itemId: index >= 0 ? message.matches?.[index].mailItemId : undefined
+    }
+  })
 </script>
 
 <template>
@@ -124,9 +139,15 @@ const openMail = (mailItemId?: number) => {
         <div class="chat-body">
           <div v-for="(m, idx) in messages" :key="idx" class="msg" :class="m.role">
             <div class="bubble">
-              <p>{{ m.text }}</p>
+              <p><template v-for="(part, partIndex) in answerParts(m)" :key="partIndex"><button
+                v-if="part.itemId"
+                type="button"
+                class="inline-citation"
+                :aria-label="`打开引用邮件 ${part.text}`"
+                @click="openMail(part.itemId)"
+              >{{ part.text }}</button><template v-else>{{ part.text }}</template></template></p>
               <div class="msg-meta">
-                <span v-if="m.source" class="source-tag">来源: {{ m.source }}</span>
+                <span v-if="m.source" class="source-tag">{{ m.source === 'MOCK' ? (m.retrievalFailed ? '检索失败 · 演示数据' : '演示数据') : '来源：我的邮箱' }}</span>
                 <span v-if="m.mode === 'llm'" class="source-tag ok">🤖 {{ m.model || 'LLM' }}</span>
                 <span v-else-if="m.mode === 'rules-fallback'" class="source-tag warn">
                   ⚙ 规则降级{{ m.fallbackReason ? '：' + m.fallbackReason : '' }}
@@ -141,7 +162,7 @@ const openMail = (mailItemId?: number) => {
                   :disabled="!c.mailItemId"
                   @click="openMail(c.mailItemId)"
                 >
-                  <strong>{{ c.subject || '无主题' }}</strong>
+                  <strong>{{ m.source === 'BACKEND' ? `[${ci + 1}] ` : '' }}{{ c.subject || '无主题' }}</strong>
                   <small v-if="c.senderEmail">{{ c.senderEmail }}</small>
                   <span>{{ c.snippet }}</span>
                 </button>
@@ -316,6 +337,15 @@ const openMail = (mailItemId?: number) => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.inline-citation {
+  border: 0;
+  background: transparent;
+  color: #4338ca;
+  padding: 0 2px;
+  cursor: pointer;
+  text-decoration: underline;
 }
 
 .citation-card {

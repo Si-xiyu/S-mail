@@ -2,6 +2,7 @@
 import { ElMessage } from 'element-plus'
 import { reactive, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
+import { useSendUndo } from '../composables/useSendUndo'
 import { useMailStore } from '../stores/mailStore'
 import type {
   PendingAttachment,
@@ -20,6 +21,7 @@ const form = reactive({ to: '', cc: '', bcc: '', subject: '', content: '' })
 const attachments = ref<PendingAttachment[]>([])
 const isMinimized = ref(false)
 const sending = ref(false)
+const { pending: pendingSend, cancel: cancelSend, waitForSend } = useSendUndo()
 const checking = ref(false)
 const uploading = ref(false)
 const uploadPercent = ref(0)
@@ -101,6 +103,7 @@ const restoreDraft = () => {
 
 watch(() => props.modelValue, open => {
   if (open) restoreDraft()
+  else cancelSend()
 })
 watch(form, saveDraft, { deep: true })
 watch(attachments, saveDraft, { deep: true })
@@ -238,19 +241,22 @@ const clearDraft = () => {
 }
 
 const executeSend = async () => {
+  if (sending.value || pendingSend.value || !props.modelValue) return
   const to = addresses(form.to)
+  const plainText = form.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || form.content
+  const payload = {
+    to,
+    cc: addresses(form.cc),
+    bcc: addresses(form.bcc),
+    subject: form.subject.trim(),
+    contentText: htmlMode.value ? plainText : form.content,
+    contentHtml: htmlMode.value ? form.content : undefined,
+    pendingAttachmentIds: attachments.value.map(item => item.pendingAttachmentId)
+  }
+  if (!await waitForSend()) return
   sending.value = true
   try {
-    const plainText = form.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || form.content
-    const result = await mailStore.sendMessage({
-      to,
-      cc: addresses(form.cc),
-      bcc: addresses(form.bcc),
-      subject: form.subject.trim(),
-      contentText: htmlMode.value ? plainText : form.content,
-      contentHtml: htmlMode.value ? form.content : undefined,
-      pendingAttachmentIds: attachments.value.map(item => item.pendingAttachmentId)
-    })
+    const result = await mailStore.sendMessage(payload)
     if (result.delivery.failed.length) {
       ElMessage.warning(`邮件已发送，但以下地址投递失败：${result.delivery.failed.join(', ')}`)
     } else {
@@ -266,6 +272,7 @@ const executeSend = async () => {
 }
 
 const handleSend = async () => {
+  if (checking.value || pendingSend.value || sending.value || uploading.value || aiGenerating.value) return
   const to = addresses(form.to)
   if (!to.length || !form.subject.trim() || !form.content.trim()) {
     ElMessage.warning('请填写收件人、主题和正文')
@@ -331,10 +338,15 @@ const discardDraft = async () => {
         <strong>新邮件</strong>
         <div>
           <button type="button" class="icon-btn" @click="isMinimized = !isMinimized">{{ isMinimized ? '▲' : '▼' }}</button>
-          <button type="button" class="icon-btn" title="保存草稿并关闭" @click="emit('update:modelValue', false)">✕</button>
+          <button type="button" class="icon-btn" title="保存草稿并关闭" :disabled="sending || checking" @click="emit('update:modelValue', false)">✕</button>
         </div>
       </header>
-      <div v-if="!isMinimized" class="compose-body">
+      <div v-if="pendingSend" class="send-status" role="status">
+        邮件将在 5 秒内发送
+        <button type="button" @click="cancelSend">撤销发送</button>
+      </div>
+      <div v-else-if="sending || checking" class="send-status" role="status">{{ sending ? '正在发送…' : '正在检查邮件…' }}</div>
+      <div v-if="!isMinimized" class="compose-body" :inert="pendingSend || sending || checking">
         <input v-model="form.to" class="field" placeholder="收件人，多个地址用逗号分隔" />
         <input v-model="form.cc" class="field" placeholder="抄送" />
         <input v-model="form.bcc" class="field" placeholder="密送" />
@@ -454,7 +466,7 @@ const discardDraft = async () => {
         </div>
 
         <footer class="compose-footer">
-          <button type="button" class="send-btn" :disabled="sending || checking || uploading" @click="handleSend">
+          <button type="button" class="send-btn" :disabled="sending || checking || uploading || aiGenerating" @click="handleSend">
             {{ checking ? '检查中…' : sending ? '发送中…' : '发送' }}
           </button>
           <label class="attach-btn" :class="{ disabled: uploading }">
@@ -513,6 +525,8 @@ const discardDraft = async () => {
   background: transparent;
   cursor: pointer;
 }
+
+.send-status { padding: 8px 14px; }
 
 .compose-body {
   display: flex;

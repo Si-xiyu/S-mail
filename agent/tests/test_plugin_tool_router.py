@@ -79,6 +79,21 @@ class ToolRouterTest(unittest.TestCase):
         self.assertEqual(response.tool_calls[0].source, "MOCK")
         self.assertEqual(response.tool_calls[0].output["records"][0]["source"], "MOCK")
 
+    def test_global_reply_only_keeps_citations_from_retrieved_mail(self) -> None:
+        with (
+            patch.object(self.router.backend_tools, "search_mails", return_value=ToolResult(
+                ok=True, data={"records": [{"mailItemId": 88, "subject": "项目", "snippet": "周一提交"}]}
+            )),
+            patch.object(self.router.llm, "credentials", return_value=Mock(provider="OPENAI", model="test-model")),
+            patch.object(self.router.llm, "answer", return_value="周一提交 [[mail:88]] [[mail:999]]"),
+        ):
+            response = self.router.chat(PluginChatRequest(
+                sessionId="s1", userId=1, scope="GLOBAL", message="什么时候提交项目？"
+            ))
+        self.assertIn("[[mail:88]]", response.answer)
+        self.assertNotIn("[[mail:999]]", response.answer)
+        self.assertEqual(response.mode, "llm")
+
     def test_current_mail_write_request_becomes_pending_action(self) -> None:
         response = self.router.chat(
             PluginChatRequest(

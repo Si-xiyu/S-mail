@@ -284,7 +284,7 @@ Authorization: Bearer <token>
 
 ### POST `/api/v1/mailbox/items/{itemId}/move`
 
-用于移入 Junk 或恢复到 Inbox。
+支持 `JUNK`、`INBOX`、`TRASH` 和 `RESTORE`。移入 `TRASH` 会记录原文件夹，重复调用不会永久删除邮件。对垃圾箱中的邮件使用 `RESTORE` 可返回原文件夹。
 
 ```json
 {

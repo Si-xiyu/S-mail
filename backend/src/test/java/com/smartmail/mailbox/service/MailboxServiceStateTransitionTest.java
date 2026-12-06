@@ -12,10 +12,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -70,6 +73,18 @@ class MailboxServiceStateTransitionTest {
         assertThat(item.getFolder()).isEqualTo("SENT");
         assertThat(item.getOriginalFolder()).isNull();
         verify(mailboxMapper, times(2)).updateById(item);
+    }
+
+    @Test
+    void movingAlreadyTrashedMailDoesNotInvokePermanentDeletion() {
+        MailboxItem item = item(8L, "TRASH");
+        when(mailboxMapper.selectById(8L)).thenReturn(item);
+
+        service.move(8L, "TRASH");
+
+        verify(mailboxMapper).moveToTrash(eq(8L), eq(1L), any(LocalDateTime.class));
+        verify(mailboxMapper, never()).updateById(item);
+        assertThat(item.getDeletedFlag()).isFalse();
     }
 
     @Test

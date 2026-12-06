@@ -8,6 +8,7 @@ import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import HelpDialog from '../components/HelpDialog.vue'
 import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import MailList from '../components/MailList.vue'
+import MailQuickSearch from '../components/MailQuickSearch.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import Sidebar from '../components/Sidebar.vue'
 import TopBar from '../components/TopBar.vue'
@@ -20,6 +21,8 @@ const showCompose = ref(false)
 const showSettings = ref(false)
 const showGlobalAgent = ref(false)
 const showHelp = ref(false)
+const showQuickSearch = ref(false)
+const openedFromAssistant = ref(false)
 const syncing = ref(false)
 const lastSyncedAt = ref<Date | null>(null)
 const savedPollInterval = Number(localStorage.getItem('smartmail_poll_interval'))
@@ -65,7 +68,18 @@ const pollMailbox = async (manual: boolean) => {
   }
 }
 
+const handleQuickSearchShortcut = (event: KeyboardEvent) => {
+  if (
+    !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+    event.key.toLowerCase() !== 'k' || event.isComposing ||
+    showCompose.value || showSettings.value || showHelp.value || showGlobalAgent.value
+  ) return
+  event.preventDefault()
+  showQuickSearch.value = true
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleQuickSearchShortcut)
   window.addEventListener('smartmail:unauthorized', handleUnauthorized)
   window.addEventListener('smartmail:draft-changed', handleDraftChanged)
   mailStore.refreshDraftCount()
@@ -74,6 +88,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleQuickSearchShortcut)
   window.removeEventListener('smartmail:unauthorized', handleUnauthorized)
   window.removeEventListener('smartmail:draft-changed', handleDraftChanged)
   window.clearInterval(pollTimer)
@@ -93,8 +108,22 @@ const handleUnauthorized = () => {
 const handleDraftChanged = () => mailStore.refreshDraftCount()
 
 const handleSelectMail = (itemId: number) => {
+  openedFromAssistant.value = false
   selectedItemId.value = itemId
 }
+
+const openAssistantSource = (itemId: number) => {
+  handleSelectMail(itemId)
+  openedFromAssistant.value = true
+  showGlobalAgent.value = false
+}
+
+const closeMail = () => {
+  selectedItemId.value = null
+  if (openedFromAssistant.value) showGlobalAgent.value = true
+  openedFromAssistant.value = false
+}
+
 </script>
 
 <template>
@@ -103,6 +132,7 @@ const handleSelectMail = (itemId: number) => {
       @global-agent-click="showGlobalAgent = true"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
+      @quick-search-click="showQuickSearch = true"
     />
 
     <div class="main-container">
@@ -117,6 +147,7 @@ const handleSelectMail = (itemId: number) => {
       <MailList @select-mail="handleSelectMail" />
     </div>
 
+    <MailQuickSearch v-model="showQuickSearch" @select-mail="handleSelectMail" />
     <ComposeDialog v-model="showCompose" />
     <SettingsDialog
       v-model="showSettings"
@@ -125,8 +156,8 @@ const handleSelectMail = (itemId: number) => {
       :syncing="syncing"
       @sync-now="pollMailbox(true)"
     />
-    <MailDetailDrawer :item-id="selectedItemId" @close="selectedItemId = null" @open-settings="showSettings = true" />
-    <GlobalAgentDrawer v-model="showGlobalAgent" @open-item="handleSelectMail" @open-settings="showSettings = true" />
+    <MailDetailDrawer :item-id="selectedItemId" :from-assistant="openedFromAssistant" @close="closeMail" @open-settings="showSettings = true" />
+    <GlobalAgentDrawer v-model="showGlobalAgent" @open-item="openAssistantSource" @open-settings="showSettings = true" />
     <HelpDialog v-model="showHelp" />
   </div>
 </template>

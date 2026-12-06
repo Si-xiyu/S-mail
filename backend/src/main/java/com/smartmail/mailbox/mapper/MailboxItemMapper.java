@@ -5,6 +5,7 @@ import com.smartmail.mailbox.entity.MailboxItem;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -12,6 +13,14 @@ import java.util.Map;
 
 @Mapper
 public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
+    @Update("""
+            UPDATE mailbox_item
+            SET original_folder = folder, folder = 'TRASH', updated_at = #{now}
+            WHERE id = #{itemId} AND user_id = #{userId}
+              AND deleted_flag = FALSE AND folder <> 'TRASH'
+            """)
+    int moveToTrash(Long itemId, Long userId, LocalDateTime now);
+
     @Select("""
             SELECT * FROM mailbox_item
             WHERE user_id = #{userId}

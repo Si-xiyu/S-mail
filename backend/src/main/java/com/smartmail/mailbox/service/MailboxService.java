@@ -88,6 +88,10 @@ public class MailboxService {
         MailboxItem item = requireOwnedItem(itemId);
         String targetFolder = normalizeFolder(folder);
 
+        if ("TRASH".equals(targetFolder)) {
+            mailboxMapper.moveToTrash(itemId, userId, LocalDateTime.now());
+            return;
+        }
         if ("RESTORE".equals(targetFolder)) {
             if (!"TRASH".equals(item.getFolder())) {
                 throw new BusinessException(400, "Only items in trash can be restored");
