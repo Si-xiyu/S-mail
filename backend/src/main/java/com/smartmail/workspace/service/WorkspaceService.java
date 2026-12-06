@@ -1,7 +1,10 @@
 package com.smartmail.workspace.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.smartmail.ai.entity.MailAiResult;
 import com.smartmail.ai.mapper.MailAiResultMapper;
+import com.smartmail.analysis.entity.AiAnalysisTask;
+import com.smartmail.analysis.mapper.AiAnalysisTaskMapper;
 import com.smartmail.attachment.dto.AttachmentResponse;
 import com.smartmail.attachment.entity.MailAttachment;
 import com.smartmail.attachment.mapper.MailAttachmentMapper;
@@ -12,13 +15,16 @@ import com.smartmail.category.mapper.MailCategoryMapper;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.response.PageResponse;
 import com.smartmail.common.security.UserContext;
+import com.smartmail.common.util.JsonUtil;
 import com.smartmail.mail.entity.MailMessage;
 import com.smartmail.mail.entity.MailRecipient;
 import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mail.mapper.MailRecipientMapper;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.user.service.UserSettingService;
 import com.smartmail.workspace.dto.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -36,6 +42,8 @@ public class WorkspaceService {
     private final MailCategoryMapper categoryMapper;
     private final MailCategoryAssignmentMapper assignmentMapper;
     private final MailAttachmentMapper mailAttachmentMapper;
+    private final AiAnalysisTaskMapper analysisTaskMapper;
+    private final UserSettingService userSettingService;
 
     public WorkspaceService(
             MailboxItemMapper mailboxItemMapper,
@@ -46,6 +54,22 @@ public class WorkspaceService {
             MailCategoryAssignmentMapper assignmentMapper,
             MailAttachmentMapper mailAttachmentMapper
     ) {
+        this(mailboxItemMapper, mailMessageMapper, recipientMapper, aiResultMapper,
+                categoryMapper, assignmentMapper, mailAttachmentMapper, null, null);
+    }
+
+    @Autowired
+    public WorkspaceService(
+            MailboxItemMapper mailboxItemMapper,
+            MailMessageMapper mailMessageMapper,
+            MailRecipientMapper recipientMapper,
+            MailAiResultMapper aiResultMapper,
+            MailCategoryMapper categoryMapper,
+            MailCategoryAssignmentMapper assignmentMapper,
+            MailAttachmentMapper mailAttachmentMapper,
+            AiAnalysisTaskMapper analysisTaskMapper,
+            UserSettingService userSettingService
+    ) {
         this.mailboxItemMapper = mailboxItemMapper;
         this.mailMessageMapper = mailMessageMapper;
         this.recipientMapper = recipientMapper;
@@ -53,13 +77,14 @@ public class WorkspaceService {
         this.categoryMapper = categoryMapper;
         this.assignmentMapper = assignmentMapper;
         this.mailAttachmentMapper = mailAttachmentMapper;
+        this.analysisTaskMapper = analysisTaskMapper;
+        this.userSettingService = userSettingService;
     }
 
     public WorkspaceViewsResponse getViews() {
         Long userId = UserContext.requireUserId();
         LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
 
-        // Smart views
         List<ViewItem> views = List.of(
                 new ViewItem("today", "Today", mailboxItemMapper.countToday(userId, startOfDay)),
                 new ViewItem("important", "Important", mailboxItemMapper.countImportant(userId)),
@@ -67,7 +92,6 @@ public class WorkspaceService {
                 new ViewItem("junk", "Junk", mailboxItemMapper.countByFolder(userId, "JUNK"))
         );
 
-        // Folders
         List<FolderItem> folders = List.of(
                 new FolderItem("inbox", "Inbox", mailboxItemMapper.countByFolder(userId, "INBOX")),
                 new FolderItem("sent", "Sent", mailboxItemMapper.countByFolder(userId, "SENT")),
@@ -75,7 +99,6 @@ public class WorkspaceService {
                 new FolderItem("trash", "Trash", mailboxItemMapper.countByFolder(userId, "TRASH"))
         );
 
-        // Categories
         List<MailCategory> categories = categoryMapper.listByUser(userId);
         List<CategoryItem> categoryItems = new ArrayList<>();
         for (MailCategory c : categories) {
@@ -89,30 +112,46 @@ public class WorkspaceService {
     public PageResponse<MailItemBriefResponse> listMailItems(
             String view, Long categoryId, String keyword, long page, long pageSize) {
         Long userId = UserContext.requireUserId();
+        long safePage = Math.max(page, 1);
+        long safeSize = Math.min(Math.max(pageSize, 1), 50);
 
-        // Determine folder and query strategy
+        String normalizedView = view == null ? "inbox" : view.trim().toLowerCase(Locale.ROOT);
+        boolean hasFilter = categoryId != null || (keyword != null && !keyword.isBlank());
+        boolean useAllView = "all".equals(normalizedView);
+
         List<MailboxItem> items;
         long total;
         boolean mapperPaged = false;
-        if ("today".equals(view)) {
-            LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
-            items = mailboxItemMapper.listToday(userId, startOfDay);
+        if ("today".equals(normalizedView)) {
+            items = mailboxItemMapper.listToday(userId, LocalDate.now().atStartOfDay());
             total = items.size();
-        } else if ("important".equals(view)) {
+        } else if ("important".equals(normalizedView)) {
             items = mailboxItemMapper.listImportant(userId);
             total = items.size();
-        } else if ("unread".equals(view)) {
+        } else if ("unread".equals(normalizedView)) {
             items = mailboxItemMapper.listUnread(userId);
             total = items.size();
+        } else if ("starred".equals(normalizedView)) {
+            items = mailboxItemMapper.listVisibleByUser(userId).stream()
+                    .filter(it -> Boolean.TRUE.equals(it.getStarFlag()))
+                    .collect(Collectors.toList());
+            total = items.size();
+        } else if (useAllView) {
+            items = mailboxItemMapper.listVisibleByUser(userId);
+            total = items.size();
         } else {
-            String folder = mapViewToFolder(view);
-            long offset = (page - 1) * pageSize;
-            items = mailboxItemMapper.listByFolder(userId, folder, pageSize, offset);
-            total = mailboxItemMapper.countByFolder(userId, folder);
-            mapperPaged = true;
+            String folder = mapViewToFolder(normalizedView);
+            if (hasFilter) {
+                items = mailboxItemMapper.listAllByFolder(userId, folder);
+                total = items.size();
+            } else {
+                long offset = (safePage - 1) * safeSize;
+                items = mailboxItemMapper.listByFolder(userId, folder, safeSize, offset);
+                total = mailboxItemMapper.countByFolder(userId, folder);
+                mapperPaged = true;
+            }
         }
 
-        // If category filter, narrow by category assignments
         if (categoryId != null) {
             List<Long> mailIdsInCategory = assignmentMapper.listMailIdsByCategory(categoryId, userId);
             Set<Long> mailIdsSet = new HashSet<>(mailIdsInCategory);
@@ -122,16 +161,15 @@ public class WorkspaceService {
             total = items.size();
         }
 
-        // If keyword filter, narrow by keyword in subject/body
         if (keyword != null && !keyword.isBlank()) {
-            String lowerKw = keyword.toLowerCase();
+            String lowerKw = keyword.trim().toLowerCase(Locale.ROOT);
             Set<Long> matchingMailIds = new HashSet<>();
             for (MailboxItem it : items) {
                 MailMessage msg = mailMessageMapper.selectById(it.getMailId());
                 if (msg != null && (
-                        (msg.getSubject() != null && msg.getSubject().toLowerCase().contains(lowerKw)) ||
-                                (msg.getSenderEmail() != null && msg.getSenderEmail().toLowerCase().contains(lowerKw)) ||
-                                (msg.getContentText() != null && msg.getContentText().toLowerCase().contains(lowerKw))
+                        (msg.getSubject() != null && msg.getSubject().toLowerCase(Locale.ROOT).contains(lowerKw)) ||
+                                (msg.getSenderEmail() != null && msg.getSenderEmail().toLowerCase(Locale.ROOT).contains(lowerKw)) ||
+                                (msg.getContentText() != null && msg.getContentText().toLowerCase(Locale.ROOT).contains(lowerKw))
                 )) {
                     matchingMailIds.add(it.getMailId());
                 }
@@ -142,11 +180,10 @@ public class WorkspaceService {
             total = items.size();
         }
 
-        // Smart views are loaded in memory; folder views are already paged by the mapper.
         if (!mapperPaged) {
-            long offset = (page - 1) * pageSize;
-            int from = (int) offset;
-            int to = Math.min(from + (int) pageSize, items.size());
+            long offset = (safePage - 1) * safeSize;
+            int from = (int) Math.min(offset, Integer.MAX_VALUE);
+            int to = (int) Math.min(offset + safeSize, items.size());
             if (from >= items.size()) {
                 items = List.of();
             } else {
@@ -154,36 +191,26 @@ public class WorkspaceService {
             }
         }
 
-        // Assemble responses
         List<MailItemBriefResponse> records = new ArrayList<>();
         Set<Long> mailIds = items.stream().map(MailboxItem::getMailId).collect(Collectors.toSet());
         Map<Long, MailMessage> messageMap = loadMessages(mailIds);
-        Map<Long, MailAiResult> latestAiMap = loadLatestAiResults(mailIds, userId);
-        Map<Long, MailCategory> categoryMap = loadCategories(mailIds, userId);
+        Map<Long, List<MailAiResult>> aiResultsMap = loadAiResultsMap(mailIds, userId);
+        Map<Long, List<MailItemBriefResponse.CategoryBrief>> categoriesMap = loadCategoriesMap(mailIds, userId);
+        boolean aiEnabled = isUserAiEnabled(userId);
 
         for (MailboxItem item : items) {
             MailMessage msg = messageMap.get(item.getMailId());
             if (msg == null) continue;
 
-            MailAiResult aiResult = latestAiMap.get(item.getMailId());
-            String summaryPreview = "";
-            String analysisStatus = "PENDING";
-            if (aiResult != null) {
-                analysisStatus = aiResult.getStatus();
-                String json = aiResult.getResultJson();
-                if (json != null && json.contains("summary")) {
-                    summaryPreview = extractSummaryPreview(json);
-                }
-            }
-            if (summaryPreview.isEmpty()) {
-                summaryPreview = msg.getContentText() != null
-                        ? (msg.getContentText().length() > 80 ? msg.getContentText().substring(0, 80) + "..." : msg.getContentText())
-                        : "";
-            }
+            List<MailAiResult> aiResults = aiResultsMap.getOrDefault(item.getMailId(), List.of());
+            ParsedAnalysis parsed = parseAiResults(aiResults, resolveTaskStatus(item.getId(), userId, aiEnabled));
+            String summaryPreview = !parsed.summary().isEmpty()
+                    ? shorten(parsed.summary().get(0), 80)
+                    : shorten(msg.getContentText(), 80);
 
-            MailCategory cat = categoryMap.get(item.getMailId());
-            MailItemBriefResponse.CategoryBrief catBrief = cat != null
-                    ? new MailItemBriefResponse.CategoryBrief(cat.getId(), cat.getName(), cat.getColor())
+            List<MailItemBriefResponse.CategoryBrief> cats = categoriesMap.getOrDefault(item.getMailId(), List.of());
+            MailItemBriefResponse.CategoryBrief primaryCat = !cats.isEmpty()
+                    ? cats.get(0)
                     : new MailItemBriefResponse.CategoryBrief(null, "Other", "#64748b");
 
             records.add(new MailItemBriefResponse(
@@ -193,17 +220,19 @@ public class WorkspaceService {
                     msg.getSenderEmail(),
                     msg.getSubject(),
                     summaryPreview,
-                    catBrief,
-                    analysisStatus,
+                    primaryCat,
+                    parsed.status(),
                     item.getReadFlag(),
                     item.getStarFlag(),
                     item.getPriority(),
                     msg.getHasAttachment(),
-                    item.getReceivedAt()
+                    item.getReceivedAt(),
+                    parsed.riskLevel(),
+                    cats
             ));
         }
 
-        return new PageResponse<>(records, total, page, pageSize);
+        return new PageResponse<>(records, total, safePage, safeSize);
     }
 
     public MailItemDetailResponse getMailItemDetail(Long itemId) {
@@ -218,45 +247,27 @@ public class WorkspaceService {
             throw new BusinessException(404, "邮件原文不存在");
         }
 
-        // Recipients
+        boolean senderView = msg.getSenderId() != null && msg.getSenderId().equals(userId);
         List<MailRecipient> recipients = recipientMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<MailRecipient>()
                         .eq("mail_id", item.getMailId())
         );
         List<String> recipientEmails = recipients.stream()
+                .filter(r -> senderView || !"BCC".equals(r.getRecipientType()))
                 .map(MailRecipient::getRecipientEmail)
                 .collect(Collectors.toList());
 
-        // AI results
+        boolean aiEnabled = isUserAiEnabled(userId);
         List<MailAiResult> aiResults = aiResultMapper.listByMailAndUser(item.getMailId(), userId);
-        String analysisStatus = "PENDING";
-        List<String> summaryPoints = List.of();
-        MailItemBriefResponse.CategoryBrief catBrief = new MailItemBriefResponse.CategoryBrief(null, "Other", "#64748b");
-        boolean junk = false;
-        List<String> riskHints = List.of();
+        ParsedAnalysis parsed = parseAiResults(aiResults, resolveTaskStatus(item.getId(), userId, aiEnabled));
 
-        if (!aiResults.isEmpty()) {
-            analysisStatus = "SUCCEEDED";
-            for (MailAiResult r : aiResults) {
-                if ("SUMMARY".equals(r.getResultType())) {
-                    summaryPoints = extractSummaryPoints(r.getResultJson());
-                } else if ("ANALYZE".equals(r.getResultType())) {
-                    analysisStatus = "SUCCEEDED".equals(r.getStatus()) ? "SUCCEEDED" : "FAILED";
-                }
-            }
-        }
+        List<MailItemBriefResponse.CategoryBrief> categories = loadCategoriesForMail(item.getMailId(), userId);
+        MailItemBriefResponse.CategoryBrief catBrief = !categories.isEmpty()
+                ? categories.get(0)
+                : new MailItemBriefResponse.CategoryBrief(null, "Other", "#64748b");
+        boolean junk = parsed.junk() || "JUNK".equals(item.getFolder())
+                || categories.stream().anyMatch(c -> "Junk Mail".equalsIgnoreCase(c.name()));
 
-        // Category
-        MailCategoryAssignment assignment = assignmentMapper.findByMailAndUser(item.getMailId(), userId);
-        if (assignment != null) {
-            MailCategory cat = categoryMapper.selectById(assignment.getCategoryId());
-            if (cat != null) {
-                catBrief = new MailItemBriefResponse.CategoryBrief(cat.getId(), cat.getName(), cat.getColor());
-                junk = "Junk Mail".equals(cat.getName());
-            }
-        }
-
-        // Attachments
         List<MailAttachment> attachments = mailAttachmentMapper.listByMailId(item.getMailId());
         List<AttachmentResponse> attachmentResponses = attachments.stream()
                 .map(a -> new AttachmentResponse(
@@ -276,11 +287,123 @@ public class WorkspaceService {
                 item.getReadFlag(),
                 item.getStarFlag(),
                 item.getPriority(),
-                new MailItemDetailResponse.AnalysisSummary(analysisStatus, summaryPoints, catBrief, junk, riskHints),
+                new MailItemDetailResponse.AnalysisSummary(
+                        parsed.status(),
+                        parsed.summary(),
+                        catBrief,
+                        categories,
+                        junk,
+                        parsed.riskLevel(),
+                        parsed.riskHints(),
+                        parsed.priorityScore(),
+                        parsed.mode(),
+                        parsed.provider(),
+                        parsed.model(),
+                        parsed.fallbackReason()
+                ),
                 attachmentResponses,
-                new MailItemDetailResponse.AgentAvailability(true),
+                new MailItemDetailResponse.AgentAvailability(aiEnabled),
                 msg.getSentAt()
         );
+    }
+
+    private boolean isUserAiEnabled(Long userId) {
+        if (userSettingService == null) {
+            return true;
+        }
+        return Boolean.TRUE.equals(userSettingService.ensure(userId).getAiEnabled());
+    }
+
+    private String resolveTaskStatus(Long itemId, Long userId, boolean aiEnabled) {
+        if (!aiEnabled) {
+            return "DISABLED";
+        }
+        if (analysisTaskMapper == null) {
+            return "PENDING";
+        }
+        AiAnalysisTask task = analysisTaskMapper.findLatestByItemAndUser(itemId, userId);
+        return task != null && task.getStatus() != null ? task.getStatus() : "PENDING";
+    }
+
+    private ParsedAnalysis parseAiResults(List<MailAiResult> aiResults, String fallbackStatus) {
+        if (aiResults == null || aiResults.isEmpty()) {
+            return new ParsedAnalysis(fallbackStatus, List.of(), false, "LOW", List.of(), null, null, null, null, null);
+        }
+        String status = fallbackStatus;
+        List<String> summaryPoints = List.of();
+        boolean junk = false;
+        String riskLevel = "LOW";
+        List<String> riskHints = List.of();
+        Integer priorityScore = null;
+        String mode = null;
+        String provider = null;
+        String model = null;
+        String fallbackReason = null;
+
+        for (MailAiResult r : aiResults) {
+            String type = r.getResultType() == null ? "" : r.getResultType().toUpperCase(Locale.ROOT);
+            if (!Set.of("ANALYSIS", "ANALYZE", "SUMMARY").contains(type)) {
+                continue;
+            }
+            if (r.getStatus() != null) {
+                status = "SUCCESS".equalsIgnoreCase(r.getStatus()) ? "SUCCEEDED" : r.getStatus();
+            }
+            JsonNode root = JsonUtil.parseTree(r.getResultJson());
+            if (summaryPoints.isEmpty() && root.has("summary") && root.get("summary").isArray()) {
+                List<String> extracted = new ArrayList<>();
+                for (JsonNode n : root.get("summary")) {
+                    String text = n.asText("").trim();
+                    if (!text.isEmpty()) {
+                        extracted.add(text);
+                    }
+                    if (extracted.size() >= 3) break;
+                }
+                if (!extracted.isEmpty()) {
+                    summaryPoints = extracted;
+                }
+            }
+            if (riskHints.isEmpty() && root.has("riskHints") && root.get("riskHints").isArray()) {
+                List<String> hints = new ArrayList<>();
+                for (JsonNode n : root.get("riskHints")) {
+                    String text = n.asText("").trim();
+                    if (!text.isEmpty()) {
+                        hints.add(text);
+                    }
+                }
+                if (!hints.isEmpty()) {
+                    riskHints = hints;
+                }
+            }
+            if (root.hasNonNull("riskLevel")) {
+                riskLevel = root.get("riskLevel").asText("LOW");
+            }
+            if (root.has("junk")) {
+                junk = junk || root.get("junk").asBoolean(false);
+            } else if (root.has("spam")) {
+                junk = junk || root.get("spam").asBoolean(false);
+            }
+            if (priorityScore == null && root.has("priorityScore") && root.get("priorityScore").isNumber()) {
+                priorityScore = root.get("priorityScore").asInt();
+            }
+            if (mode == null) {
+                JsonNode info = root.get("modelInfo");
+                if (info != null && info.isObject()) {
+                    if (info.hasNonNull("mode")) mode = info.get("mode").asText();
+                    if (info.hasNonNull("provider")) provider = info.get("provider").asText();
+                    if (info.hasNonNull("model")) model = info.get("model").asText();
+                    if (info.hasNonNull("fallbackReason")) fallbackReason = info.get("fallbackReason").asText();
+                } else {
+                    if (root.hasNonNull("mode")) mode = root.get("mode").asText();
+                    if (root.hasNonNull("provider")) provider = root.get("provider").asText();
+                    if (root.hasNonNull("model")) model = root.get("model").asText();
+                    if (root.hasNonNull("fallbackReason")) fallbackReason = root.get("fallbackReason").asText();
+                }
+            }
+            if (!summaryPoints.isEmpty() && !"SUMMARY".equals(type)) {
+                break;
+            }
+        }
+        return new ParsedAnalysis(status, summaryPoints, junk, riskLevel, riskHints, priorityScore, mode, provider, model, fallbackReason);
     }
 
     private String mapViewToFolder(String view) {
@@ -303,77 +426,58 @@ public class WorkspaceService {
         return map;
     }
 
-    private Map<Long, MailAiResult> loadLatestAiResults(Set<Long> mailIds, Long userId) {
-        Map<Long, MailAiResult> map = new HashMap<>();
+    private Map<Long, List<MailAiResult>> loadAiResultsMap(Set<Long> mailIds, Long userId) {
+        Map<Long, List<MailAiResult>> map = new HashMap<>();
         for (Long mailId : mailIds) {
             List<MailAiResult> results = aiResultMapper.listByMailAndUser(mailId, userId);
-            if (!results.isEmpty()) {
-                map.put(mailId, results.get(0)); // Already ordered by created_at DESC
+            if (results != null && !results.isEmpty()) {
+                map.put(mailId, results);
             }
         }
         return map;
     }
 
-    private Map<Long, MailCategory> loadCategories(Set<Long> mailIds, Long userId) {
-        Map<Long, MailCategory> map = new HashMap<>();
+    private Map<Long, List<MailItemBriefResponse.CategoryBrief>> loadCategoriesMap(Set<Long> mailIds, Long userId) {
+        Map<Long, List<MailItemBriefResponse.CategoryBrief>> map = new HashMap<>();
         for (Long mailId : mailIds) {
-            MailCategoryAssignment assignment = assignmentMapper.findByMailAndUser(mailId, userId);
-            if (assignment != null) {
-                MailCategory cat = categoryMapper.selectById(assignment.getCategoryId());
-                if (cat != null) {
-                    map.put(mailId, cat);
-                }
-            }
+            map.put(mailId, loadCategoriesForMail(mailId, userId));
         }
         return map;
     }
 
-    private String extractSummaryPreview(String json) {
-        if (json == null) return "";
-        try {
-            // Simple extraction: find "summary" array in JSON-like string
-            int idx = json.indexOf("\"summary\"");
-            if (idx >= 0) {
-                int start = json.indexOf("[", idx);
-                int end = json.indexOf("]", start);
-                if (start >= 0 && end >= 0) {
-                    String arr = json.substring(start + 1, end);
-                    // Extract first quoted string
-                    int q1 = arr.indexOf("\"");
-                    if (q1 >= 0) {
-                        int q2 = arr.indexOf("\"", q1 + 1);
-                        if (q2 >= 0) {
-                            String s = arr.substring(q1 + 1, q2);
-                            return s.length() > 80 ? s.substring(0, 80) + "..." : s;
-                        }
-                    }
-                }
+    private List<MailItemBriefResponse.CategoryBrief> loadCategoriesForMail(Long mailId, Long userId) {
+        List<MailCategory> cats = assignmentMapper.listCategoriesByMailAndUser(mailId, userId);
+        if (cats != null && !cats.isEmpty()) {
+            return cats.stream()
+                    .map(c -> new MailItemBriefResponse.CategoryBrief(c.getId(), c.getName(), c.getColor()))
+                    .toList();
+        }
+        MailCategoryAssignment assignment = assignmentMapper.findByMailAndUser(mailId, userId);
+        if (assignment != null) {
+            MailCategory cat = categoryMapper.selectById(assignment.getCategoryId());
+            if (cat != null) {
+                return List.of(new MailItemBriefResponse.CategoryBrief(cat.getId(), cat.getName(), cat.getColor()));
             }
-        } catch (Exception ignored) {}
-        return "";
+        }
+        return List.of();
     }
 
-    private List<String> extractSummaryPoints(String json) {
-        if (json == null) return List.of();
-        List<String> points = new ArrayList<>();
-        try {
-            int idx = json.indexOf("\"summary\"");
-            if (idx >= 0) {
-                int start = json.indexOf("[", idx);
-                int end = json.indexOf("]", start);
-                if (start >= 0 && end >= 0) {
-                    String arr = json.substring(start + 1, end);
-                    String[] parts = arr.split(",");
-                    for (String part : parts) {
-                        String trimmed = part.trim().replaceAll("^\"|\"$", "");
-                        if (!trimmed.isEmpty()) {
-                            points.add(trimmed);
-                            if (points.size() >= 3) break;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return points;
+    private String shorten(String text, int maxLen) {
+        if (text == null) return "";
+        String normalized = text.replaceAll("\\s+", " ").trim();
+        return normalized.length() > maxLen ? normalized.substring(0, maxLen) + "..." : normalized;
     }
+
+    private record ParsedAnalysis(
+            String status,
+            List<String> summary,
+            boolean junk,
+            String riskLevel,
+            List<String> riskHints,
+            Integer priorityScore,
+            String mode,
+            String provider,
+            String model,
+            String fallbackReason
+    ) {}
 }
