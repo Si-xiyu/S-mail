@@ -1,126 +1,28 @@
 # SmartMail Agent
 
-Python FastAPI Agent service for SmartMail.
+Agent 是 SmartMail 的 FastAPI 内部服务，提供自动邮件分析、写作和润色、发送前检查、每日简报和邮件助手。业务后端负责权限和持久化，Agent 通过后端内部 API 获取授权的上下文。接口表见 [Agent Plugin API](../docs/api/agent-plugin-api.md)。
 
-## Run
+## 启动与验证
 
-```powershell
-cd agent
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+在 `agent/` 目录创建并激活 Python 3.10+ 的虚拟环境，再运行：
+
+```bash
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Plugin API Contract
+`GET /health` 检查进程，`GET /plugin/v1/health` 查看插件能力。运行测试前在同一虚拟环境安装 `pytest`，执行 `python -m pytest -q`。完整工作台启动见 [运行与部署指南](../RUNNING_GUIDE.md)。
 
-```http
-GET /plugin/v1/health
-POST /plugin/v1/analysis/mail
-POST /plugin/v1/agent/chat
-```
+## 配置
 
-### `GET /plugin/v1/health`
+| 环境变量 | 用途 |
+| --- | --- |
+| `SMARTMAIL_BACKEND_BASE_URL` | 业务后端地址，本地默认 `http://localhost:8080` |
+| `SMARTMAIL_INTERNAL_TOKEN` | Agent 访问后端内部接口的令牌，与后端一致 |
+| `SMARTMAIL_AGENT_PLUGIN_TOKEN` | 后端访问插件接口的令牌，与后端一致 |
+| `SMARTMAIL_AGENT_REQUIRE_PLUGIN_TOKEN` | 插件写请求及模型连接测试的认证开关，默认 `true` |
+| `SMARTMAIL_AGENT_MOCK_ON_TOOL_ERROR` | 后端工具客户端错误时的模拟配置，默认 `false` |
+| `SMARTMAIL_AGENT_TIMEOUT_SECONDS`、`SMARTMAIL_LLM_TIMEOUT_SECONDS` | 分别控制内部工具调用与模型请求超时 |
+| `SMARTMAIL_LLM_PROVIDER`、`SMARTMAIL_LLM_BASE_URL`、`SMARTMAIL_LLM_MODEL`、`SMARTMAIL_LLM_API_KEY` | 支持对应调用路径的模型默认配置。工作台的个人模型配置由后端随请求传入 |
 
-Returns the prototype plugin status and advertised capabilities:
-
-```json
-{
-  "status": "UP",
-  "pluginVersion": "0.1.0",
-  "capabilities": {
-    "rules": true,
-    "llm": false,
-    "currentMailAgent": true,
-    "ragTool": "MOCK"
-  }
-}
-```
-
-### `POST /plugin/v1/analysis/mail`
-
-Runs deterministic mail analysis for frontend/backend integration tests.
-
-```json
-{
-  "taskId": "task-1",
-  "userId": "user-1",
-  "mailItemId": "mail-1",
-  "mail": {
-    "subject": "Urgent review needed",
-    "content": "Please review the report by today.",
-    "senderEmail": "manager@example.com"
-  },
-  "userCategories": ["Work", "Junk Mail"],
-  "behaviorSignals": {"frequentSender": true, "repliedSender": true},
-  "pluginConfig": {"aiPluginEnabled": true, "llmEnabled": false}
-}
-```
-
-Successful response fields:
-
-- `summary`: up to three short strings derived from subject/body.
-- `category`: category object or `null`. Returned objects use `{ "id": <id or null>, "name": "<name>" }`.
-- `junk`: boolean junk/phishing-like classification.
-- `priority`: `LOW`, `NORMAL`, `HIGH`, `URGENT`, or `null` when analysis is disabled.
-- `priorityScore`: integer score from 0 to 100.
-- `riskLevel`: `LOW`, `MEDIUM`, or `HIGH`.
-- `riskHints`: list of short risk indicators.
-- `modelInfo`: provider metadata for the analysis path.
-
-Category input accepts strings and objects. String inputs such as `"Work"` return
-`{ "id": null, "name": "Work" }`. Object inputs preserve `id` and `name`, for
-example `{ "id": 7, "name": "Project" }`. `{ "name": "Other" }` is the normal
-fallback category. `"Junk Mail"` is selected when junk/spam-like content is
-detected and that category is available.
-
-`modelInfo.provider` is `RULES` when `llmEnabled=false` or no API key is present.
-When `llmEnabled=true` and an API key is provided, `modelInfo.provider` reports
-`DEEPSEEK`, but `modelInfo.mode` remains `rules-fallback` and
-`modelInfo.fallbackUsed` is `true`. DeepSeek, Ollama, vector RAG, Redis, and
-database integrations are contract placeholders in this agent prototype; the
-analysis endpoint does not make network calls.
-
-Basic Mail Mode: when `pluginConfig.aiPluginEnabled=false`, the endpoint returns
-`status: "DISABLED"` with `summary: []`, `category: null`, `priority: null`,
-`priorityScore: 0`, `riskLevel: "LOW"`, and no risk hints. This lets the mail
-client continue without AI-derived labels or priority.
-
-### `POST /plugin/v1/agent/chat`
-
-High-level chat entry point for current-mail and global mail assistance. It
-returns an `answer`, `toolCalls`, and optional `pendingActions`. Write-action
-execution remains backend-owned: this prototype reports backend-required pending
-actions and preserves `POST /api/v1/agent/tasks` for the legacy task API.
-
-## Legacy Agent API
-
-```http
-POST /api/v1/agent/tasks
-```
-
-Request:
-
-```json
-{
-  "mailId": 1,
-  "userId": 1,
-  "task": "summary"
-}
-```
-
-Supported tasks:
-
-- `summary`
-- `reply_draft`
-- `analyze`
-
-The Agent calls Spring Boot internal tools to fetch mail context, save AI results, and update priority. If the backend is unavailable, mock fallback is enabled by default for local demos.
-
-## Verify
-
-```powershell
-cd agent
-python -m compileall app
-python -m unittest discover -s tests
-```
+环境变量在启动进程前加载。线上把 Agent 放在服务端网络，开发默认令牌由部署配置覆盖。验证邮件助手时检查工具结果中的 `source` 与响应的 `mode`，区分真实后端检索、规则回退和模拟结果。

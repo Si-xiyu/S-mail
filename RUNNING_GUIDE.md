@@ -1,106 +1,74 @@
 # SmartMail 运行与部署指南
 
-## 1. 环境要求
+本地可用 H2 快速启动，也可用 MySQL 8 验证数据持久化。真实服务器部署是本轮交付目标，文末列出上线准备与核对项。
 
-- **JDK**: 17+
-- **Maven**: 3.8+
-- **Node.js**: 18+ / npm 9+
-- **Python**: 3.10+（需安装 `agent/requirements.txt`：`fastapi`、`uvicorn[standard]`、`httpx`、`pydantic`）
-- **数据库**：开发模式内置 **H2** 内存数据库（无需安装 MySQL 即可运行）；生产/持久化模式支持 **MySQL 8**。
+## 本地运行
 
----
+后端使用 JDK 17+ 和 Maven，Agent 使用 Python 3.10+。前端按 `package-lock.json` 安装，使用 Node.js 22.22.2 或更新的 22.x，或 24.15.0 或更新的 24.x。
 
-## 2. 一键启动（Windows）
+在仓库根目录开三个终端，分别运行下面的命令。Windows 安装依赖后也可执行 `.\start-all.ps1`，脚本会联动调整被占用的端口。需要指定 Python 时可传入 `-PythonExe`。
 
-在 `S-mail/` 根目录运行：
-
-```powershell
-# 开发模式（H2 + 自动演示数据 + 默认启用 AI 工作台）
-.\start-all.ps1
-
-# 指定自定义端口（若默认 8080/8000/5173 被系统 portproxy 或其他程序占用，脚本也会自动顺延到下一个空闲端口，例如 8081）
-.\start-all.ps1 -BackendPort 8081
-
-# MySQL 8 持久化模式
-.\start-all.ps1 -Profile mysql
-```
-
-> **提示**：`start-all.ps1` 启动前会自动检测 `8000 / 8080 / 5173` 端口是否被占用（例如系统 `iphlpsvc` / `netsh portproxy` 或其他本地服务），若被占用会自动切换到下一个空闲端口并联动配置前后端代理地址。
-
-启动后访问地址：
-
-| 服务 / 入口 | 地址 |
-| --- | --- |
-| Vue 3 前端工作台 | http://127.0.0.1:5173 |
-| Spring Boot 后端 | http://127.0.0.1:8080 |
-| Swagger UI 在线接口文档 | http://127.0.0.1:8080/swagger-ui.html |
-| Agent Plugin 健康检查 | http://127.0.0.1:8000/plugin/v1/health |
-
-### 默认演示账号（`dev` 模式自动初始化）
-
-| 邮箱 | 角色说明 | 密码 |
-| --- | --- | --- |
-| `demo@smartmail.local` | 主演示账号（含课程/项目/会议分类、附件邮件、线程、风险提示、Junk） | `Password123!` |
-| `teacher@smartmail.local` | 教师发件人 | `Password123!` |
-| `alice@smartmail.local` | 同学/协作联系人 | `Password123!` |
-
----
-
-## 3. 分服务手动启动
-
-### 3.1 Agent 服务（端口 8000）
+**Agent · 8000**
 
 ```bash
 cd agent
-pip install -r requirements.txt
-# 若后端未使用默认 8080 端口，可额外设置 SMARTMAIL_BACKEND_BASE_URL=http://127.0.0.1:8081
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-> **LLM 模型配置（BYOK，按用户隔离）**：无需在服务端预设 `API Key`。登录工作台后，点击右上角「设置 → AI 插件配置」，选择服务商预设（DeepSeek / 通义千问 / 硅基流动 / OpenAI / 本地 Ollama / 自定义）并填入你自己的 `API Key`，支持一键「测试连接」、「重新分析最近邮件」及「发送前 AI 智能检查」开关；并在写信弹窗与回复区提供 **AI 写邮件 / AI 润色**、收件箱顶部提供按需 **今日 AI 简报 & 待办**。密钥在后端以 AES-GCM 加密保存；未配置 Key 或调用失败时会自动降级为内置规则引擎，并在界面明确标注原因。
+Windows 手动启动时用 `py -3 -m venv .venv` 创建环境，再用 `.\.venv\Scripts\python.exe` 执行上述的 `-m pip` 和 `-m uvicorn` 命令。Agent 的配置与健康检查见 [Agent 开发说明](./agent/README.md)。
 
-### 3.2 Spring Boot 后端（端口 8080）
-
-> 在含中文目录的 Windows 路径下，推荐使用 `mvn -DskipTests package` 后执行 `java -jar`，可避免 `mvn spring-boot:run` 的 `@argfile` 路径编码问题与 PowerShell `-D` 参数拆分问题。
-
-- **H2 开发模式（默认）**：
-
-```powershell
-cd backend
-mvn -DskipTests package
-# 若 8080 端口被占用，可在运行前设置 $env:SERVER_PORT="8081"
-java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
-```
-
-- **MySQL 8 模式**：
-
-1. 先执行建表脚本 `backend/src/main/resources/db/mysql/01_schema.sql`（可选演示数据：`02_demo_data.sql`）。
-2. 通过环境变量配置数据库连接：
+**Spring Boot · 8080**
 
 ```bash
-SMARTMAIL_DB_URL=jdbc:mysql://localhost:3306/smartmail?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-SMARTMAIL_DB_USERNAME=root
-SMARTMAIL_DB_PASSWORD=your_password
+cd backend
+mvn -DskipTests package
+java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --server.address=127.0.0.1
 ```
 
-3. 启动：`mvn -DskipTests package` 后执行 `java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=mysql`
-
-### 3.3 Vue 3 前端（端口 5173）
+**Vue 工作台 · 5173**
 
 ```bash
 cd frontend
-npm install
-# 若后端使用了自定义端口，可设置 VITE_API_TARGET=http://127.0.0.1:8081
+npm ci
 npm run dev
 ```
 
----
+打开 <http://127.0.0.1:5173>。本地 `dev` 模式默认创建 `demo@smartmail.local`、`teacher@smartmail.local`、`alice@smartmail.local`，密码均为 `Password123!`，可用于验证站内投递。Spring Boot 健康检查在 `/actuator/health`，API 文档在 `/swagger-ui.html`。手动更换端口时，前端通过 `VITE_API_TARGET` 指向后端，Agent 通过 `SMARTMAIL_BACKEND_BASE_URL` 指向后端，后端通过 `SMARTMAIL_AGENT_BASE_URL` 指向 Agent。
 
-## 4. 自动化测试与构建命令
+登录后可在「设置 → AI 插件配置」里填个人模型及 API Key，并测试连通性。AI 服务可使用规则回退。查看摘要、写作或简报时，可通过界面显示的模式核对本次是否调用了模型。
+
+## MySQL 8 持久化运行
+
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。现有数据库按待发布版本的迁移步骤升级。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+
+```bash
+cd backend
+java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=mysql --server.address=127.0.0.1
+```
+
+| 环境变量 | 配置说明 |
+| --- | --- |
+| `SMARTMAIL_DB_URL`、`SMARTMAIL_DB_USERNAME`、`SMARTMAIL_DB_PASSWORD` | MySQL 连接与应用专用账号 |
+| `SMARTMAIL_STORAGE_PATH` | 持久化附件目录的绝对路径，运行用户需有读写权限 |
+| `SMARTMAIL_TOKEN_SECRET` | 后端签名密钥，缺省也用作现有模型凭据的加密密钥来源。重启和升级应保留已有密钥配置 |
+| `SMARTMAIL_INTERNAL_TOKEN` | Agent 和后端共享的内部工具令牌 |
+| `SMARTMAIL_AGENT_PLUGIN_TOKEN` | 后端和 Agent 共享的插件令牌 |
+| `SMARTMAIL_AGENT_BASE_URL`、`SMARTMAIL_BACKEND_BASE_URL` | 分别配置于后端和 Agent，指向对方的服务端地址 |
+| `SMARTMAIL_DEMO_SEED` | 线上设为 `false`，使用独立数据库 |
+
+## 真实服务器上线准备
+
+1. 确认服务器、网站域名、DNS 权限和部署凭据。配置 HTTPS 反向代理，发布 `frontend/dist/`，为 `/auth/login` 和 `/mail` 等前端路由回落到 `index.html`，将 `/api/v1/` 转发到 Spring Boot。上传请求大小应允许业务约定的附件上限。
+2. 从受限环境加载配置，替换开发环境的默认令牌和密钥。Agent、MySQL、Actuator、Swagger 和 `/internal/v1/tools/` 仅从受控网络访问。配置可接受的外部邮件服务器与模型服务出站范围、账号注册策略和登录限流，避免公开部署直接沿用开发默认值。
+3. 将 MySQL 数据和附件目录持久化，记录数据库版本、备份恢复方式及实际部署的 Git 提交。先从服务器侧检查后端、Agent、数据库和外部邮箱服务商的连通性，再从服务器外测试 HTTPS 和实际收发。详细场景见 [本轮验收标准](./docs/design/unified-inbox.md#验收标准)。
+
+## 构建和测试
 
 | 模块 | 命令 |
 | --- | --- |
-| 后端单元测试 | `cd backend && mvn clean test` |
-| Agent 测试 | `cd agent && pytest -v` |
-| 前端单元测试 | `cd frontend && npm run test` |
-| 前端类型检查与构建 | `cd frontend && npm run build` |
+| 后端 | 在 `backend/` 运行 `mvn clean test`，打包用 `mvn package` |
+| Agent | 在 `agent/` 的虚拟环境安装 `pytest`，执行 `python -m pytest -q` |
+| 前端 | 在 `frontend/` 执行 `npm ci` 后运行 `npm test` 和 `npm run build` |

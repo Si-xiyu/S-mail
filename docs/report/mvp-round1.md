@@ -1,5 +1,7 @@
 # 第一轮 MVP 完成记录
 
+> 历史记录。文中的功能状态、接口路径、未完成项与测试结果对应当时的版本。当前迭代以 [统一收件箱实施与验收](../design/unified-inbox.md) 为准。
+
 ## 已完成
 
 - 建立 `backend/dev`、`agent/dev`、`frontend/dev`、`docs/dev` 分支，分别承载不同模块改动。

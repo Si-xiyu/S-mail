@@ -1,351 +1,76 @@
-# SmartMail 前端 API 文档
+# SmartMail 前端 API
 
-> 本文档记录前端（Vue 3）所需的后端接口规范。
-> 
-> 参考资料：
-> - [MVP API 草案](mvp-api.md) - 完整的后端接口设计
-> - [Agent Plugin API](agent-plugin-api.md) - AI Agent 接口
+本文记录当前 Spring Boot 提供的接口。路径以 `/api/v1` 为统一前缀。前端的请求适配和类型定义见 [client.ts](../../frontend/src/api/client.ts) 与 [mail.ts](../../frontend/src/types/mail.ts)，后端运行时可在 `/swagger-ui.html` 查阅完整接口。外部邮箱账号管理、同步、来源筛选及外部发件身份将在实现后记录到本文。
 
-## 基础配置
+## 请求约定
 
-- **Base URL**: 根据环境设置，默认 `/api/v1`
-- **认证方式**: JWT Bearer Token
-- **超时时间**: 5000ms
-- **Token 存储**: localStorage 中的 `smartmail_token`
+业务请求携带 `Authorization: Bearer <token>`。注册与登录返回 `token`、`userId`、`email`、`username`，前端把 token 存于浏览器 `localStorage` 的 `smartmail_token`。
 
-## 响应格式规范
+JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装，`code: 0` 表示请求成功。业务错误返回 HTTP 状态与业务 `code`。分页的 `data` 包含 `records`、`total`、`page`、`pageSize`，页码从 1 开始。附件下载成功时返回文件内容。日期时间查看各 DTO，邮件相关时间和轮询游标使用无时区偏移的本地日期时间。
 
-所有 API 响应遵循统一格式：
+## 用户、列表和查询
+
+下表及其后的路径均省略 `/api/v1` 前缀。
+
+| 方法与路径 | 请求与用途 |
+| --- | --- |
+| `POST /auth/register` | 提交 `email`、`username`、`password` 注册并返回会话信息 |
+| `POST /auth/login` | 提交 `email`、`password` 登录 |
+| `POST /auth/refresh`、`POST /auth/logout` | 刷新有效会话或注销 |
+| `GET /users/me`、`PATCH /users/me` | 读取资料或更新 `username` |
+| `POST /users/me/password` | 更新账户密码 |
+| `GET /mailbox` | 基础文件夹列表，使用 `folder`、`page`、`pageSize` |
+| `GET /mailbox/search` | 按 `keyword`、`sender`、`folder`、`categoryId`、`read`、`starred`、`dateFrom`、`dateTo` 查询，返回分页结果 |
+| `GET /workspace/views` | Workspace 导航的视图、文件夹和分类计数 |
+| `GET /workspace/mail-items` | 按 `view`、`categoryId`、`keyword`、`page`、`pageSize` 读取工作台列表 |
+| `GET /workspace/mail-items/{itemId}` | 返回带分析摘要的邮件详情 |
+| `GET /notifications/poll` | 可传上次返回的 `cursor` 为 `since`，查询新邮件统计及未读计数 |
+
+基础文件夹包括 `INBOX`、`SENT`、`DRAFTS`、`TRASH`、`JUNK`。星标可用搜索或 Workspace 视图读取。前端草稿存在浏览器中。
+
+## 邮件和附件
+
+邮件原文使用 `mailId`，用户邮箱中的条目使用 `itemId`。当前发信按已注册用户地址进行站内投递。
+
+| 方法与路径 | 请求与用途 |
+| --- | --- |
+| `POST /mails`、`POST /mails/send` | `to`、`subject`、`contentText` 必填，可提交 `cc`、`bcc`、`contentHtml`、`pendingAttachmentIds`、`parentMailId` |
+| `GET /mails/{mailId}`、`GET /mails/items/{itemId}` | 读取基础邮件详情 |
+| `GET /mails/{mailId}/thread`、`GET /mails/{mailId}/path` | 读取可见会话或回复路径 |
+| `POST /compose/attachments` | 上传 `multipart/form-data` 的 `file`，返回待绑定附件 ID |
+| `DELETE /compose/attachments/{pendingAttachmentId}` | 移除待绑定附件 |
+| `GET /attachments/{id}/download` | 下载当前用户有权访问的附件 |
+| `PATCH /mailbox/items/{itemId}/read`、`PATCH /mailbox/items/{itemId}/star` | 提交 `read` 或 `starred` 更新单封状态 |
+| `POST /mailbox/items/{itemId}/move`、`DELETE /mailbox/items/{itemId}` | 提交 `folder` 移动条目，或删除条目 |
+| `PATCH /mailbox/items/{itemId}/category`、`DELETE /mailbox/items/{itemId}/categories/{categoryId}` | 分配或移除分类 |
+| `POST /mailbox/items/batch/read`、`POST /mailbox/items/batch/star`、`POST /mailbox/items/batch/delete`、`POST /mailbox/items/batch/move` | 共用 `itemIds`，按操作补充 `read`、`starred`、`folder` |
+| `GET /categories`、`POST /categories`、`PATCH /categories/{categoryId}`、`DELETE /categories/{categoryId}` | 管理个人分类 |
+
+发送响应中的 `data` 形如：
 
 ```json
 {
-  "code": 0,
-  "message": "success",
-  "data": {}
-}
-```
-
-**错误码规约**:
-- `0` - 成功
-- `400` - 请求参数错误
-- `401` - 未授权（无效或过期的 Token）
-- `403` - 禁止访问
-- `404` - 资源不存在
-- `500` - 服务器内部错误
-
-## 认证模块 (`/auth`)
-
-### 用户登录
-
-```http
-POST /api/v1/auth/login
-Content-Type: application/json
-
-{
-  "email": "user@example.com",
-  "password": "password123"
-}
-```
-
-**返回示例**:
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "token": "eyJhbGc...",
-    "userId": 1,
-    "email": "user@example.com",
-    "username": "John Doe"
+  "mailId": 14,
+  "messageNo": "SM-example",
+  "delivery": {
+    "delivered": ["teacher@smartmail.local"],
+    "failed": ["unknown@smartmail.local"]
   }
 }
 ```
 
-### 用户注册
+请求成功时仍可能有未投递地址，应用应读取 `delivery` 反馈实际结果。
 
-```http
-POST /api/v1/auth/register
-Content-Type: application/json
+## AI 设置与工作台
 
-{
-  "email": "newuser@example.com",
-  "username": "New User",
-  "password": "password123"
-}
-```
+| 方法与路径 | 用途 |
+| --- | --- |
+| `PATCH /users/me/settings` | 更新 `aiEnabled`、`agentAutoWriteEnabled`、`preSendCheckEnabled`，或 BYOK 模型配置 `llmProvider`、`llmBaseUrl`、`llmModel`、`llmApiKey`、`clearApiKey` |
+| `POST /users/me/settings/llm/test` | 验证模型配置，返回 `ok`、`latencyMs`、`message` 等信息 |
+| `POST /ai/mails/{mailId}/summary`、`POST /ai/mails/{mailId}/reply-draft`、`POST /ai/mails/{mailId}/analyze` | 针对某封邮件执行指定 AI 任务 |
+| `POST /analysis/mail-items/{itemId}/retry`、`POST /analysis/reanalyze-recent` | 重试单封分析或按 `limit` 重新排入近期邮件 |
+| `POST /ai/compose`、`POST /ai/rewrite` | 按意图生成邮件或润色、翻译现有文本 |
+| `POST /ai/pre-send-check`、`POST /ai/briefing` | 发送前检查与按需收件箱简报 |
+| `GET /agent/health`、`POST /agent/chat`、`POST /agent/actions/execute` | Agent 状态、对话与执行允许的邮件操作 |
 
-**返回示例**:
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "token": "eyJhbGc...",
-    "userId": 2,
-    "email": "newuser@example.com",
-    "username": "New User"
-  }
-}
-```
-
-## 邮箱模块 (`/mailbox`)
-
-### 获取邮箱列表
-
-```http
-GET /api/v1/mailbox?folder=INBOX
-Authorization: Bearer {token}
-```
-
-**Query 参数**:
-- `folder` (string): 文件夹类型，可选值：`INBOX`, `SENT`, `DRAFTS`, `TRASH`, `SPAM`, `STARRED`
-
-**返回示例**:
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "records": [
-      {
-        "itemId": 1,
-        "mailId": 1,
-        "senderEmail": "sender@example.com",
-        "subject": "邮件主题",
-        "preview": "邮件预览内容...",
-        "folder": "INBOX",
-        "read": false,
-        "starred": true,
-        "priority": "HIGH",
-        "hasAttachment": true,
-        "receivedAt": "2026-06-13T10:30:00Z"
-      }
-    ]
-  }
-}
-```
-
-## 邮件模块 (`/mails`)
-
-### 获取邮件详情
-
-```http
-GET /api/v1/mails/{mailId}
-Authorization: Bearer {token}
-```
-
-**返回示例**:
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "itemId": 1,
-    "mailId": 1,
-    "messageNo": "MSG-20260613-001",
-    "senderEmail": "sender@example.com",
-    "subject": "邮件主题",
-    "preview": "邮件预览...",
-    "contentText": "完整邮件文本内容...",
-    "contentHtml": "<p>HTML 格式内容</p>",
-    "folder": "INBOX",
-    "read": true,
-    "starred": false,
-    "priority": "NORMAL",
-    "recipients": ["recipient@example.com"],
-    "hasAttachment": true,
-    "receivedAt": "2026-06-13T10:30:00Z",
-    "aiResults": []
-  }
-}
-```
-
-### 发送邮件
-
-```http
-POST /api/v1/mails
-Authorization: Bearer {token}
-Content-Type: application/json
-
-{
-  "to": ["recipient@example.com"],
-  "cc": ["cc@example.com"],
-  "subject": "邮件主题",
-  "contentText": "邮件正文（纯文本）",
-  "contentHtml": "<p>邮件正文（HTML）</p>"
-}
-```
-
-**返回示例**:
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "mailId": 123,
-    "messageNo": "MSG-20260613-123"
-  }
-}
-```
-
-## AI 模块 (`/ai`)
-
-### 运行 AI 任务
-
-```http
-POST /api/v1/ai/mails/{mailId}/{task}
-Authorization: Bearer {token}
-```
-
-**Path 参数**:
-- `mailId` (number): 邮件 ID
-- `task` (string): 任务类型，可选值：
-  - `summary` - 生成邮件摘要
-  - `reply-draft` - 生成回复草稿
-  - `analyze` - 分析邮件优先级和标签建议
-
-**返回示例**:
-```json
-{
-  "code": 0,
-  "message": "Success",
-  "data": {
-    "task": "summary",
-    "status": "COMPLETED",
-    "result": {
-      "summary": ["要点一", "要点二"],
-      "priority": "HIGH",
-      "labels": ["标签1", "标签2"]
-    },
-    "steps": [
-      {
-        "name": "Parse",
-        "detail": "解析邮件内容"
-      },
-      {
-        "name": "Generate",
-        "detail": "生成 AI 结果"
-      }
-    ]
-  }
-}
-```
-
-## 用户模型设置与重分析接口 (BYOK)
-
-- `PATCH /api/v1/users/me/settings`：更新 AI 开关（`aiEnabled` / `agentAutoWriteEnabled` / `preSendCheckEnabled`）及个人大模型配置（`llmProvider` / `llmBaseUrl` / `llmModel` / `llmApiKey` / `clearApiKey`），返回脱敏后的 `hasApiKey` 与 `apiKeyMasked`。
-- `POST /api/v1/users/me/settings/llm/test`：测试个人大模型配置连通性，返回 `ok`、`latencyMs` 与诊断 `message`。
-- `POST /api/v1/analysis/reanalyze-recent?limit=10`：为当前用户最近 N 封收件箱/垃圾邮件重新提交分析任务。
-
-## AI 写作、发送前检查与每日简报接口
-
-- `POST /api/v1/ai/compose`：按意图、语气（`FORMAL` / `FRIENDLY` / `CONCISE` / `APOLOGY` / `URGENT`）与语言（`ZH` / `EN`）生成邮件主题与正文。
-- `POST /api/v1/ai/rewrite`：按动作（`FORMAL` / `CONCISE` / `EXPAND` / `PROOFREAD` / `TRANSLATE_EN` / `TRANSLATE_ZH`）润色或翻译邮件正文。
-- `POST /api/v1/ai/pre-send-check`：发送前静默检查漏传附件、错别字与礼仪问题；用户可在设置关闭 `preSendCheckEnabled`。
-- `POST /api/v1/ai/briefing`：按需汇总收件箱最近/未读邮件要闻与可跳转待办清单。
-
-## 前端数据类型定义
-
-### UserProfile
-```typescript
-interface UserProfile {
-  id: number
-  email: string
-  username: string
-}
-```
-
-### MailboxItem
-```typescript
-interface MailboxItem {
-  itemId: number
-  mailId: number
-  senderEmail: string
-  subject: string
-  preview: string
-  folder: string
-  read: boolean
-  starred: boolean
-  priority: string
-  hasAttachment: boolean
-  receivedAt: string
-}
-```
-
-### MailDetail
-```typescript
-interface MailDetail extends MailboxItem {
-  messageNo: string
-  contentText: string
-  contentHtml?: string
-  recipients: string[]
-  aiResults: Array<Record<string, unknown>>
-}
-```
-
-### SendMailPayload
-```typescript
-interface SendMailPayload {
-  to: string[]
-  cc: string[]
-  subject: string
-  contentText: string
-  contentHtml?: string
-}
-```
-
-### AgentTaskResponse
-```typescript
-interface AgentTaskResponse {
-  task: string
-  status: string
-  result: Record<string, unknown>
-  steps?: Array<{ name: string; detail: string }>
-}
-```
-
-## 错误处理
-
-所有 API 响应遵循统一格式（见"响应格式规范"）。
-
-## Workspace API（推荐前端使用）
-
-参考 [MVP API 草案](mvp-api.md) 的 **Section 3: Workspace API**
-
-### GET `/api/v1/workspace/views`
-
-返回左侧工作区导航需要的所有数据（views、folders、categories）。
-
-### GET `/api/v1/workspace/mail-items`
-
-获取邮件列表（支持分页、排序、过滤）。
-
-### GET `/api/v1/workspace/mail-detail/{mailId}`
-
-获取单个邮件的详细信息。
-
-## 前端 Mock 策略
-
-前端 API 客户端（`src/api/client.ts`）配备了降级方案：
-
-- 开发阶段，若接口连接失败会返回 Mock 数据
-- Mock 数据存储在客户端，可快速演示功能
-- 后端启动后，自动切换到真实接口
-
-## Swagger 在线文档与实际客户端映射
-
-- 启动后端后可直接访问 `http://localhost:8080/swagger-ui.html`（OpenAPI JSON：`/v3/api-docs`）。
-- 前端实际 API 封装位于 `frontend/src/api/client.ts`，已完整对接：
-  - 认证与账户：`/auth/{login,register,logout,refresh}`、`/users/me`、`/users/me/password`、`/users/me/settings`
-  - 邮箱与批量操作：`/mailbox`、`/mailbox/search`、`/mailbox/items/{itemId}/*`、`/mailbox/items/batch/{read,star,delete,move}`
-  - Workspace 聚合视图：`/workspace/views`、`/workspace/mail-items`、`/workspace/mail-items/{itemId}`
-  - 分类与附件：`/categories`、`/compose/attachments`、`/attachments/{id}/download`
-  - AI 与交互式 Agent：`/ai/mails/{mailId}/{summary,reply-draft,analyze}`、`/analysis/mail-items/{itemId}/retry`、`/agent/{health,chat,actions/execute}`
-
-## 相关文件
-
-- 前端 API 客户端: `frontend/src/api/client.ts`
-- 前端类型定义: `frontend/src/types/mail.ts`
-- 前端存储: `frontend/src/stores/mailStore.ts`
-- 后端完整 API: [MVP API 草案](mvp-api.md)
-- AI 接口: [Agent Plugin API](agent-plugin-api.md)
+Spring Boot 与 Agent 的服务间协议见 [Agent Plugin API](./agent-plugin-api.md)。

@@ -1,67 +1,20 @@
 # SmartMail
 
-SmartMail 是一个 Web 邮件系统实训项目。关闭 AI Plugin 时，它是完整的基础邮件系统；启用 AI Plugin 后，它进入类 Notion Mail 的 AI 邮件工作台形态。
+SmartMail 是一个 AI 邮件工作台。当前代码支持注册登录、站内收发、邮件搜索、附件、分类和本地草稿，并提供异步邮件分析、AI 写作、回复草稿、发送前检查、每日简报和邮件助手。
 
-## 快速入口
+本轮交付目标是在真实服务器上运行 **AI 统一收件箱**。用户可以连接多个外部 IMAP/SMTP 邮箱，在同一收件箱浏览站内与外部邮件，并使用项目域名下的地址相互通信。外部账号接入、项目邮箱域名配置和公网部署验收均为本轮待交付内容。项目域名以团队实际控制的域名为准，`smart.com` 暂用作需求示例。
 
-- [项目架构与技术选型.md](./项目架构与技术选型.md)：项目主入口，介绍产品定位、边界、技术栈、模块、API 原则和文档导航。
-- [SmartMail项目全貌.md](./SmartMail项目全貌.md)：面向人类快速理解的项目总览。
-- [CONTEXT.md](./CONTEXT.md)：项目领域术语和已确认边界。
-- [docs/README.md](./docs/README.md)：正式文档目录说明。
+- [项目架构与技术选型](./项目架构与技术选型.md) · 现有系统的代码入口和服务边界
+- [统一收件箱实施与验收](./docs/design/unified-inbox.md) · 本轮范围、实施顺序、验收场景和待确认事项
+- [运行与部署指南](./RUNNING_GUIDE.md) · 本地启动、构建测试及线上部署准备
+- [文档目录](./docs/README.md) · 前端指南、实际 API 与历史资料
 
-## 当前定位
-
-第一版必须稳定跑通：
-
-- 注册、登录、站内邮件收发。
-- 本地草稿自动保存。
-- 附件选择即上传、发送时绑定、邮件详情下载。
-- 收件箱、已发送、草稿、垃圾箱、Junk、用户分类。
-- Mail Sync 和新邮件到达通知。
-- 邮件搜索。
-- AI Plugin 可关闭；开启后自动摘要、分类、Junk 判断、优先级预测和风险提示。
-- 当前邮件 Agent。
-- 全局 Agent 入口和 mock RAG Tool。
-- 类 Notion Mail 的三栏工作台体验。
-
-第一版不强求：
-
-- 外部邮箱真实通信。
-- SMTP/POP3/IMAP 主链路。
-- Redis、消息队列、向量库作为必需依赖。
-- 全量邮箱真实 RAG 问答。
-
-## 技术路线
-
-| 模块 | 技术 |
+| 目录 | 用途 |
 | --- | --- |
-| 前端 | Vue 3、Vite、TypeScript、Element Plus、Pinia、Axios |
-| 后端 | Spring Boot 3、Java 17、Spring Security、MyBatis-Plus、MySQL/H2、JWT |
-| Agent | Python、FastAPI、Pydantic、httpx、DeepSeek/Ollama 后续接入 |
-| 存储 | 主数据库、本地磁盘附件存储 |
-| 通信 | HTTP REST、Workspace View API、Internal Tool API |
+| `frontend/` | Vue 3、TypeScript、Vite 和 Pinia 工作台 |
+| `backend/` | Spring Boot、MyBatis-Plus、邮件业务、数据和权限管理 |
+| `agent/` | FastAPI 分析、写作和邮件助手服务 |
+| `docs/` | 本轮方案、接口文档及迭代记录 |
+| `storage/` | 仓库中的运行时存储目录占位，实际附件位置按后端运行配置解析 |
 
-## 仓库结构
-
-```text
-SmartMail/
-├─ frontend/                 # Vue 3 前端工作台
-├─ backend/                  # Spring Boot 主业务后端
-├─ agent/                    # Python FastAPI Agent 服务
-├─ docs/                     # 项目正式文档
-├─ doc/                      # 课程原始资料、计划书和早期方案
-├─ storage/                  # 本地附件存储目录
-├─ CONTEXT.md                # 领域术语
-├─ SmartMail项目全貌.md       # 人类总览
-├─ 项目架构与技术选型.md       # 主入口文档
-└─ README.md
-```
-
-## 协作约定
-
-- 修改产品边界或核心术语时，先更新 [CONTEXT.md](./CONTEXT.md)。
-- 新增或修改接口时，同步更新 [docs/api/](./docs/api/)。
-- 修改架构、数据模型或服务边界时，同步更新 [docs/design/](./docs/design/)。
-- 前端只调用 Spring Boot API，不直接访问数据库或 Agent。
-- Agent 不直连数据库，只通过后端 Internal Tool API 访问业务能力。
-- AI 不能阻塞邮件投递，自动分析结果异步补齐。
+前端通过 Spring Boot API 访问业务，Agent 通过后端内部接口读取授权范围内的业务数据。AI 分析异步运行，基础收发独立可用。接口变更同步更新 [API 文档](./docs/api/frontend-api.md)，功能状态和验收证据记录在 [本轮实施方案](./docs/design/unified-inbox.md) 对应条目中。
