@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS user_setting (
     user_id BIGINT NOT NULL UNIQUE,
     ai_enabled TINYINT(1) NOT NULL DEFAULT 1,
     agent_auto_write_enabled TINYINT(1) NOT NULL DEFAULT 0,
+    pre_send_check_enabled TINYINT(1) NOT NULL DEFAULT 1,
     llm_provider VARCHAR(40) NULL,
     llm_base_url VARCHAR(255) NULL,
     llm_model VARCHAR(128) NULL,

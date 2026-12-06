@@ -15,6 +15,7 @@ public class UserSetting {
     private Long userId;
     private Boolean aiEnabled;
     private Boolean agentAutoWriteEnabled;
+    private Boolean preSendCheckEnabled;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String llmProvider;
@@ -39,6 +40,8 @@ public class UserSetting {
     public void setAiEnabled(Boolean aiEnabled) { this.aiEnabled = aiEnabled; }
     public Boolean getAgentAutoWriteEnabled() { return agentAutoWriteEnabled; }
     public void setAgentAutoWriteEnabled(Boolean agentAutoWriteEnabled) { this.agentAutoWriteEnabled = agentAutoWriteEnabled; }
+    public Boolean getPreSendCheckEnabled() { return preSendCheckEnabled; }
+    public void setPreSendCheckEnabled(Boolean preSendCheckEnabled) { this.preSendCheckEnabled = preSendCheckEnabled; }
     public String getLlmProvider() { return llmProvider; }
     public void setLlmProvider(String llmProvider) { this.llmProvider = llmProvider; }
     public String getLlmBaseUrl() { return llmBaseUrl; }

@@ -42,6 +42,7 @@ public class UserSettingService {
         setting.setUserId(userId);
         setting.setAiEnabled(true);
         setting.setAgentAutoWriteEnabled(false);
+        setting.setPreSendCheckEnabled(true);
         setting.setCreatedAt(now);
         setting.setUpdatedAt(now);
         settingMapper.insert(setting);
@@ -56,6 +57,9 @@ public class UserSettingService {
         }
         if (request.agentAutoWriteEnabled() != null) {
             setting.setAgentAutoWriteEnabled(request.agentAutoWriteEnabled());
+        }
+        if (request.preSendCheckEnabled() != null) {
+            setting.setPreSendCheckEnabled(request.preSendCheckEnabled());
         }
         if (request.llmProvider() != null) {
             String p = request.llmProvider().trim();
@@ -88,7 +92,8 @@ public class UserSettingService {
                 setting.getLlmBaseUrl(),
                 setting.getLlmModel(),
                 hasKey,
-                hasKey ? cryptoService.mask(plain) : null
+                hasKey ? cryptoService.mask(plain) : null,
+                !Boolean.FALSE.equals(setting.getPreSendCheckEnabled())
         );
     }
 
