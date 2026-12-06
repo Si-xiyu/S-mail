@@ -3,36 +3,88 @@ from __future__ import annotations
 from typing import Any
 
 from app.schemas.plugin import ToolCallRecord
+from app.tools.backend_tools import BackendToolClient
 
 
 class RagTool:
-    """MVP retrieval boundary for future BM25 + vector + RRF implementation."""
+    """Retrieval boundary backed by Backend Internal Search with mock fallback."""
 
-    def search(self, query: str, context: dict[str, Any]) -> tuple[list[dict[str, Any]], ToolCallRecord]:
-        records = [
+    def __init__(self, backend_tools: BackendToolClient | None = None) -> None:
+        self.backend_tools = backend_tools or BackendToolClient()
+
+    def search(
+        self,
+        user_id: int | str,
+        query: str,
+        context: dict[str, Any] | None = None,
+    ) -> tuple[list[dict[str, Any]], ToolCallRecord, str]:
+        context = context or {}
+        limit = _coerce_positive_int(context.get("limit"), default=5)
+        uid = _coerce_positive_int(user_id, default=0)
+
+        if uid > 0:
+            result = self.backend_tools.search_mails(uid, query, limit=limit)
+            if result.ok and result.data is not None:
+                raw_records = result.data.get("records") or []
+                normalized = [
+                    {
+                        "mailItemId": row.get("mailItemId") or row.get("itemId"),
+                        "mailId": row.get("mailId"),
+                        "folder": row.get("folder"),
+                        "senderEmail": row.get("senderEmail"),
+                        "title": row.get("subject", ""),
+                        "subject": row.get("subject", ""),
+                        "snippet": row.get("snippet") or row.get("preview") or "",
+                        "score": row.get("score", 1.0),
+                        "source": row.get("source", "BACKEND"),
+                    }
+                    for row in raw_records[:limit]
+                ]
+                return (
+                    normalized,
+                    ToolCallRecord(
+                        tool="rag_tool",
+                        status="SUCCESS",
+                        input={"query": query, "userId": uid, "limit": limit},
+                        output={"records": normalized},
+                        source="BACKEND",
+                    ),
+                    "BACKEND",
+                )
+
+        mock_records = [
             {
                 "id": "mock-mail-001",
+                "mailItemId": None,
+                "mailId": None,
                 "source": "MOCK",
                 "title": "Project progress reminder",
+                "subject": "Project progress reminder",
                 "snippet": "A mock mail asks the recipient to submit project progress and prepare a short update.",
                 "score": 0.72,
             },
             {
                 "id": "mock-mail-002",
+                "mailItemId": None,
+                "mailId": None,
                 "source": "MOCK",
                 "title": "Security notice",
+                "subject": "Security notice",
                 "snippet": "A mock security notice recommends checking sender identity before opening links.",
                 "score": 0.61,
             },
         ]
-        limit = _coerce_positive_int(context.get("limit"), default=2)
-        selected = records[:limit]
-        return selected, ToolCallRecord(
-            tool="rag_tool",
-            status="MOCK",
-            input={"query": query, "futurePipeline": ["BM25", "VECTOR", "RRF"]},
-            output={"records": selected},
-            source="MOCK",
+        selected = mock_records[:limit]
+        return (
+            selected,
+            ToolCallRecord(
+                tool="rag_tool",
+                status="MOCK",
+                input={"query": query, "futurePipeline": ["BM25", "VECTOR", "RRF"]},
+                output={"records": selected},
+                source="MOCK",
+            ),
+            "MOCK",
         )
 
 

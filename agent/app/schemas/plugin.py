@@ -48,6 +48,10 @@ class PendingAction(BaseModel):
 class PluginChatResponse(BaseModel):
     status: PluginStatus
     answer: str
+    mode: str = "rules-fallback"
+    provider: str | None = None
+    model: str | None = None
+    fallback_reason: str | None = Field(default=None, alias="fallbackReason")
     tool_calls: list[ToolCallRecord] = Field(default_factory=list, alias="toolCalls")
     pending_actions: list[PendingAction] = Field(default_factory=list, alias="pendingActions")
 
