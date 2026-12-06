@@ -1,5 +1,7 @@
 # Backend Round2 Integration - 2026-06-14
 
+> 历史记录。文中的功能状态、接口路径、未完成项与测试结果对应当时的版本。当前迭代以 [统一收件箱实施与验收](../../docs/design/unified-inbox.md) 为准。
+
 ## Branch
 
 - Integration branch: `backend/integrate-round2`
