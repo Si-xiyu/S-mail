@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { Moon, Sun } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
+import { useTheme } from '../composables/useTheme'
 import { useMailStore } from '../stores/mailStore'
 import type { TestLlmResponse } from '../types/mail'
 
@@ -35,6 +37,7 @@ const emit = defineEmits<{
 }>()
 
 const mailStore = useMailStore()
+const { theme, setTheme } = useTheme()
 const activeTab = ref<'ai' | 'account' | 'sync'>('ai')
 
 // 自定义大模型配置
@@ -420,6 +423,23 @@ const submitPassword = async () => {
     <!-- 账户与安全 -->
     <section v-if="activeTab === 'account'" class="settings-section">
       <div class="setting-row">
+        <div>
+          <strong>界面外观主题</strong>
+          <small>支持浅色极简模式与深色护眼模式</small>
+        </div>
+        <div class="theme-segment">
+          <button type="button" :class="{ active: theme === 'light' }" @click="setTheme('light')">
+            <Sun :size="13" /> 浅色
+          </button>
+          <button type="button" :class="{ active: theme === 'dark' }" @click="setTheme('dark')">
+            <Moon :size="13" /> 深色
+          </button>
+        </div>
+      </div>
+
+      <hr class="divider" />
+
+      <div class="setting-row">
         <span>登录邮箱</span>
         <strong>{{ mailStore.user?.email || '-' }}</strong>
       </div>
@@ -471,15 +491,15 @@ const submitPassword = async () => {
 .tabs {
   display: flex;
   gap: 8px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 10px;
   margin-bottom: 14px;
 }
 
 .tabs button {
   border: 0;
-  background: #f3f4f6;
-  color: #4b5563;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
   border-radius: 8px;
   padding: 6px 12px;
   cursor: pointer;
@@ -487,7 +507,7 @@ const submitPassword = async () => {
 }
 
 .tabs button.active {
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
 }
 
@@ -502,27 +522,58 @@ const submitPassword = async () => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  color: #374151;
+  color: var(--text-primary);
 }
 
 .setting-row small {
   display: block;
-  color: #6b7280;
+  color: var(--text-muted);
   font-size: 12px;
   margin-top: 2px;
 }
 
 .setting-row select {
   padding: 6px 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
   border-radius: 6px;
 }
 
+.theme-segment {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.theme-segment button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.theme-segment button.active {
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
 .llm-config-card {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-default);
   border-radius: 10px;
   padding: 12px;
-  background: #fafafa;
+  background: var(--bg-subtle);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -537,13 +588,13 @@ const submitPassword = async () => {
 
 .llm-header strong {
   font-size: 13px;
-  color: #111827;
+  color: var(--text-primary);
 }
 
 .llm-header small {
   display: block;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-muted);
   margin-top: 2px;
 }
 
@@ -555,13 +606,13 @@ const submitPassword = async () => {
 }
 
 .key-badge.configured {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 
 .key-badge.empty {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .preset-bar {
@@ -571,9 +622,9 @@ const submitPassword = async () => {
 }
 
 .preset-chip {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   border-radius: 999px;
   padding: 4px 10px;
   font-size: 12px;
@@ -581,9 +632,9 @@ const submitPassword = async () => {
 }
 
 .preset-chip.active {
-  border-color: #4f46e5;
-  background: #eef2ff;
-  color: #4338ca;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -601,15 +652,16 @@ const submitPassword = async () => {
 
 .field-item span {
   font-size: 12px;
-  color: #4b5563;
+  color: var(--text-secondary);
 }
 
 .field-item input {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
   border-radius: 6px;
   padding: 7px 10px;
   font-size: 13px;
-  background: #fff;
+  background: var(--bg-input);
+  color: var(--text-primary);
 }
 
 .key-input-row {
@@ -628,13 +680,13 @@ const submitPassword = async () => {
 }
 
 .test-feedback.ok {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 
 .test-feedback.err {
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .llm-actions {
@@ -656,26 +708,26 @@ const submitPassword = async () => {
 
 .primary-btn {
   border: 0;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
 }
 
 .secondary-btn {
-  border: 1px solid #4f46e5;
-  background: #fff;
-  color: #4f46e5;
+  border: 1px solid var(--accent);
+  background: var(--bg-surface);
+  color: var(--accent-text);
 }
 
 .danger-btn {
-  border: 1px solid #fecaca;
-  background: #fff;
-  color: #dc2626;
+  border: 1px solid var(--danger-border);
+  background: var(--bg-surface);
+  color: var(--danger-text);
 }
 
 .ghost-btn {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
 }
 
 .llm-actions button:disabled,
@@ -685,8 +737,8 @@ const submitPassword = async () => {
 }
 
 .health-box {
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 10px 12px;
   font-size: 12px;
@@ -702,11 +754,11 @@ const submitPassword = async () => {
 }
 
 .health-line .ok {
-  color: #047857;
+  color: var(--success-text);
 }
 
 .health-line .warn {
-  color: #b45309;
+  color: var(--warning-text);
 }
 
 .inline-form,
@@ -720,7 +772,9 @@ const submitPassword = async () => {
 .password-form input {
   flex: 1;
   min-width: 160px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
   border-radius: 6px;
   padding: 7px 10px;
   font-size: 13px;
@@ -734,20 +788,20 @@ const submitPassword = async () => {
   border-radius: 7px;
   padding: 8px 14px;
   color: #fff;
-  background: #4f46e5;
+  background: var(--accent);
   cursor: pointer;
   font-size: 13px;
 }
 
 .divider {
   border: 0;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border-subtle);
   margin: 4px 0;
 }
 
 h4 {
   margin: 0;
   font-size: 14px;
-  color: #111827;
+  color: var(--text-primary);
 }
 </style>

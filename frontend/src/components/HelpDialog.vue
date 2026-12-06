@@ -19,18 +19,18 @@ const emit = defineEmits<{
       <section>
         <h4>核心工作流</h4>
         <ul>
-          <li><strong>站内邮件收发</strong>：支持收件人（TO）、抄送（CC）、密送（BCC）、会话线程与本地自动保存草稿。</li>
-          <li><strong>附件体验</strong>：写信时选择文件即刻上传为待绑定附件，发送时自动绑定，详情页一键安全下载。</li>
-          <li><strong>高级搜索与批量操作</strong>：顶部支持按发件人、文件夹、分类、已读状态与日期范围组合筛选；勾选列表复选框可批量已读/标星/删除。</li>
+          <li><strong>三栏极简工作台</strong>：宽屏默认三栏分屏阅读（左侧导航、中间邮件列表、右侧详情与助手），顶部支持一键切换分屏/列表视图与浅色/深色模式。</li>
+          <li><strong>站内邮件收发</strong>：支持收件人（TO）、抄送（CC）、密送（BCC）、会话线程、本地草稿自动保存与悬停快捷标星/已读/删除。</li>
+          <li><strong>高级搜索与批量操作</strong>：顶部支持按发件人、文件夹、分类、已读状态与日期范围组合筛选；勾选复选框可批量已读/标星/移动/删除。</li>
         </ul>
       </section>
 
       <section>
-        <h4>AI 工作台模式（可随时开关）</h4>
+        <h4>AI 工作台模式（支持个人 BYOK API Key）</h4>
         <ul>
-          <li><strong>自动分析管道</strong>：收信后后台异步生成摘要、分类、Junk 判断、优先级和钓鱼风险提示，不阻塞邮件投递。</li>
-          <li><strong>当前邮件助手</strong>：在邮件详情抽屉中，可一键生成回复草稿、追问待办事项，或通过交互式确认卡片修改优先级/分类。</li>
-          <li><strong>基础模式降级</strong>：在“设置 → AI 插件配置”关闭 AI Plugin 后，系统自动切回纯净的基础邮箱模式。</li>
+          <li><strong>自定义大模型</strong>：在「系统设置 → AI 插件配置」填入自己的 DeepSeek / 通义千问 / 硅基流动 / OpenAI / Ollama 接口即可启用真实大模型推理。</li>
+          <li><strong>AI 写作与发信质检</strong>：写信弹窗与回复框提供 AI 写邮件与润色改写；点击发送时静默检查漏传附件、错别字与礼仪风险。</li>
+          <li><strong>今日简报与助手</strong>：收件箱顶部可按需生成今日 AI 简报与可跳转待办；详情页与全局助手支持上下文问答及确认卡片执行操作。</li>
         </ul>
       </section>
 
@@ -53,13 +53,13 @@ const emit = defineEmits<{
   flex-direction: column;
   gap: 14px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text-secondary);
   line-height: 1.65;
 }
 
 h4 {
   margin: 0 0 6px;
-  color: #111827;
+  color: var(--text-primary);
   font-size: 14px;
 }
 
@@ -73,14 +73,15 @@ p {
 }
 
 code {
-  background: #f3f4f6;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
   padding: 1px 6px;
   border-radius: 4px;
 }
 
 .done-btn {
   border: 0;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   padding: 8px 18px;
   border-radius: 8px;

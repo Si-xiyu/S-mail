@@ -1,6 +1,27 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import {
+  Bell,
+  Calendar,
+  Check,
+  FileEdit,
+  Flame,
+  HelpCircle,
+  Inbox,
+  Pencil,
+  Plus,
+  Send,
+  Settings,
+  ShieldAlert,
+  ShieldBan,
+  Sparkles,
+  Star,
+  Tag,
+  Trash2,
+  X
+} from 'lucide-vue-next'
 import { computed, ref } from 'vue'
+import type { Component } from 'vue'
 import { SMART_VIEW_IDS, STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
 import type { Label } from '../types'
 
@@ -66,21 +87,20 @@ const selectLabel = (labelId: string) => {
   void mailStore.selectLabel(labelId)
 }
 
-const getLabelIcon = (labelId: string) => {
-  const icons: Record<string, string> = {
-    INBOX: '📥',
-    STARRED: '⭐',
-    SENT: '📤',
-    DRAFTS: '✏️',
-    TRASH: '🗑️',
-    JUNK: '🚫',
-    VIEW_TODAY: '📅',
-    VIEW_IMPORTANT: '🔥',
-    VIEW_UNREAD: '🔔',
-    VIEW_JUNK: '🛡️'
-  }
-  return icons[labelId] || '🏷️'
+const ICON_MAP: Record<string, Component> = {
+  INBOX: Inbox,
+  STARRED: Star,
+  SENT: Send,
+  DRAFTS: FileEdit,
+  TRASH: Trash2,
+  JUNK: ShieldBan,
+  VIEW_TODAY: Calendar,
+  VIEW_IMPORTANT: Flame,
+  VIEW_UNREAD: Bell,
+  VIEW_JUNK: ShieldAlert
 }
+
+const getLabelIcon = (labelId: string): Component => ICON_MAP[labelId] || Tag
 
 const handleAddTag = async () => {
   if (!newTagName.value.trim()) {
@@ -141,10 +161,7 @@ const handleDeleteLabel = async (label: Label) => {
   <aside class="sidebar">
     <div class="compose-btn-container">
       <button class="compose-btn" @click="emit('composeClick')">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
+        <Plus :size="16" :stroke-width="2.2" />
         <span>写邮件</span>
       </button>
 
@@ -154,7 +171,8 @@ const handleDeleteLabel = async (label: Label) => {
         class="global-agent-btn"
         @click="emit('globalAgentClick')"
       >
-        <span>✨ 全局 AI 助手</span>
+        <Sparkles :size="14" />
+        <span>全局 AI 助手</span>
       </button>
     </div>
 
@@ -169,7 +187,7 @@ const handleDeleteLabel = async (label: Label) => {
           :class="{ active: isActive(view.id) }"
           @click="selectLabel(view.id)"
         >
-          <span class="label-icon">{{ getLabelIcon(view.id) }}</span>
+          <component :is="getLabelIcon(view.id)" :size="15" class="label-icon" />
           <span class="label-name">{{ view.name }}</span>
           <span v-if="view.count > 0" class="label-count">{{ view.count }}</span>
         </button>
@@ -185,7 +203,7 @@ const handleDeleteLabel = async (label: Label) => {
           :class="{ active: isActive(label.id) }"
           @click="selectLabel(label.id)"
         >
-          <span class="label-icon">{{ getLabelIcon(label.id) }}</span>
+          <component :is="getLabelIcon(label.id)" :size="15" class="label-icon" />
           <span class="label-name">{{ label.name }}</span>
           <span v-if="label.count > 0" class="label-count">{{ label.count }}</span>
         </button>
@@ -212,13 +230,17 @@ const handleDeleteLabel = async (label: Label) => {
               class="label-action-btn"
               title="编辑分类"
               @click.stop="openEditDialog(label)"
-            >✎</button>
+            >
+              <Pencil :size="12" />
+            </button>
             <button
               type="button"
               class="label-action-btn danger"
               title="删除分类"
               @click.stop="handleDeleteLabel(label)"
-            >✕</button>
+            >
+              <X :size="12" />
+            </button>
           </div>
         </div>
       </div>
@@ -246,20 +268,27 @@ const handleDeleteLabel = async (label: Label) => {
           />
         </div>
         <div class="input-actions">
-          <button class="action-btn confirm" @click="handleAddTag" title="确认">✓ 确定</button>
-          <button class="action-btn cancel" @click="handleCancelAddTag" title="取消">✕ 取消</button>
+          <button class="action-btn confirm" @click="handleAddTag" title="确认">
+            <Check :size="13" /> 确定
+          </button>
+          <button class="action-btn cancel" @click="handleCancelAddTag" title="取消">
+            <X :size="13" /> 取消
+          </button>
         </div>
       </div>
       <button v-else class="add-tag-btn" @click="showAddTagInput = true">
-        <span>+ 新建分类</span>
+        <Plus :size="14" />
+        <span>新建分类</span>
       </button>
 
       <div class="footer-buttons">
         <button class="settings-btn" title="设置" @click="emit('settingsClick')">
-          ⚙ 设置
+          <Settings :size="14" />
+          <span>设置</span>
         </button>
         <button class="help-btn" title="使用帮助" @click="emit('helpClick')">
-          ❓ 帮助
+          <HelpCircle :size="14" />
+          <span>帮助</span>
         </button>
       </div>
     </div>
@@ -299,10 +328,10 @@ const handleDeleteLabel = async (label: Label) => {
 
 <style scoped>
 .sidebar {
-  width: 244px;
+  width: 232px;
   flex-shrink: 0;
-  background: #fff;
-  border-right: 1px solid #e5e7eb;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   padding: 14px 0;
@@ -318,11 +347,11 @@ const handleDeleteLabel = async (label: Label) => {
 
 .compose-btn {
   width: 100%;
-  padding: 10px 12px;
-  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  padding: 9px 12px;
+  background: var(--accent);
   color: white;
   border: none;
-  border-radius: 10px;
+  border-radius: 9px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -330,37 +359,41 @@ const handleDeleteLabel = async (label: Label) => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: transform 0.15s, box-shadow 0.15s;
-  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
+  transition: background-color 0.15s ease, transform 0.12s ease;
+  box-shadow: var(--shadow-sm);
 }
 
 .compose-btn:hover {
+  background: var(--accent-hover);
   transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.35);
 }
 
 .global-agent-btn {
   width: 100%;
   padding: 8px 12px;
-  background: #f5f3ff;
-  color: #5b21b6;
-  border: 1px solid #ddd6fe;
-  border-radius: 10px;
+  background: var(--ai-bg);
+  color: var(--accent-text);
+  border: 1px solid var(--ai-border);
+  border-radius: 9px;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: border-color 0.15s ease;
 }
 
 .global-agent-btn:hover {
-  background: #ede9fe;
+  border-color: var(--accent);
 }
 
 .labels-section {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   padding: 0 8px;
 }
 
@@ -374,7 +407,7 @@ const handleDeleteLabel = async (label: Label) => {
   padding: 6px 10px 4px;
   font-size: 11px;
   font-weight: 600;
-  color: #9ca3af;
+  color: var(--text-muted);
   letter-spacing: 0.4px;
 }
 
@@ -387,32 +420,31 @@ const handleDeleteLabel = async (label: Label) => {
   border: none;
   border-radius: 8px;
   cursor: pointer;
-  color: #374151;
+  color: var(--text-secondary);
   font-size: 13px;
-  transition: background 0.15s;
+  transition: background-color 0.14s ease, color 0.14s ease;
   width: 100%;
   box-sizing: border-box;
 }
 
 .label-item:hover {
-  background: #f3f4f6;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .label-item.active {
-  background: #eef2ff;
-  color: #4338ca;
+  background: var(--bg-selected);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
 .label-icon {
-  flex: 0 0 18px;
-  text-align: center;
-  font-size: 15px;
+  flex-shrink: 0;
 }
 
 .color-dot {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -427,41 +459,42 @@ const handleDeleteLabel = async (label: Label) => {
 
 .label-count {
   flex: 0 0 auto;
-  padding: 1px 6px;
-  background: #f3f4f6;
-  border-radius: 10px;
+  padding: 1px 7px;
+  background: var(--bg-subtle);
+  border-radius: 999px;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-muted);
 }
 
 .label-item.active .label-count {
-  background: #e0e7ff;
-  color: #4338ca;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .label-actions {
   display: flex;
-  gap: 4px;
+  gap: 3px;
 }
 
 .label-action-btn {
   border: 0;
   background: transparent;
-  color: #6b7280;
+  color: var(--text-muted);
   cursor: pointer;
-  padding: 2px 4px;
+  padding: 3px;
   border-radius: 4px;
-  font-size: 12px;
+  display: grid;
+  place-items: center;
 }
 
 .label-action-btn:hover {
-  background: #e5e7eb;
-  color: #111827;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
 }
 
 .label-action-btn.danger:hover {
-  background: #fee2e2;
-  color: #dc2626;
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .sidebar-footer {
@@ -469,24 +502,28 @@ const handleDeleteLabel = async (label: Label) => {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border-subtle);
   margin-top: auto;
 }
 
 .add-tag-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   padding: 7px 10px;
   background: transparent;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--border-strong);
   border-radius: 8px;
   cursor: pointer;
-  color: #4f46e5;
+  color: var(--accent-text);
   font-size: 13px;
   font-weight: 500;
 }
 
 .add-tag-btn:hover {
-  background: #f5f3ff;
-  border-color: #6366f1;
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .add-tag-input-container,
@@ -501,17 +538,19 @@ const handleDeleteLabel = async (label: Label) => {
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text-secondary);
 }
 
 .tag-input {
   padding: 7px 10px;
-  border: 1px solid #c7d2fe;
-  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
   font-size: 13px;
   outline: none;
   width: 100%;
   box-sizing: border-box;
+  background: var(--bg-input);
+  color: var(--text-primary);
 }
 
 .color-picker-row {
@@ -529,7 +568,7 @@ const handleDeleteLabel = async (label: Label) => {
 }
 
 .color-swatch.selected {
-  border-color: #111827;
+  border-color: var(--text-primary);
   transform: scale(1.1);
 }
 
@@ -540,22 +579,23 @@ const handleDeleteLabel = async (label: Label) => {
 
 .action-btn {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   padding: 6px 10px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-default);
   border-radius: 6px;
-  background: white;
+  background: var(--bg-surface);
   cursor: pointer;
   font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .action-btn.confirm {
   color: #fff;
-  background: #4f46e5;
-  border-color: #4f46e5;
-}
-
-.action-btn.cancel {
-  color: #4b5563;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .footer-buttons {
@@ -566,18 +606,22 @@ const handleDeleteLabel = async (label: Label) => {
 .settings-btn,
 .help-btn {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   padding: 7px 8px;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   cursor: pointer;
-  color: #4b5563;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
 .settings-btn:hover,
 .help-btn:hover {
-  background: #f3f4f6;
-  color: #111827;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 </style>
