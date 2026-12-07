@@ -76,6 +76,9 @@ const sendPolicyLabels: Record<SendPolicy, string> = {
   ALLOWED: '允许直接发信'
 }
 
+const isNativeAccount = (account: { provider?: string; isNative?: boolean }): boolean =>
+  account.provider === 'NATIVE' || account.isNative === true
+
 const providerLabel = (provider: string) => ({
   GMAIL: 'Gmail',
   QQ: 'QQ 邮箱',
@@ -359,7 +362,7 @@ const changeApprovalMailbox = () => {
             </option>
           </select>
         </label>
-        <p v-if="selectedAccount && !selectedAccount.connected && !selectedAccount.isNative" class="warning-text">
+        <p v-if="selectedAccount && !selectedAccount.connected && !isNativeAccount(selectedAccount)" class="warning-text">
           该邮箱当前未连接，已签发的 Key 仍会保留，但在重新连接前无法读取或发信。
         </p>
 

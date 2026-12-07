@@ -202,7 +202,7 @@ IMAP/SMTP 连接与测试共用同一组字段。`preset=QQ` 时服务端使用 
 
 ## 原生邮箱管理
 
-原生邮箱由 SMail Server 分配地址并存储邮件，用户可以不绑定 Gmail 或 QQ 直接创建。Core 为每个原生邮箱在 `mail_account` 中建立 `provider=NATIVE` 的账号行；当前实现中 `id` 与 `accountId` 相同，直接用于上述 Key 和审批接口。删除仍只按原生邮箱内部 ID 定位，不能用地址替代。
+原生邮箱由 SMail Server 分配地址并存储邮件，用户可以不绑定 Gmail 或 QQ 直接创建。Core 为每个原生邮箱在 `mail_account` 中建立 `provider=NATIVE` 的账号行。`id` 是原生邮箱内部 ID，删除只按它定位；`accountId` 是 Core 邮箱账号 ID，Key 与审批按它关联。当前后端分支创建时两者相同，但前端按两者可能不同处理，不互相替代。
 
 | 方法与路径 | 用途 |
 | --- | --- |

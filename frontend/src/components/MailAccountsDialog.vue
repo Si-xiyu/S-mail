@@ -30,7 +30,10 @@ const providerLabels: Record<MailAccountProvider, string> = {
   NATIVE: '原生邮箱'
 }
 
-const connectedCount = computed(() => mailStore.mailAccounts.filter(account => account.connected).length)
+const isNativeAccount = (account: MailAccount): boolean =>
+  account.provider === 'NATIVE' || account.isNative === true
+const connectedCount = computed(() =>
+  mailStore.mailAccounts.filter(account => account.connected && !isNativeAccount(account)).length)
 
 const loadAccounts = async () => {
   loading.value = true
@@ -72,7 +75,7 @@ const onConnected = async (accountId: number) => {
 
 const syncById = async (accountId: number) => {
   const account = mailStore.mailAccounts.find(item => item.id === accountId)
-  if (account?.provider === 'NATIVE') return
+  if (account && isNativeAccount(account)) return
   if (syncingId.value !== null) return
   syncingId.value = accountId
   syncFeedback.value = { ...syncFeedback.value, [accountId]: '' }
@@ -102,7 +105,7 @@ const syncById = async (accountId: number) => {
 const sync = (account: MailAccount) => syncById(account.id)
 
 const disconnect = async (account: MailAccount) => {
-  if (account.provider === 'NATIVE') return
+  if (isNativeAccount(account)) return
   try {
     await ElMessageBox.confirm(`断开 ${account.email}？已导入的邮件仍可查看。`, '断开邮箱', {
       confirmButtonText: '断开',
@@ -126,7 +129,7 @@ const disconnect = async (account: MailAccount) => {
 }
 
 const selectReconnectAccount = (account: MailAccount) => {
-  if (account.provider === 'NATIVE') return
+  if (isNativeAccount(account)) return
   if (account.provider === 'GMAIL') {
     void connectGmail()
   } else {
@@ -161,14 +164,14 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
             <span>
               {{ providerLabels[account.provider] || account.provider }}
               · {{ account.connected ? '已连接' : '已断开' }}
-              <em v-if="account.isNative" class="native-tag">原生</em>
+              <em v-if="isNativeAccount(account)" class="native-tag">原生</em>
             </span>
             <span>最近同步 {{ formatTime(account.lastSyncedAt) }}</span>
             <span v-if="account.syncError" class="account-error">{{ account.syncError }}</span>
             <span v-if="syncFeedback[account.id]" class="sync-feedback" role="status">{{ syncFeedback[account.id] }}</span>
           </div>
           <div class="account-actions">
-            <span v-if="account.provider === 'NATIVE'" class="native-manage-hint">请在「原生邮箱」中管理</span>
+            <span v-if="isNativeAccount(account)" class="native-manage-hint">请在「原生邮箱」中管理</span>
             <template v-else-if="account.connected">
               <el-button size="small" :disabled="busy || formBusy || syncingId !== null" @click="sync(account)">
                 {{ syncingId === account.id ? '同步中…' : '同步' }}
