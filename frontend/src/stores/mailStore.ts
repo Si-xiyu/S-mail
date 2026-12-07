@@ -7,6 +7,8 @@ import type {
   AgentHealthResponse,
   DailyBriefingResponse,
   DisconnectAccountResponse,
+  ImapSmtpConnectPayload,
+  ImapSmtpTestResponse,
   MailAccount,
   MailboxItem,
   MailDetail,
@@ -917,7 +919,20 @@ export const useMailStore = defineStore('mail', () => {
     const res = await apiClient.syncMailAccount(accountId)
     await loadAccounts()
     await refreshCurrent()
+    void refreshUnreadCounts()
     return res
+  }
+
+  const testImapSmtpConnection = async (payload: ImapSmtpConnectPayload): Promise<ImapSmtpTestResponse> => {
+    return apiClient.testImapSmtpConnection(payload)
+  }
+
+  const connectImapSmtpAccount = async (payload: ImapSmtpConnectPayload): Promise<MailAccount> => {
+    const connected = await apiClient.connectImapSmtpAccount(payload)
+    await loadAccounts()
+    await refreshCurrent()
+    void refreshUnreadCounts()
+    return connected
   }
 
   const updateUsername = async (username: string): Promise<void> => {
@@ -1071,6 +1086,8 @@ export const useMailStore = defineStore('mail', () => {
     setDefaultAccount,
     disconnectAccount,
     syncAccount,
+    testImapSmtpConnection,
+    connectImapSmtpAccount,
     getMailById,
     markAsRead,
     toggleStar,

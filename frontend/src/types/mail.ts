@@ -110,6 +110,46 @@ export interface SyncAccountResponse {
   syncedAt: string
 }
 
+export interface ImapSmtpConnectPayload {
+  emailAddress: string
+  authCode: string
+  displayName?: string
+  preset?: 'QQ' | 'CUSTOM' | string
+  imapHost?: string
+  imapPort?: number
+  imapSecurity?: 'SSL' | 'STARTTLS' | 'NONE' | string
+  smtpHost?: string
+  smtpPort?: number
+  smtpSecurity?: 'SSL' | 'STARTTLS' | 'NONE' | string
+}
+
+export interface ImapSmtpTestResponse {
+  ok: boolean
+  imapOk: boolean
+  imapMessage: string
+  smtpOk: boolean
+  smtpMessage: string
+  resolvedPreset: string
+  imapHost: string
+  imapPort: number
+  smtpHost: string
+  smtpPort: number
+  discoveredFolders: string[]
+}
+
+export interface MailAccountFolder {
+  id: number
+  remoteFolderName: string
+  localFolder: string
+  uidValidity?: number | null
+  lastUid: number
+  messageCount: number
+  unreadCount: number
+  syncStatus: string
+  lastSyncedAt?: string | null
+  lastError?: string | null
+}
+
 // ============ Categories ============
 export interface CategoryBrief {
   id: number | null

@@ -17,7 +17,7 @@ public interface MailAiResultMapper extends BaseMapper<MailAiResult> {
               AND user_id = #{userId}
             ORDER BY created_at DESC
             """)
-    List<MailAiResult> listByMailAndUser(Long mailId, Long userId);
+    List<MailAiResult> listByMailAndUser(@Param("mailId") Long mailId, @Param("userId") Long userId);
 
     @Delete("""
             DELETE FROM mail_ai_result

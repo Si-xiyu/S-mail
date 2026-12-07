@@ -2,17 +2,22 @@ package com.smartmail.provider;
 
 import com.smartmail.account.entity.MailAccount;
 import com.smartmail.account.mapper.MailAccountMapper;
+import com.smartmail.account.mapper.MailAccountFolderMapper;
+import com.smartmail.account.service.CredentialCryptoService;
 import com.smartmail.ai.mapper.MailAiResultMapper;
 import com.smartmail.analysis.service.AnalysisService;
 import com.smartmail.attachment.service.AttachmentService;
 import com.smartmail.category.service.CategoryService;
 import com.smartmail.common.exception.BusinessException;
+import com.smartmail.common.security.ApiKeyCryptoService;
 import com.smartmail.mail.entity.MailMessage;
 import com.smartmail.mail.entity.MailRecipient;
 import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mail.mapper.MailRecipientMapper;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.provider.imap.ImapSmtpClient;
+import com.smartmail.provider.imap.ImapSmtpProvider;
 import com.smartmail.provider.model.AccountRef;
 import com.smartmail.provider.model.MailDraft;
 import com.smartmail.provider.model.SendResult;
@@ -71,25 +76,38 @@ class MailProviderRegistryAndSmartMailProviderTest {
         registry = new MailProviderRegistry(List.of(
                 smartMailProvider,
                 new GmailProviderStub(),
-                new ImapSmtpProviderStub()
+                new ImapSmtpProvider(
+                        accountMapper,
+                        mock(MailAccountFolderMapper.class),
+                        new CredentialCryptoService(new ApiKeyCryptoService("unit-test")),
+                        mock(ImapSmtpClient.class),
+                        mailMapper,
+                        recipientMapper,
+                        mailboxMapper,
+                        mock(MailAiResultMapper.class),
+                        attachmentService,
+                        analysisService,
+                        userSettingService,
+                        mock(CategoryService.class),
+                        true,
+                        30,
+                        false
+                )
         ));
     }
 
     @Test
-    void registryDeclaresStubCapabilitiesAndRejectsUnimplementedOperations() {
+    void registryDeclaresStubAndActiveProviderCapabilities() {
         MailProvider gmail = registry.getRequired(MailProviderType.GMAIL);
         MailProvider imap = registry.getRequired(MailProviderType.IMAP_SMTP);
 
         assertThat(gmail.getCapabilities().available()).isFalse();
         assertThat(gmail.getCapabilities().supportsOAuth()).isTrue();
-        assertThat(imap.getCapabilities().available()).isFalse();
+        assertThat(imap.getCapabilities().available()).isTrue();
         assertThat(imap.getCapabilities().supportsImapSmtp()).isTrue();
 
         AccountRef ref = new AccountRef(1L, 1L, MailProviderType.GMAIL, "g1", "a@gmail.com", "A");
         assertThatThrownBy(() -> gmail.sync(ref, new SyncCursor(null)))
-                .isInstanceOf(BusinessException.class)
-                .extracting("code").isEqualTo(501);
-        assertThatThrownBy(() -> imap.sync(ref, new SyncCursor(null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code").isEqualTo(501);
     }

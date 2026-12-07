@@ -13,7 +13,10 @@ import type {
   Category,
   DailyBriefingResponse,
   DisconnectAccountResponse,
+  ImapSmtpConnectPayload,
+  ImapSmtpTestResponse,
   MailAccount,
+  MailAccountFolder,
   MailDetail,
   MailboxItem,
   MailSendResponse,
@@ -242,6 +245,34 @@ export async function syncMailAccount(accountId: number): Promise<SyncAccountRes
     throw new Error(data.message || '同步邮箱失败')
   }
   return data.data
+}
+
+export async function testImapSmtpConnection(payload: ImapSmtpConnectPayload): Promise<ImapSmtpTestResponse> {
+  const data = await transport.post<ApiResponse<ImapSmtpTestResponse>>('/accounts/imap/test', payload, {
+    timeout: 30000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '测试连接失败')
+  }
+  return data.data
+}
+
+export async function connectImapSmtpAccount(payload: ImapSmtpConnectPayload): Promise<MailAccount> {
+  const data = await transport.post<ApiResponse<MailAccount>>('/accounts/imap/connect', payload, {
+    timeout: 45000
+  })
+  if (data.code !== 0) {
+    throw new Error(data.message || '绑定邮箱失败')
+  }
+  return data.data
+}
+
+export async function getAccountFolders(accountId: number): Promise<MailAccountFolder[]> {
+  const data = await transport.get<ApiResponse<MailAccountFolder[]>>(`/accounts/${accountId}/folders`)
+  if (data.code !== 0) {
+    throw new Error(data.message || '获取文件夹同步状态失败')
+  }
+  return data.data || []
 }
 
 // ============ 基础邮箱 & Workspace API ============

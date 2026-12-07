@@ -6,6 +6,7 @@ import * as apiClient from '../api/client'
 import { useTheme } from '../composables/useTheme'
 import { useMailStore } from '../stores/mailStore'
 import type { MailAccount, TestLlmResponse } from '../types/mail'
+import ImapConnectForm from './ImapConnectForm.vue'
 
 interface LlmPreset {
   id: string
@@ -600,6 +601,16 @@ const confirmDisconnect = async () => {
             {{ provisioningAccount ? '开通中…' : '开通邮箱' }}
           </button>
         </div>
+      </div>
+
+      <div class="llm-config-card">
+        <div class="llm-header">
+          <div>
+            <strong>连接外部 QQ 邮箱 / IMAP·SMTP</strong>
+            <small>凭据仅在后端通过 AES-GCM 加密保存；输入邮箱授权码即可同步历史邮件并支持真实收发</small>
+          </div>
+        </div>
+        <ImapConnectForm />
       </div>
     </section>
 

@@ -198,6 +198,56 @@ public class AttachmentService {
         return attachment.getMimeType() != null ? attachment.getMimeType() : "application/octet-stream";
     }
 
+    public List<MailAttachment> getRawAttachmentsForMail(Long mailId) {
+        return mailAttachmentMapper.listByMailId(mailId);
+    }
+
+    public MailAttachment saveImportedAttachment(
+            Long userId,
+            Long mailId,
+            String rawName,
+            String mimeType,
+            byte[] data
+    ) {
+        if (data == null || data.length == 0) {
+            return null;
+        }
+        if (data.length > storageConfig.getMaxFileSizeBytes()) {
+            throw new BusinessException(400, "远端附件大小超过限制: " + rawName);
+        }
+        String fallbackName = (rawName == null || rawName.isBlank()) ? "attachment.bin" : rawName;
+        String originalName = Path.of(fallbackName.replace('\\', '/')).getFileName().toString();
+        if (originalName.isBlank()) {
+            originalName = "attachment.bin";
+        }
+        String ext = "";
+        int dot = originalName.lastIndexOf('.');
+        if (dot >= 0) {
+            ext = originalName.substring(dot).replaceAll("[^a-zA-Z0-9._-]", "");
+        }
+        String storedName = UUID.randomUUID() + ext;
+        Path dest = storageConfig.getStoragePath().resolve(storedName).normalize();
+        if (!dest.startsWith(storageConfig.getStoragePath())) {
+            throw new BusinessException(400, "非法附件路径");
+        }
+        try {
+            Files.write(dest, data);
+        } catch (IOException e) {
+            throw new BusinessException(500, "导入附件保存失败: " + e.getMessage());
+        }
+        MailAttachment attachment = new MailAttachment();
+        attachment.setMailId(mailId);
+        attachment.setUploaderId(userId);
+        attachment.setOriginalName(originalName);
+        attachment.setStoragePath(dest.toString());
+        attachment.setMimeType(mimeType != null && !mimeType.isBlank() ? mimeType : "application/octet-stream");
+        attachment.setFileSize((long) data.length);
+        attachment.setSha256(computeSha256(dest));
+        attachment.setCreatedAt(LocalDateTime.now());
+        mailAttachmentMapper.insert(attachment);
+        return attachment;
+    }
+
     public List<AttachmentResponse> getAttachmentsForMail(Long mailId) {
         List<MailAttachment> attachments = mailAttachmentMapper.listByMailId(mailId);
         List<AttachmentResponse> result = new ArrayList<>();

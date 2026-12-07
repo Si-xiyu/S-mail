@@ -1,5 +1,7 @@
 package com.smartmail.mailbox.service;
 
+import com.smartmail.account.entity.MailAccount;
+import com.smartmail.account.mapper.MailAccountMapper;
 import com.smartmail.category.entity.MailCategory;
 import com.smartmail.category.service.CategoryService;
 import com.smartmail.common.exception.BusinessException;
@@ -10,7 +12,13 @@ import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mailbox.dto.MailboxItemResponse;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.provider.MailProviderRegistry;
+import com.smartmail.provider.MailProviderType;
+import com.smartmail.provider.model.AccountRef;
+import com.smartmail.provider.model.MessageRef;
+import com.smartmail.provider.model.MessageUpdate;
 import com.smartmail.workspace.dto.MailItemBriefResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,12 +33,23 @@ public class MailboxService {
     private final MailboxItemMapper mailboxMapper;
     private final MailMessageMapper mailMapper;
     private final CategoryService categoryService;
+    private final MailAccountMapper mailAccountMapper;
+    private final MailProviderRegistry providerRegistry;
 
     public MailboxService(MailboxItemMapper mailboxMapper, MailMessageMapper mailMapper,
                           CategoryService categoryService) {
+        this(mailboxMapper, mailMapper, categoryService, null, null);
+    }
+
+    @Autowired
+    public MailboxService(MailboxItemMapper mailboxMapper, MailMessageMapper mailMapper,
+                          CategoryService categoryService, MailAccountMapper mailAccountMapper,
+                          MailProviderRegistry providerRegistry) {
         this.mailboxMapper = mailboxMapper;
         this.mailMapper = mailMapper;
         this.categoryService = categoryService;
+        this.mailAccountMapper = mailAccountMapper;
+        this.providerRegistry = providerRegistry;
     }
 
     public PageResponse<MailboxItemResponse> list(String folder, long page, long pageSize) {
@@ -74,6 +93,7 @@ public class MailboxService {
         item.setReadFlag(read);
         item.setUpdatedAt(LocalDateTime.now());
         mailboxMapper.updateById(item);
+        propagateRemoteUpdate(item, new MessageUpdate(read, null, null, null));
     }
 
     public void star(Long itemId, boolean starred) {
@@ -81,6 +101,7 @@ public class MailboxService {
         item.setStarFlag(starred);
         item.setUpdatedAt(LocalDateTime.now());
         mailboxMapper.updateById(item);
+        propagateRemoteUpdate(item, new MessageUpdate(null, starred, null, null));
     }
 
     public void move(Long itemId, String folder) {
@@ -205,6 +226,29 @@ public class MailboxService {
                 item.getReceivedAt(),
                 categories
         );
+    }
+
+    private void propagateRemoteUpdate(MailboxItem item, MessageUpdate update) {
+        if (mailAccountMapper == null || providerRegistry == null || item.getAccountId() == null) {
+            return;
+        }
+        MailAccount account = mailAccountMapper.selectById(item.getAccountId());
+        if (account == null || !"ACTIVE".equals(account.getStatus())) {
+            return;
+        }
+        if (!MailProviderType.IMAP_SMTP.name().equals(account.getProviderType())) {
+            return;
+        }
+        AccountRef ref = new AccountRef(
+                account.getId(),
+                account.getUserId(),
+                MailProviderType.IMAP_SMTP,
+                account.getProviderAccountId(),
+                account.getEmailAddress(),
+                account.getDisplayName()
+        );
+        providerRegistry.getRequired(MailProviderType.IMAP_SMTP)
+                .updateMessage(new MessageRef(ref, item.getMailId(), item.getId(), item.getProviderMessageId()), update);
     }
 
     private MailboxItem requireOwnedItem(Long itemId) {

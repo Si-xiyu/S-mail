@@ -27,7 +27,7 @@ public interface AiAnalysisTaskMapper extends BaseMapper<AiAnalysisTask> {
             ORDER BY created_at DESC
             LIMIT 1
             """)
-    AiAnalysisTask findLatestByMailAndUser(Long mailId, Long userId);
+    AiAnalysisTask findLatestByMailAndUser(@Param("mailId") Long mailId, @Param("userId") Long userId);
 
     @Select("""
             SELECT * FROM ai_analysis_task
@@ -36,7 +36,7 @@ public interface AiAnalysisTaskMapper extends BaseMapper<AiAnalysisTask> {
             ORDER BY created_at DESC
             LIMIT 1
             """)
-    AiAnalysisTask findLatestByItemAndUser(Long itemId, Long userId);
+    AiAnalysisTask findLatestByItemAndUser(@Param("itemId") Long itemId, @Param("userId") Long userId);
 
     @Delete("""
             DELETE FROM ai_analysis_task

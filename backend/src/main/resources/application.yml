@@ -47,3 +47,10 @@ smartmail:
     self-provision-enabled: ${SMARTMAIL_SELF_PROVISION_ENABLED:true}
     invite-code: ${SMARTMAIL_MAIL_INVITE_CODE:}
     max-accounts-per-user: ${SMARTMAIL_MAX_ACCOUNTS_PER_USER:10}
+  sync:
+    enabled: ${SMARTMAIL_SYNC_ENABLED:true}
+    interval-ms: ${SMARTMAIL_SYNC_INTERVAL_MS:120000}
+    initial-fetch-limit: ${SMARTMAIL_SYNC_INITIAL_LIMIT:50}
+    connection-timeout-ms: ${SMARTMAIL_MAIL_CONNECT_TIMEOUT_MS:10000}
+    read-timeout-ms: ${SMARTMAIL_MAIL_READ_TIMEOUT_MS:20000}
+    auto-analyze-on-initial-sync: ${SMARTMAIL_SYNC_AUTO_ANALYZE_INITIAL:false}

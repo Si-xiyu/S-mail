@@ -668,4 +668,22 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
               AND account_id = #{accountId}
             """)
     int deleteByUserAndAccount(@Param("userId") Long userId, @Param("accountId") Long accountId);
+
+    @Select("""
+            SELECT * FROM mailbox_item
+            WHERE account_id = #{accountId}
+              AND provider_message_id = #{providerMessageId}
+            LIMIT 1
+            """)
+    MailboxItem findByAccountAndProviderMessageId(@Param("accountId") Long accountId,
+                                                  @Param("providerMessageId") String providerMessageId);
+
+    @Select("""
+            SELECT * FROM mailbox_item
+            WHERE account_id = #{accountId}
+              AND mail_id = #{mailId}
+            LIMIT 1
+            """)
+    MailboxItem findByAccountAndMailId(@Param("accountId") Long accountId,
+                                       @Param("mailId") Long mailId);
 }

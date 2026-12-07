@@ -1,6 +1,9 @@
 package com.smartmail.account.controller;
 
 import com.smartmail.account.dto.DisconnectAccountResponse;
+import com.smartmail.account.dto.ImapSmtpConnectRequest;
+import com.smartmail.account.dto.ImapSmtpTestResponse;
+import com.smartmail.account.dto.MailAccountFolderResponse;
 import com.smartmail.account.dto.MailAccountResponse;
 import com.smartmail.account.dto.ProviderDescriptorResponse;
 import com.smartmail.account.dto.ProvisionSmartMailAccountRequest;
@@ -43,6 +46,21 @@ public class MailAccountController {
     @PostMapping("/smartmail/provision")
     public ApiResponse<MailAccountResponse> provisionSmartMail(@Valid @RequestBody ProvisionSmartMailAccountRequest request) {
         return ApiResponse.ok(mailAccountService.provisionSmartMailAccount(request));
+    }
+
+    @PostMapping("/imap/test")
+    public ApiResponse<ImapSmtpTestResponse> testImapSmtp(@Valid @RequestBody ImapSmtpConnectRequest request) {
+        return ApiResponse.ok(mailAccountService.testImapSmtpConnection(request));
+    }
+
+    @PostMapping("/imap/connect")
+    public ApiResponse<MailAccountResponse> connectImapSmtp(@Valid @RequestBody ImapSmtpConnectRequest request) {
+        return ApiResponse.ok(mailAccountService.connectImapSmtpAccount(request));
+    }
+
+    @GetMapping("/{accountId}/folders")
+    public ApiResponse<List<MailAccountFolderResponse>> listFolders(@PathVariable Long accountId) {
+        return ApiResponse.ok(mailAccountService.listFolders(accountId));
     }
 
     @PutMapping("/{accountId}/default")

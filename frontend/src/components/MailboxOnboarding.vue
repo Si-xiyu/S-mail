@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import { KeyRound, Mail, Plus, ShieldCheck, Sparkles } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { useMailStore } from '../stores/mailStore'
+import ImapConnectForm from './ImapConnectForm.vue'
 
 const mailStore = useMailStore()
 
@@ -128,25 +129,19 @@ const handleProvision = async () => {
           </button>
         </section>
 
-        <!-- 3. QQ 邮箱 / IMAP·SMTP（Phase 3 接入） -->
-        <section class="provider-card muted-card">
+        <!-- 3. QQ 邮箱 / IMAP·SMTP（Phase 3 已启用） -->
+        <section class="provider-card featured-secondary">
           <div class="card-top">
             <div class="icon-wrap qq">
               <KeyRound :size="18" />
             </div>
-            <span class="phase-pill upcoming">{{ imapDescriptor?.capabilities?.phaseHint || 'Phase 3 接入中' }}</span>
+            <span class="phase-pill ready">{{ imapDescriptor?.capabilities?.phaseHint || 'Phase 3 · 立即可用' }}</span>
           </div>
           <h3>{{ imapDescriptor?.capabilities?.displayName || 'QQ 邮箱 / IMAP·SMTP' }}</h3>
           <p class="card-desc">
-            {{ imapDescriptor?.capabilities?.description || '使用 QQ 邮箱地址与 16 位授权码通过加密 IMAP/SMTP 连接真实收发历史邮件与文件夹。' }}
+            {{ imapDescriptor?.capabilities?.description || '使用邮箱地址与 16 位授权码通过加密 IMAP/SMTP 连接真实收发历史邮件。' }}
           </p>
-          <ul class="cap-list">
-            <li>仅使用邮箱授权码（不收集真实 QQ 密码）</li>
-            <li>支持 UID 增量同步、文件夹与附件收发</li>
-          </ul>
-          <button type="button" class="upcoming-btn" disabled>
-            Phase 3 IMAP/SMTP 接入准备中
-          </button>
+          <ImapConnectForm compact />
         </section>
       </div>
     </div>

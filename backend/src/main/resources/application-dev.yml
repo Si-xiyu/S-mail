@@ -38,3 +38,8 @@ smartmail:
     timeout-seconds: 30
   storage:
     attachment-path: ./storage/attachments
+  sync:
+    enabled: ${SMARTMAIL_SYNC_ENABLED:true}
+    interval-ms: ${SMARTMAIL_SYNC_INTERVAL_MS:120000}
+    initial-fetch-limit: ${SMARTMAIL_SYNC_INITIAL_LIMIT:30}
+    auto-analyze-on-initial-sync: ${SMARTMAIL_SYNC_AUTO_ANALYZE_INITIAL:false}

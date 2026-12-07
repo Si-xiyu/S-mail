@@ -56,4 +56,23 @@ public interface MailAccountMapper extends BaseMapper<MailAccount> {
               AND status = 'ACTIVE'
             """)
     long countActiveByUser(@Param("userId") Long userId);
+
+    @Select("""
+            SELECT * FROM mail_account
+            WHERE provider_type = #{providerType}
+              AND status = 'ACTIVE'
+            ORDER BY id ASC
+            """)
+    List<MailAccount> listActiveByProviderType(@Param("providerType") String providerType);
+
+    @Select("""
+            SELECT * FROM mail_account
+            WHERE user_id = #{userId}
+              AND provider_type = #{providerType}
+              AND LOWER(email_address) = LOWER(#{emailAddress})
+            LIMIT 1
+            """)
+    MailAccount findByUserProviderAndEmail(@Param("userId") Long userId,
+                                             @Param("providerType") String providerType,
+                                             @Param("emailAddress") String emailAddress);
 }

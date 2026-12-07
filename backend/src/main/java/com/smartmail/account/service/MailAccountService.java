@@ -2,11 +2,16 @@ package com.smartmail.account.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smartmail.account.dto.DisconnectAccountResponse;
+import com.smartmail.account.dto.ImapSmtpConnectRequest;
+import com.smartmail.account.dto.ImapSmtpTestResponse;
+import com.smartmail.account.dto.MailAccountFolderResponse;
 import com.smartmail.account.dto.MailAccountResponse;
 import com.smartmail.account.dto.ProviderDescriptorResponse;
 import com.smartmail.account.dto.ProvisionSmartMailAccountRequest;
 import com.smartmail.account.dto.SyncAccountResponse;
 import com.smartmail.account.entity.MailAccount;
+import com.smartmail.account.entity.MailAccountFolder;
+import com.smartmail.account.mapper.MailAccountFolderMapper;
 import com.smartmail.account.mapper.MailAccountMapper;
 import com.smartmail.ai.mapper.MailAiResultMapper;
 import com.smartmail.analysis.mapper.AiAnalysisTaskMapper;
@@ -24,6 +29,9 @@ import com.smartmail.provider.MailProvider;
 import com.smartmail.provider.MailProviderRegistry;
 import com.smartmail.provider.MailProviderType;
 import com.smartmail.provider.ProviderCapabilities;
+import com.smartmail.provider.imap.ImapSmtpClient;
+import com.smartmail.provider.imap.ImapSmtpCredentials;
+import com.smartmail.provider.imap.ImapSmtpPreset;
 import com.smartmail.provider.model.AccountRef;
 import com.smartmail.provider.model.SyncCursor;
 import com.smartmail.provider.model.SyncResult;
@@ -57,10 +65,33 @@ public class MailAccountService {
     private final MailCategoryAssignmentMapper assignmentMapper;
     private final CredentialCryptoService credentialCryptoService;
     private final MailProviderRegistry providerRegistry;
+    private final MailAccountFolderMapper folderMapper;
+    private final ImapSmtpClient imapSmtpClient;
     private final String mailDomain;
     private final boolean selfProvisionEnabled;
     private final String inviteCode;
     private final int maxAccountsPerUser;
+
+    public MailAccountService(
+            MailAccountMapper mailAccountMapper,
+            SysUserMapper userMapper,
+            MailboxItemMapper mailboxMapper,
+            MailMessageMapper mailMapper,
+            MailRecipientMapper recipientMapper,
+            MailAiResultMapper aiResultMapper,
+            AiAnalysisTaskMapper analysisTaskMapper,
+            MailCategoryAssignmentMapper assignmentMapper,
+            CredentialCryptoService credentialCryptoService,
+            MailProviderRegistry providerRegistry,
+            String mailDomain,
+            boolean selfProvisionEnabled,
+            String inviteCode,
+            int maxAccountsPerUser
+    ) {
+        this(mailAccountMapper, userMapper, mailboxMapper, mailMapper, recipientMapper, aiResultMapper,
+                analysisTaskMapper, assignmentMapper, credentialCryptoService, providerRegistry,
+                null, null, mailDomain, selfProvisionEnabled, inviteCode, maxAccountsPerUser);
+    }
 
     @Autowired
     public MailAccountService(
@@ -74,6 +105,8 @@ public class MailAccountService {
             MailCategoryAssignmentMapper assignmentMapper,
             CredentialCryptoService credentialCryptoService,
             MailProviderRegistry providerRegistry,
+            MailAccountFolderMapper folderMapper,
+            ImapSmtpClient imapSmtpClient,
             @Value("${smartmail.mail.domain:smartmail.local}") String mailDomain,
             @Value("${smartmail.mail.self-provision-enabled:true}") boolean selfProvisionEnabled,
             @Value("${smartmail.mail.invite-code:}") String inviteCode,
@@ -89,6 +122,8 @@ public class MailAccountService {
         this.assignmentMapper = assignmentMapper;
         this.credentialCryptoService = credentialCryptoService;
         this.providerRegistry = providerRegistry;
+        this.folderMapper = folderMapper;
+        this.imapSmtpClient = imapSmtpClient;
         this.mailDomain = normalizeDomain(mailDomain);
         this.selfProvisionEnabled = selfProvisionEnabled;
         this.inviteCode = inviteCode == null ? "" : inviteCode.trim();
@@ -150,6 +185,142 @@ public class MailAccountService {
         SysUser user = requireUser(userId);
         boolean isDefault = Objects.equals(user.getDefaultAccountId(), created.getId());
         return toResponse(created, isDefault);
+    }
+
+    public ImapSmtpTestResponse testImapSmtpConnection(ImapSmtpConnectRequest request) {
+        UserContext.requireUserId();
+        if (imapSmtpClient == null) {
+            throw new BusinessException(500, "IMAP/SMTP 客户端未初始化");
+        }
+        ImapSmtpCredentials creds = ImapSmtpPreset.resolve(
+                request.emailAddress(),
+                request.authCode(),
+                request.preset(),
+                request.imapHost(),
+                request.imapPort(),
+                request.imapSecurity(),
+                request.smtpHost(),
+                request.smtpPort(),
+                request.smtpSecurity()
+        );
+        ImapSmtpClient.ConnectionTestResult res = imapSmtpClient.testConnection(creds);
+        List<String> folderNames = res.folders().stream()
+                .map(f -> f.remoteName() + " (" + f.localFolder() + ")")
+                .toList();
+        return new ImapSmtpTestResponse(
+                res.imapOk() && res.smtpOk(),
+                res.imapOk(),
+                res.imapMessage(),
+                res.smtpOk(),
+                res.smtpMessage(),
+                creds.preset(),
+                creds.imapHost(),
+                creds.imapPort(),
+                creds.smtpHost(),
+                creds.smtpPort(),
+                folderNames
+        );
+    }
+
+    public MailAccountResponse connectImapSmtpAccount(ImapSmtpConnectRequest request) {
+        Long userId = UserContext.requireUserId();
+        if (imapSmtpClient == null) {
+            throw new BusinessException(500, "IMAP/SMTP 客户端未初始化");
+        }
+        ImapSmtpCredentials creds = ImapSmtpPreset.resolve(
+                request.emailAddress(),
+                request.authCode(),
+                request.preset(),
+                request.imapHost(),
+                request.imapPort(),
+                request.imapSecurity(),
+                request.smtpHost(),
+                request.smtpPort(),
+                request.smtpSecurity()
+        );
+        ImapSmtpClient.ConnectionTestResult test = imapSmtpClient.testConnection(creds);
+        if (!test.imapOk() || !test.smtpOk()) {
+            throw new BusinessException(400, "连接验证失败 — IMAP: " + test.imapMessage() + "；SMTP: " + test.smtpMessage());
+        }
+
+        SysUser user = requireUser(userId);
+        LocalDateTime now = LocalDateTime.now();
+        ProviderCapabilities capabilities = providerRegistry.getRequired(MailProviderType.IMAP_SMTP).getCapabilities();
+        String encrypted = credentialCryptoService.encrypt(JsonUtil.toJson(creds));
+        String displayName = request.displayName() != null && !request.displayName().isBlank()
+                ? request.displayName().trim()
+                : creds.emailAddress();
+
+        MailAccount account = mailAccountMapper.findByUserProviderAndEmail(
+                userId, MailProviderType.IMAP_SMTP.name(), creds.emailAddress());
+        if (account == null) {
+            long activeCount = mailAccountMapper.countActiveByUser(userId);
+            if (activeCount >= maxAccountsPerUser) {
+                throw new BusinessException(400, "单个用户最多绑定 " + maxAccountsPerUser + " 个活跃邮箱账户");
+            }
+            account = new MailAccount();
+            account.setUserId(userId);
+            account.setProviderType(MailProviderType.IMAP_SMTP.name());
+            account.setProviderAccountId("imap_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
+            account.setEmailAddress(creds.emailAddress());
+            account.setDisplayName(displayName);
+            account.setStatus("ACTIVE");
+            account.setCredentialsEncrypted(encrypted);
+            account.setSyncStatus("IDLE");
+            account.setCapabilitiesJson(JsonUtil.toJson(capabilities));
+            account.setCreatedAt(now);
+            account.setUpdatedAt(now);
+            mailAccountMapper.insert(account);
+        } else {
+            account.setDisplayName(displayName);
+            account.setStatus("ACTIVE");
+            account.setCredentialsEncrypted(encrypted);
+            account.setSyncStatus("IDLE");
+            account.setLastError(null);
+            account.setCapabilitiesJson(JsonUtil.toJson(capabilities));
+            account.setUpdatedAt(now);
+            mailAccountMapper.updateById(account);
+        }
+
+        if (user.getDefaultAccountId() == null) {
+            userMapper.updateDefaultAccountId(userId, account.getId(), now);
+            user.setDefaultAccountId(account.getId());
+        }
+
+        try {
+            syncAccountInternal(account);
+        } catch (Exception ex) {
+            account.setSyncStatus("ERROR");
+            account.setLastError(ex.getMessage());
+            account.setUpdatedAt(LocalDateTime.now());
+            mailAccountMapper.updateById(account);
+        }
+
+        MailAccount reloaded = mailAccountMapper.selectById(account.getId());
+        return toResponse(reloaded != null ? reloaded : account,
+                Objects.equals(user.getDefaultAccountId(), account.getId()));
+    }
+
+    public List<MailAccountFolderResponse> listFolders(Long accountId) {
+        Long userId = UserContext.requireUserId();
+        requireOwnedAccount(userId, accountId);
+        if (folderMapper == null) {
+            return List.of();
+        }
+        return folderMapper.listByAccount(accountId).stream()
+                .map(f -> new MailAccountFolderResponse(
+                        f.getId(),
+                        f.getRemoteFolderName(),
+                        f.getLocalFolder(),
+                        f.getUidValidity(),
+                        f.getLastUid() != null ? f.getLastUid() : 0L,
+                        f.getMessageCount() != null ? f.getMessageCount() : 0,
+                        f.getUnreadCount() != null ? f.getUnreadCount() : 0,
+                        f.getSyncStatus(),
+                        f.getLastSyncedAt(),
+                        f.getLastError()
+                ))
+                .toList();
     }
 
     @Transactional
@@ -220,6 +391,9 @@ public class MailAccountService {
                     mailMapper.deleteById(mailId);
                 }
             }
+            if (folderMapper != null) {
+                folderMapper.deleteByUserAndAccount(userId, accountId);
+            }
             mailAccountMapper.deleteById(accountId);
         }
 
@@ -232,10 +406,17 @@ public class MailAccountService {
         );
     }
 
-    @Transactional
     public SyncAccountResponse syncAccount(Long accountId) {
         Long userId = UserContext.requireUserId();
         MailAccount account = requireOwnedAccount(userId, accountId);
+        return syncAccountInternal(account);
+    }
+
+    public SyncAccountResponse syncAccountSystem(MailAccount account) {
+        return syncAccountInternal(account);
+    }
+
+    private SyncAccountResponse syncAccountInternal(MailAccount account) {
         if (!"ACTIVE".equals(account.getStatus())) {
             throw new BusinessException(400, "邮箱已断开连接，请先重新授权或启用后再同步");
         }
