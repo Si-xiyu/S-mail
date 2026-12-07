@@ -22,7 +22,7 @@ import java.util.Set;
 
 @Service
 public class MailboxService {
-    private static final Set<String> MOVABLE_FOLDERS = Set.of("INBOX", "JUNK");
+    private static final Set<String> MOVABLE_FOLDERS = Set.of("INBOX", "JUNK", "ARCHIVE");
 
     private final MailboxItemMapper mailboxMapper;
     private final MailMessageMapper mailMapper;

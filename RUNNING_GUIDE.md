@@ -42,7 +42,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库执行一次 [03_mail_accounts.sql](./backend/src/main/resources/db/mysql/03_mail_accounts.sql)。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`。当前工作分支只包含 03 与 07；04／05／06 随 A04、A01.3、A03 的稳定提交在集成分支合入后补齐。每个增量脚本只执行一次，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
 ```bash
 cd backend
@@ -58,6 +58,53 @@ java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=m
 | `SMARTMAIL_AGENT_PLUGIN_TOKEN` | 后端和 Agent 共享的插件令牌 |
 | `SMARTMAIL_AGENT_BASE_URL`、`SMARTMAIL_BACKEND_BASE_URL` | 分别配置于后端和 Agent，指向对方的服务端地址 |
 | `SMARTMAIL_DEMO_SEED` | 线上设为 `false`，使用独立数据库 |
+| `SMARTMAIL_NATIVE_SERVER_BASE_URL` | Core 访问 SMail Server 的内部 HTTP 地址，例如 `http://127.0.0.1:8090` |
+| `SMARTMAIL_NATIVE_SERVER_TOKEN` | Core 与 Server 共享的内部令牌，必须与 Server 侧一致 |
+| `SMARTMAIL_NATIVE_MAIL_DOMAIN` | 原生邮箱域名，例如 `smail.example` |
+| `SMARTMAIL_NATIVE_CONNECT_TIMEOUT_MS`、`SMARTMAIL_NATIVE_READ_TIMEOUT_MS` | Core→Server HTTP 连接／读取超时 |
+| `SMARTMAIL_NATIVE_MAX_RAW_BYTES` | 直接读取原文的上限，超过时改用详情与附件接口拼装 |
+
+## 原生邮箱（Core + SMail Server）
+
+原生邮箱由独立进程 SMail Server 管理地址、邮件存储和公网 SMTP；Spring Boot Core 只通过 `/internal/v1/native/**` 调用。Server 的运行方式、SMTP 行为和配置见 `server/README.md`（来自 `dev/server` 分支，集成时合入）。Core 侧接口与删除时序见[原生邮箱 Core 集成契约](./docs/design/native-mailbox-core-integration.md)。
+
+**启动顺序与端口**
+
+1. 先启动 Server：默认 HTTP `127.0.0.1:8090`、SMTP `0.0.0.0:2525`、域名 `smail.local`、数据 `./storage/native`。生产必须替换 `SMARTMAIL_NATIVE_SERVER_TOKEN`，并把 HTTP 限制在 Core 网段。
+2. 再启动 Core，设置 `SMARTMAIL_NATIVE_SERVER_BASE_URL`、`SMARTMAIL_NATIVE_SERVER_TOKEN` 和 `SMARTMAIL_NATIVE_MAIL_DOMAIN`。Core 的注册表迁移使用 `07_native_mail.sql`。
+3. 关闭工作台前端后，Core 的 `/api/v1/native-mailboxes`、同步、读取和发信仍然可用；SMTP 入站由 Server 独立接收。
+4. 健康检查：Core `GET /actuator/health`，Server `GET /actuator/health`；Server API 需要 `X-SMail-Server-Token`。
+
+**最小验证**
+
+```bash
+# 登录后创建原生邮箱（示例 token 由 /api/v1/auth/login 返回）
+curl -sS -X POST http://127.0.0.1:8080/api/v1/native-mailboxes \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"localPart":"review","displayName":"Review Agent"}'
+
+# 从外部 SMTP 客户端投递（本机端口 2525；生产为 25）
+python3 - <<'PY'
+import smtplib
+from email.message import EmailMessage
+m=EmailMessage(); m['From']='alice@example.net'; m['To']='review@smail.local'
+m['Subject']='Hello'; m.set_content('Hi')
+with smtplib.SMTP('127.0.0.1',2525) as s: s.send_message(m)
+PY
+
+# 同步并读取
+curl -sS -X POST http://127.0.0.1:8080/api/v1/native-mailboxes/1/sync -H "Authorization: Bearer $TOKEN"
+curl -sS 'http://127.0.0.1:8080/api/v1/workspace/mail-items?view=inbox&accountId=1' -H "Authorization: Bearer $TOKEN"
+
+# 永久删除：确认地址必须与邮箱完全一致；失败可重复调用同一 ID
+curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/1 \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"confirmAddress":"review@smail.local"}'
+```
+
+删除后用 `smtplib` 对同地址执行 `RCPT TO` 应得到 `550 5.1.1 User unknown`。同地址重新创建会得到新的 Core 邮箱 ID 和新的 Server UUID；旧 ID 的 `GET /api/v1/native-mailboxes/{oldId}` 应返回 `410`。
+
+**本机回环联调脚本**：`scripts/e2e/README.md` 说明如何启动本地 SMTP sink、真实 Server 与 Core，并执行创建→入站→读取附件→删除→550→重建→发信→投递状态→重启持久化。
 
 ## 真实邮箱联调
 

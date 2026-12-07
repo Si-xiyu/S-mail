@@ -76,6 +76,21 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 
+## 原生邮箱
+
+原生邮箱复用 `mail_account.id` 作为工作台 `accountId`，因此同步、列表、详情、附件、发信和 Key 接口与已连接邮箱一致。完整字段和删除时序见[原生邮箱 Core 集成契约](../design/native-mailbox-core-integration.md)。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `POST /native-mailboxes` | 提交 `localPart`、可选 `displayName` 创建原生邮箱；`409` 表示地址占用，`503` 表示创建结果未确认、可用同一地址重试 |
+| `GET /native-mailboxes` | 列出当前用户的 `PENDING/ACTIVE/DELETING` 原生邮箱 |
+| `GET /native-mailboxes/{id}` | 读取邮箱信息；`DELETED` 返回 `410` |
+| `DELETE /native-mailboxes/{id}` | 提交 `confirmAddress` 永久删除；地址不一致返回 `400`，未完成返回 `503`，可用同一 ID 重试 |
+| `POST /native-mailboxes/{id}/sync` | 从 SMail Server 同步新邮件到统一收件箱 |
+| `GET /native-mailboxes/{id}/messages/{mailId}/delivery` | 查询该封发件邮件对应的 Server 投递状态 |
+
+删除成功返回 `revokedKeyCount`、`cancelledApprovalCount`、`purgedMailCount` 和 `alreadyDeleted`。删除开始的邮箱对读取和发信失败关闭；同址重建会得到新的 `id/accountId`。`POST /mails` 和 `GET /workspace/mail-items?accountId=` 继续用于原生邮箱收发。
+
 ## AI 设置与工作台
 
 | 方法与路径 | 用途 |

@@ -144,14 +144,22 @@ public class NativeServerClient {
 
     public Submission submit(String serverMailboxId, SubmitRequest request, String idempotencyKey) {
         requireConfigured();
+        // Server 的请求大小过滤器拒绝 chunked 提交；显式序列化并带 Content-Length。
+        final byte[] body;
+        try {
+            body = mapper.writeValueAsBytes(request);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw protocol("提交发信：无法序列化请求体");
+        }
         var entity = execute(() -> {
             var spec = http.post().uri("/internal/v1/native/mailboxes/{id}/messages", serverMailboxId)
                     .header(TOKEN_HEADER, properties.getToken())
-                    .contentType(MediaType.APPLICATION_JSON);
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .contentLength(body.length);
             if (idempotencyKey != null && !idempotencyKey.isBlank()) {
                 spec = spec.header("Idempotency-Key", idempotencyKey);
             }
-            return spec.body(request).retrieve().toEntity(Submission.class);
+            return spec.body(body).retrieve().toEntity(Submission.class);
         });
         return require(entity, 202, "提交发信");
     }

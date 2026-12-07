@@ -259,6 +259,15 @@ class NativeMailboxLifecycleTest {
                 .andExpect(content().string("file-content"));
 
         long itemId = jdbc.queryForObject("SELECT id FROM mailbox_item WHERE account_id=?", Long.class, id);
+        http.perform(post("/api/v1/mailbox/items/" + itemId + "/move").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"folder\":\"ARCHIVE\"}"))
+                .andExpect(status().isOk());
+        http.perform(get("/api/v1/workspace/mail-items").header("Authorization", token)
+                        .param("view", "archive").param("accountId", String.valueOf(id)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1));
+        http.perform(post("/api/v1/mailbox/items/" + itemId + "/move").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"folder\":\"INBOX\"}"))
+                .andExpect(status().isOk());
         http.perform(patch("/api/v1/mailbox/items/" + itemId + "/read").header("Authorization", token)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"read\":true}"))
                 .andExpect(status().isOk());
