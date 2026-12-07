@@ -43,22 +43,30 @@ public class MailController {
     @GetMapping("/{mailId}")
     public ApiResponse<MailDetailResponse> detail(@PathVariable Long mailId,
                                                   @RequestParam(required = false) Long accountId) {
-        return ApiResponse.ok(mailService.detail(mailId, accountId));
+        return ApiResponse.ok(accountId == null ? mailService.detail(mailId) : mailService.detail(mailId, accountId));
     }
 
     @GetMapping("/items/{itemId}")
     public ApiResponse<MailDetailResponse> detailByItem(@PathVariable Long itemId,
                                                         @RequestParam(required = false) Long accountId) {
-        return ApiResponse.ok(mailService.detailByItemId(itemId, accountId));
+        return ApiResponse.ok(accountId == null
+                ? mailService.detailByItemId(itemId)
+                : mailService.detailByItemId(itemId, accountId));
     }
 
     @GetMapping("/{mailId}/thread")
-    public ApiResponse<List<ThreadMessageResponse>> getThread(@PathVariable Long mailId) {
-        return ApiResponse.ok(mailService.getThread(mailId));
+    public ApiResponse<List<ThreadMessageResponse>> getThread(@PathVariable Long mailId,
+                                                              @RequestParam(required = false) Long accountId) {
+        return ApiResponse.ok(accountId == null
+                ? mailService.getThread(mailId)
+                : mailService.getThread(mailId, accountId));
     }
 
     @GetMapping("/{mailId}/path")
-    public ApiResponse<List<ThreadMessageResponse>> getMailPath(@PathVariable Long mailId) {
-        return ApiResponse.ok(mailService.getMailPath(mailId));
+    public ApiResponse<List<ThreadMessageResponse>> getMailPath(@PathVariable Long mailId,
+                                                                @RequestParam(required = false) Long accountId) {
+        return ApiResponse.ok(accountId == null
+                ? mailService.getMailPath(mailId)
+                : mailService.getMailPath(mailId, accountId));
     }
 }

@@ -366,7 +366,7 @@ const removeCategory = async (categoryId: number | null) => {
 
 const downloadAttachment = async (attachmentId: number, fileName: string) => {
   try {
-    await apiClient.downloadAttachment(attachmentId, fileName)
+    await apiClient.downloadAttachment(attachmentId, fileName, detail.value?.accountId ?? undefined)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '下载附件失败')
   }

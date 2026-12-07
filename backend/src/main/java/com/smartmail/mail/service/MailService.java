@@ -226,7 +226,7 @@ public class MailService {
                 message.getSentAt(),
                 recipients,
                 aiResults,
-                attachmentService.getAttachmentsForMail(mailId),
+                attachmentService.getAttachmentsForMail(mailId, item.getAccountId()),
                 categories,
                 item.getAccountId(),
                 item.getAccountEmail(),
@@ -266,8 +266,13 @@ public class MailService {
 
     @Transactional(readOnly = true)
     public List<ThreadMessageResponse> getThread(Long mailId) {
+        return getThread(mailId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ThreadMessageResponse> getThread(Long mailId, Long accountId) {
         Long userId = UserContext.requireUserId();
-        MailMessage requested = requireVisibleMessage(mailId, userId);
+        MailMessage requested = requireVisibleMessage(mailId, userId, accountId);
         Long rootId = requested.getThreadId() != null ? requested.getThreadId() : requested.getId();
 
         List<MailMessage> thread = new ArrayList<>(mailMapper.findByThreadId(rootId));
@@ -277,7 +282,7 @@ public class MailService {
         }
 
         return thread.stream()
-                .filter(message -> mailboxMapper.findVisibleByUserAndMail(userId, message.getId()) != null)
+                .filter(message -> visibleItem(userId, message.getId(), accountId) != null)
                 .sorted((left, right) -> left.getSentAt().compareTo(right.getSentAt()))
                 .map(this::toThreadResponse)
                 .toList();
@@ -285,9 +290,14 @@ public class MailService {
 
     @Transactional(readOnly = true)
     public List<ThreadMessageResponse> getMailPath(Long mailId) {
+        return getMailPath(mailId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ThreadMessageResponse> getMailPath(Long mailId, Long accountId) {
         Long userId = UserContext.requireUserId();
         List<ThreadMessageResponse> path = new ArrayList<>();
-        MailMessage current = requireVisibleMessage(mailId, userId);
+        MailMessage current = requireVisibleMessage(mailId, userId, accountId);
         Set<Long> visited = new HashSet<>();
         int maxDepth = 1000;
 
@@ -300,7 +310,9 @@ public class MailService {
             if (current.getParentMailId() == null) {
                 break;
             }
-            current = requireVisibleMessage(current.getParentMailId(), userId);
+            // Stop at the mailbox boundary instead of following a parent that belongs
+            // to another mailbox, so a scoped path never leaks a sibling message.
+            current = visibleMessageOrNull(current.getParentMailId(), userId, accountId);
         }
 
         Collections.reverse(path);
@@ -322,14 +334,28 @@ public class MailService {
     }
 
     private MailMessage requireVisibleMessage(Long mailId, Long userId) {
-        if (mailboxMapper.findVisibleByUserAndMail(userId, mailId) == null) {
-            throw new BusinessException(404, "邮件不存在或无权访问");
-        }
-        MailMessage message = mailMapper.selectById(mailId);
+        return requireVisibleMessage(mailId, userId, null);
+    }
+
+    private MailMessage requireVisibleMessage(Long mailId, Long userId, Long accountId) {
+        MailMessage message = visibleMessageOrNull(mailId, userId, accountId);
         if (message == null) {
             throw new BusinessException(404, "邮件不存在或无权访问");
         }
         return message;
+    }
+
+    private MailMessage visibleMessageOrNull(Long mailId, Long userId, Long accountId) {
+        if (visibleItem(userId, mailId, accountId) == null) {
+            return null;
+        }
+        return mailMapper.selectById(mailId);
+    }
+
+    private MailboxItem visibleItem(Long userId, Long mailId, Long accountId) {
+        return accountId == null
+                ? mailboxMapper.findVisibleByUserAndMail(userId, mailId)
+                : mailboxMapper.findVisibleByUserAndMailAndAccount(userId, mailId, accountId);
     }
 
     private ThreadMessageResponse toThreadResponse(MailMessage message) {

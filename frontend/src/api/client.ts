@@ -271,24 +271,26 @@ export async function listWorkspaceMailItems(
   }
 }
 
-export async function getWorkspaceMailItemDetail(itemId: number): Promise<WorkspaceMailDetail> {
-  const { data } = await http.get<ApiResponse<WorkspaceMailDetail>>(`/workspace/mail-items/${itemId}`)
+export async function getWorkspaceMailItemDetail(itemId: number, accountId?: number): Promise<WorkspaceMailDetail> {
+  const { data } = await http.get<ApiResponse<WorkspaceMailDetail>>(`/workspace/mail-items/${itemId}`, {
+    params: { accountId }
+  })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
   return data.data
 }
 
-export async function getMailDetail(mailId: number): Promise<MailDetail> {
-  const { data } = await http.get<ApiResponse<MailDetail>>(`/mails/${mailId}`)
+export async function getMailDetail(mailId: number, accountId?: number): Promise<MailDetail> {
+  const { data } = await http.get<ApiResponse<MailDetail>>(`/mails/${mailId}`, { params: { accountId } })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
   return data.data
 }
 
-export async function getMailDetailByItem(itemId: number): Promise<MailDetail> {
-  const { data } = await http.get<ApiResponse<MailDetail>>(`/mails/items/${itemId}`)
+export async function getMailDetailByItem(itemId: number, accountId?: number): Promise<MailDetail> {
+  const { data } = await http.get<ApiResponse<MailDetail>>(`/mails/items/${itemId}`, { params: { accountId } })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
@@ -357,16 +359,16 @@ export async function batchMove(itemIds: number[], folder: string): Promise<void
   if (data.code !== 0) throw new Error(data.message)
 }
 
-export async function getMailThread(mailId: number): Promise<ThreadMessage[]> {
-  const { data } = await http.get<ApiResponse<ThreadMessage[]>>(`/mails/${mailId}/thread`)
+export async function getMailThread(mailId: number, accountId?: number): Promise<ThreadMessage[]> {
+  const { data } = await http.get<ApiResponse<ThreadMessage[]>>(`/mails/${mailId}/thread`, { params: { accountId } })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
   return data.data || []
 }
 
-export async function getMailPath(mailId: number): Promise<ThreadMessage[]> {
-  const { data } = await http.get<ApiResponse<ThreadMessage[]>>(`/mails/${mailId}/path`)
+export async function getMailPath(mailId: number, accountId?: number): Promise<ThreadMessage[]> {
+  const { data } = await http.get<ApiResponse<ThreadMessage[]>>(`/mails/${mailId}/path`, { params: { accountId } })
   if (data.code !== 0) {
     throw new Error(data.message)
   }
@@ -439,8 +441,11 @@ export async function removePendingAttachment(pendingAttachmentId: number): Prom
   }
 }
 
-export async function downloadAttachment(attachmentId: number, fileName: string): Promise<void> {
-  const response = await http.get<Blob>(`/attachments/${attachmentId}/download`, { responseType: 'blob' })
+export async function downloadAttachment(attachmentId: number, fileName: string, accountId?: number): Promise<void> {
+  const response = await http.get<Blob>(`/attachments/${attachmentId}/download`, {
+    params: { accountId },
+    responseType: 'blob'
+  })
   const url = URL.createObjectURL(response.data)
   const link = document.createElement('a')
   link.href = url

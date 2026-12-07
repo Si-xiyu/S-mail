@@ -38,14 +38,28 @@ public class UserSettingService {
             return setting;
         }
         LocalDateTime now = LocalDateTime.now();
-        setting = new UserSetting();
+        setting = defaults(userId);
+        setting.setCreatedAt(now);
+        setting.setUpdatedAt(now);
+        settingMapper.insert(setting);
+        return setting;
+    }
+
+    /**
+     * Read-only lookup for GET paths. It returns the same defaults as ensure() without
+     * inserting a row, so listing or opening mail never writes user settings.
+     */
+    public UserSetting findOrDefault(Long userId) {
+        UserSetting setting = settingMapper.findByUserId(userId);
+        return setting != null ? setting : defaults(userId);
+    }
+
+    private UserSetting defaults(Long userId) {
+        UserSetting setting = new UserSetting();
         setting.setUserId(userId);
         setting.setAiEnabled(true);
         setting.setAgentAutoWriteEnabled(false);
         setting.setPreSendCheckEnabled(true);
-        setting.setCreatedAt(now);
-        setting.setUpdatedAt(now);
-        settingMapper.insert(setting);
         return setting;
     }
 

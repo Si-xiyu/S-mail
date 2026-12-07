@@ -300,7 +300,8 @@ public class WorkspaceService {
         List<AttachmentResponse> attachmentResponses = attachments.stream()
                 .map(a -> new AttachmentResponse(
                         a.getId(), a.getOriginalName(), a.getMimeType(), a.getFileSize(),
-                        "/api/v1/attachments/" + a.getId() + "/download"))
+                        "/api/v1/attachments/" + a.getId() + "/download"
+                                + (item.getAccountId() == null ? "" : "?accountId=" + item.getAccountId())))
                 .collect(Collectors.toList());
 
         return new MailItemDetailResponse(
@@ -342,7 +343,7 @@ public class WorkspaceService {
         if (userSettingService == null) {
             return true;
         }
-        return Boolean.TRUE.equals(userSettingService.ensure(userId).getAiEnabled());
+        return Boolean.TRUE.equals(userSettingService.findOrDefault(userId).getAiEnabled());
     }
 
     private String resolveTaskStatus(Long itemId, Long userId, boolean aiEnabled) {

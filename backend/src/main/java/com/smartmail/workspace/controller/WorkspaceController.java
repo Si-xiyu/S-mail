@@ -40,6 +40,8 @@ public class WorkspaceController {
             @PathVariable Long itemId,
             @RequestParam(required = false) Long accountId
     ) {
-        return ApiResponse.ok(workspaceService.getMailItemDetail(itemId, accountId));
+        return ApiResponse.ok(accountId == null
+                ? workspaceService.getMailItemDetail(itemId)
+                : workspaceService.getMailItemDetail(itemId, accountId));
     }
 }

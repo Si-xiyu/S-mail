@@ -112,7 +112,7 @@ class WorkspaceServiceBehaviorTest {
         UserSettingService settingService = mock(UserSettingService.class);
         UserSetting setting = new UserSetting();
         setting.setAiEnabled(true);
-        when(settingService.ensure(1L)).thenReturn(setting);
+        when(settingService.findOrDefault(1L)).thenReturn(setting);
 
         WorkspaceService richService = new WorkspaceService(
                 mailboxItemMapper,

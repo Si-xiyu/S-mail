@@ -37,7 +37,9 @@ public class AttachmentController {
     @GetMapping("/attachments/{id}/download")
     public ResponseEntity<Resource> download(@PathVariable Long id,
                                              @RequestParam(required = false) Long accountId) {
-        Resource resource = attachmentService.download(id, accountId);
+        Resource resource = accountId == null
+                ? attachmentService.download(id)
+                : attachmentService.download(id, accountId);
         String mimeType = attachmentService.getMimeType(id);
         if (mimeType == null) {
             mimeType = "application/octet-stream";

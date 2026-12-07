@@ -100,6 +100,19 @@ class UserLlmSettingsTest {
     }
 
     @Test
+    void readingSettingsDoesNotInsertDefaultRow() {
+        UserSettingMapper mapper = mock(UserSettingMapper.class);
+        when(mapper.findByUserId(99L)).thenReturn(null);
+        UserSettingService service = new UserSettingService(mapper, new ApiKeyCryptoService("secret"));
+
+        UserSetting setting = service.findOrDefault(99L);
+
+        assertEquals(Boolean.TRUE, setting.getAiEnabled());
+        assertEquals(99L, setting.getUserId());
+        verify(mapper, never()).insert(any(UserSetting.class));
+    }
+
+    @Test
     void agentHealthReflectsPerUserConfiguredLlm() {
         UserContext.set(new CurrentUser(7L, "user7@smartmail.local", "user7"));
         AiService aiService = mock(AiService.class);

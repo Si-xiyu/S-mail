@@ -58,7 +58,17 @@ class AttachmentServiceScopeTest {
 
         assertThatThrownBy(() -> attachmentService.download(9L, 11L))
                 .isInstanceOf(BusinessException.class)
-                .extracting("code").isEqualTo(403);
+                .extracting("code").isEqualTo(404);
+    }
+
+    @Test
+    void scopedDownloadRejectsDetachedUploadEvenForItsUploader() {
+        MailAttachment attachment = attachment(9L, null);
+        when(attachmentMapper.selectById(9L)).thenReturn(attachment);
+
+        assertThatThrownBy(() -> attachmentService.download(9L, 10L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
     }
 
     @Test
