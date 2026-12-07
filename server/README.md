@@ -98,7 +98,13 @@ export SMARTMAIL_SERVER_DB_PASSWORD='...'
 export SMARTMAIL_SERVER_DB_DRIVER=com.mysql.cj.jdbc.Driver
 ```
 
-已有数据库升级到本版本时，需要为 `native_submission` 增加 `lease_token`、为 `native_submission_recipient` 增加 `attempts` 并补充 `native_attachment(mailbox_id)` 索引；新装直接执行 `01_native_mail.sql` 即可。H2 开发库如包含旧结构，删除 `server/storage/native-db` 后重启。
+已有 MySQL 数据库升级到本版本时，先执行 `01_native_mail.sql`（仅 `CREATE TABLE IF NOT EXISTS`，不改旧表），再执行 `02_native_mail_upgrade.sql`：
+
+```bash
+mysql -uroot -p smartmail_native < src/main/resources/db/mysql/02_native_mail_upgrade.sql
+```
+
+升级脚本增加 `native_submission.lease_token`、`native_submission_recipient.attempts`、`native_attachment(mailbox_id)` 索引，并把 `to_json`/`cc_json`/`recipients_json` 改为 `LONGTEXT`。新装只执行 `01_native_mail.sql`。H2 仅用于开发；旧 H2 结构不自动迁移，删除 `server/storage/native-db` 后重启（会丢失该开发库）。
 
 ### STARTTLS 证书
 

@@ -305,6 +305,87 @@ class SmtpInboundTest {
                 .andExpect(status().isGone());
     }
 
+    @Test
+    void messageWithoutMessageIdIsDeduplicatedAcrossRetries() throws Exception {
+        JsonNode mailbox = create("nomsgid-" + suffix());
+        String address = mailbox.get("address").asText();
+        String raw = "From: Alice <alice@gmail.com>\r\n"
+                + "To: " + address + "\r\n"
+                + "Subject: no message id\r\n"
+                + "Date: Mon, 1 Jan 2024 00:00:00 +0000\r\n"
+                + "Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+                + "same raw body\r\n";
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            assertThat(client.deliver("alice@gmail.com", address, raw)).startsWith("250");
+        }
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            assertThat(client.deliver("alice@gmail.com", address, raw)).startsWith("250");
+        }
+        mvc.perform(get(BASE + "/" + mailbox.get("id").asText() + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(jsonPath("$.total").value(1));
+    }
+
+    @Test
+    void namedTextPartWithoutDispositionIsStoredAsAttachment() throws Exception {
+        JsonNode mailbox = create("named-text-" + suffix());
+        String address = mailbox.get("address").asText();
+        String boundary = "BOUND-" + UUID.randomUUID();
+        String raw = "From: Alice <alice@gmail.com>\r\n"
+                + "To: " + address + "\r\n"
+                + "Subject: named text\r\n"
+                + "Message-ID: <" + UUID.randomUUID() + "@gmail.com>\r\n"
+                + "MIME-Version: 1.0\r\n"
+                + "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n"
+                + "--" + boundary + "\r\n"
+                + "Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+                + "body\r\n"
+                + "--" + boundary + "\r\n"
+                + "Content-Type: text/plain; name=\"note.txt\"\r\n\r\n"
+                + "named attachment\r\n"
+                + "--" + boundary + "--\r\n";
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            assertThat(client.deliver("alice@gmail.com", address, raw)).startsWith("250");
+        }
+        String mailboxId = mailbox.get("id").asText();
+        String messageId = firstMessageId(mailboxId);
+        mvc.perform(get(BASE + "/" + mailboxId + "/messages/" + messageId)
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.attachments.length()").value(1))
+                .andExpect(jsonPath("$.attachments[0].filename").value("note.txt"));
+    }
+
+    @Test
+    void tooManyAttachmentsAreRejectedWith552() throws Exception {
+        JsonNode mailbox = create("many-attach-" + suffix());
+        String address = mailbox.get("address").asText();
+        String boundary = "BOUND-" + UUID.randomUUID();
+        StringBuilder raw = new StringBuilder("From: Alice <alice@gmail.com>\r\n")
+                .append("To: ").append(address).append("\r\n")
+                .append("Subject: many attachments\r\n")
+                .append("Message-ID: <").append(UUID.randomUUID()).append("@gmail.com>\r\n")
+                .append("MIME-Version: 1.0\r\n")
+                .append("Content-Type: multipart/mixed; boundary=\"").append(boundary).append("\"\r\n\r\n")
+                .append("--").append(boundary).append("\r\n")
+                .append("Content-Type: text/plain; charset=UTF-8\r\n\r\nbody\r\n");
+        for (int i = 0; i < 51; i++) {
+            raw.append("--").append(boundary).append("\r\n")
+                    .append("Content-Type: text/plain; name=\"a").append(i).append(".txt\"\r\n")
+                    .append("Content-Disposition: attachment; filename=\"a").append(i).append(".txt\"\r\n\r\n")
+                    .append("x\r\n");
+        }
+        raw.append("--").append(boundary).append("--\r\n");
+        String result;
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            result = client.deliver("alice@gmail.com", address, raw.toString());
+        }
+        assertThat(result).startsWith("552 5.3.4");
+        mvc.perform(get(BASE + "/" + mailbox.get("id").asText() + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
     private JsonNode create(String localPart) throws Exception {
         MvcResult result = mvc.perform(post(BASE).header("X-SMail-Server-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)

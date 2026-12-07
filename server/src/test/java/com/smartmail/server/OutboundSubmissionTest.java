@@ -192,6 +192,20 @@ class OutboundSubmissionTest {
                                 + "\",\"text\":\"y\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mvc.perform(post(BASE + "/" + id + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to\":[\"a@b.test\"],\"subject\":\"x\",\"text\":\"y\","
+                                + "\"attachments\":[null]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mvc.perform(post(BASE + "/" + id + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN)
+                        .header("Transfer-Encoding", "chunked")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to\":[\"a@b.test\"],\"subject\":\"x\",\"text\":\"y\"}"))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value("MESSAGE_TOO_LARGE"));
     }
 
     @Test

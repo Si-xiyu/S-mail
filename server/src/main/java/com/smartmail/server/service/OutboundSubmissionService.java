@@ -194,6 +194,9 @@ public class OutboundSubmissionService {
             long totalAttachmentBytes = 0;
             List<MimeBodyPart> parts = new ArrayList<>();
             for (SubmissionDtos.AttachmentInput input : attachments) {
+                if (input == null) {
+                    throw new ApiException(400, "VALIDATION_ERROR", "attachment entries must not be null");
+                }
                 byte[] data;
                 try {
                     String encoded = input.contentBase64().replaceAll("\\s", "");

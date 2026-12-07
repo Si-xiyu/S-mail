@@ -94,7 +94,7 @@ public class MailParser {
         boolean isMultipart = part.isMimeType("multipart/*");
         boolean isText = part.isMimeType("text/plain") || part.isMimeType("text/html");
         boolean explicitlyAttached = Part.ATTACHMENT.equalsIgnoreCase(disposition);
-        boolean namedNonText = filename != null && !isText;
+        boolean namedPart = filename != null;
 
         if (isMultipart) {
             Object content = part.getContent();
@@ -105,7 +105,7 @@ public class MailParser {
             }
             return;
         }
-        if (explicitlyAttached || namedNonText) {
+        if (explicitlyAttached || namedPart) {
             addAttachment(collector, filename == null ? defaultName(contentType) : filename,
                     contentType, read(part), false, contentId);
             return;

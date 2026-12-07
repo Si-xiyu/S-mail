@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class MailboxService {
@@ -118,11 +119,18 @@ public class MailboxService {
         if (already) {
             return new DeleteResult(mailbox, true);
         }
+        AtomicBoolean alreadyByAnotherRequest = new AtomicBoolean(false);
         transactions.executeWithoutResult(status -> {
             var current = repository.lockMailbox(mailbox.id());
-            if (current.isEmpty()) return;
+            if (current.isEmpty() || current.get().deleted()) {
+                alreadyByAnotherRequest.set(true);
+                return;
+            }
             if (current.get().active()) {
-                repository.markDeleting(mailbox.id());
+                int changed = repository.markDeleting(mailbox.id());
+                if (changed == 0) alreadyByAnotherRequest.set(true);
+            } else {
+                alreadyByAnotherRequest.set(true);
             }
             // Remove only this mailbox's claim. This also heals a crash between markDeleting and
             // claim removal, and never touches a newer mailbox that reused the same address.
@@ -142,7 +150,7 @@ public class MailboxService {
                     Map.of("mailboxId", mailbox.id()));
         }
         Mailbox deleted = requireKnown(mailbox.id());
-        return new DeleteResult(deleted, false);
+        return new DeleteResult(deleted, alreadyByAnotherRequest.get());
     }
 
     private void purge(String mailboxId) {
@@ -185,6 +193,11 @@ public class MailboxService {
         if (normalized.isEmpty() || normalized.length() > 254 || !normalized.endsWith("@" + domain())) {
             throw new ApiException(400, "VALIDATION_ERROR", "address does not belong to this server");
         }
+        int at = normalized.lastIndexOf('@');
+        if (at <= 0) {
+            throw new ApiException(400, "VALIDATION_ERROR", "address is invalid");
+        }
+        normalizeLocalPart(normalized.substring(0, at));
         return normalized;
     }
 

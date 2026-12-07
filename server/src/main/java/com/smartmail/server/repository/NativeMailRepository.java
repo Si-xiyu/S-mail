@@ -256,9 +256,14 @@ public class NativeMailRepository {
     }
 
     public int updateSubmissionRecipient(String submissionId, String address, String status, int attempts,
-                                         String lastError) {
-        return jdbc.update("UPDATE native_submission_recipient SET status = ?, attempts = ?, last_error = ? "
-                + "WHERE submission_id = ? AND address = ?", status, attempts, lastError, submissionId, address);
+                                         String lastError, String leaseToken) {
+        return jdbc.update("""
+                UPDATE native_submission_recipient
+                SET status = ?, attempts = ?, last_error = ?
+                WHERE submission_id = ? AND address = ?
+                  AND EXISTS (SELECT 1 FROM native_submission s
+                              WHERE s.id = ? AND s.status = 'DELIVERING' AND s.lease_token = ?)
+                """, status, attempts, lastError, submissionId, address, submissionId, leaseToken);
     }
 
     public Optional<Submission> findSubmission(String id) {
@@ -279,6 +284,14 @@ public class NativeMailRepository {
                 WHERE status = 'QUEUED' AND next_attempt_at <= ?
                 ORDER BY next_attempt_at, created_at LIMIT ?
                 """, SUBMISSION, now, limit);
+    }
+
+    public List<Submission> terminalSubmissions(int limit) {
+        return jdbc.query("""
+                SELECT * FROM native_submission
+                WHERE status IN ('DELIVERED', 'PARTIAL', 'FAILED')
+                ORDER BY created_at LIMIT ?
+                """, SUBMISSION, limit);
     }
 
     public List<Submission> listSubmissions(String mailboxId, int limit, int offset) {

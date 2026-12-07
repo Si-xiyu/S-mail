@@ -197,15 +197,14 @@ final class SmtpSession {
         try {
             raw = readData();
         } catch (TooLargeException ex) {
-            resetState();
             write("552 5.3.4 Message size exceeds fixed maximum message size");
-            socket.close();
+            drainData();
+            resetState();
             return;
         }
         if (raw.length > properties.getMaxMessageBytes()) {
-            resetState();
             write("552 5.3.4 Message size exceeds fixed maximum message size");
-            socket.close();
+            resetState();
             return;
         }
         String firstId = null;
@@ -214,9 +213,11 @@ final class SmtpSession {
             for (Mailbox mailbox : recipients) {
                 deliveryMessages.add(withEnvelopeHeaders(raw, mailbox.address()));
             }
-            var deliveries = inbound.deliverAll(recipients, deliveryMessages);
+            var deliveries = inbound.deliverAll(recipients, deliveryMessages, raw);
             if (!deliveries.isEmpty()) firstId = deliveries.get(0).messageId();
             write("250 2.0.0 Ok: queued as " + (firstId == null ? "unknown" : firstId));
+        } catch (InboundMailService.MessageTooLargeException tooLarge) {
+            write("552 5.3.4 Message size exceeds fixed maximum message size");
         } catch (InboundMailService.AttachmentLimitExceeded limit) {
             write("552 5.3.4 Too many message attachments");
         } catch (InboundMailService.InactiveMailbox inactive) {
@@ -264,6 +265,27 @@ final class SmtpSession {
 
     private static String sanitize(String value) {
         return value == null ? "" : value.replaceAll("[\\r\\n]", "").trim();
+    }
+
+    private void drainData() throws IOException {
+        while (true) {
+            byte[] line;
+            try {
+                line = readLine(input, 4096);
+            } catch (TooLargeException ex) {
+                discardLine();
+                continue;
+            }
+            if (line == null) return;
+            if (line.length == 1 && line[0] == '.') return;
+        }
+    }
+
+    private void discardLine() throws IOException {
+        int value;
+        while ((value = input.read()) >= 0 && value != '\n') {
+            // discard the rest of an overlong DATA line
+        }
     }
 
     private void reset() throws IOException {

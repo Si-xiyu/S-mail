@@ -156,6 +156,10 @@ class MailboxLifecycleTest {
                         .header("X-SMail-Server-Token", TOKEN))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("MAILBOX_NOT_FOUND"));
+        mvc.perform(get(BASE).param("address", "bad..dots@smail.test")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_LOCAL_PART"));
 
         mvc.perform(post(BASE).header("X-SMail-Server-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -174,6 +178,21 @@ class MailboxLifecycleTest {
         assertThat(recreated.get("id").asText()).isNotEqualTo(oldId);
         mvc.perform(get(BASE + "/" + oldId).header("X-SMail-Server-Token", TOKEN))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void retryOfAnInProgressDeletionReportsAlreadyDeleted() throws Exception {
+        JsonNode created = create("deleting");
+        String id = created.get("id").asText();
+        jdbc.update("UPDATE native_mailbox SET status = 'DELETING' WHERE id = ?", id);
+        mvc.perform(delete(BASE + "/" + id).header("X-SMail-Server-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmAddress\":\"deleting@smail.test\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DELETED"))
+                .andExpect(jsonPath("$.alreadyDeleted").value(true));
+        JsonNode recreated = create("deleting");
+        assertThat(recreated.get("id").asText()).isNotEqualTo(id);
     }
 
     private JsonNode create(String localPart) throws Exception {

@@ -59,20 +59,21 @@ public class DeliveryService {
                 try {
                     sender.send(submission, raw, List.of(recipient.address()));
                     repository.updateSubmissionRecipient(submission.id(), recipient.address(),
-                            "DELIVERED", attempts, null);
+                            "DELIVERED", attempts, null, leaseToken);
                 } catch (SmtpSender.DeliveryFailure failure) {
                     firstError = failure.getMessage();
                     repository.updateSubmissionRecipient(submission.id(), recipient.address(),
                             failure.permanent() ? "FAILED" : "PENDING", attempts,
-                            cap(failure.getMessage()));
+                            cap(failure.getMessage()), leaseToken);
                 } catch (RuntimeException ex) {
                     firstError = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
                     repository.updateSubmissionRecipient(submission.id(), recipient.address(),
-                            "PENDING", attempts, cap(firstError));
+                            "PENDING", attempts, cap(firstError), leaseToken);
                 }
             }
             finishRound(submission, leaseToken, firstError);
         } catch (IOException ex) {
+            incrementPendingAttempts(submission, ex.getMessage(), leaseToken);
             finishRound(submission, leaseToken, ex.getMessage());
         } finally {
             guard.end(submission.mailboxId());
@@ -97,7 +98,7 @@ public class DeliveryService {
         for (SubmissionRecipient row : rows) {
             if (row.pending() && row.attempts() >= maxAttempts) {
                 repository.updateSubmissionRecipient(submission.id(), row.address(), "FAILED",
-                        row.attempts(), cap(error == null ? "delivery attempts exhausted" : error));
+                        row.attempts(), cap(error == null ? "delivery attempts exhausted" : error), leaseToken);
             }
         }
         rows = repository.listSubmissionRecipients(submission.id());
@@ -135,12 +136,21 @@ public class DeliveryService {
                 error == null ? "" : ": " + error);
     }
 
+    private void incrementPendingAttempts(Submission submission, String error, String leaseToken) {
+        for (SubmissionRecipient row : repository.listSubmissionRecipients(submission.id())) {
+            if (row.pending()) {
+                repository.updateSubmissionRecipient(submission.id(), row.address(), "PENDING",
+                        row.attempts() + 1, cap(error), leaseToken);
+            }
+        }
+    }
+
     private void failTerminal(Submission submission, String leaseToken, String error) {
         long now = System.currentTimeMillis();
         for (SubmissionRecipient row : repository.listSubmissionRecipients(submission.id())) {
             if (row.pending()) {
                 repository.updateSubmissionRecipient(submission.id(), row.address(), "FAILED",
-                        row.attempts() + 1, cap(error));
+                        row.attempts() + 1, cap(error), leaseToken);
             }
         }
         boolean delivered = repository.listSubmissionRecipients(submission.id()).stream()
@@ -152,6 +162,15 @@ public class DeliveryService {
                 submission.attempts() + 1, cap(error), now, submission.createdAt(), now, null), leaseToken);
         if (updated > 0) {
             cleanupRaw(submission);
+        }
+    }
+
+    /** Removes raw files whose status was already terminal when the process crashed. */
+    public void cleanupTerminalRawFiles() {
+        for (Submission submission : repository.terminalSubmissions(1000)) {
+            if (submission.rawPath() != null && storage.exists(submission.rawPath())) {
+                cleanupRaw(submission);
+            }
         }
     }
 

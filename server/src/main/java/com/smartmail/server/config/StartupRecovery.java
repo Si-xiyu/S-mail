@@ -1,5 +1,6 @@
 package com.smartmail.server.config;
 
+import com.smartmail.server.service.DeliveryService;
 import com.smartmail.server.service.MailboxService;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -12,15 +13,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class StartupRecovery implements SmartLifecycle {
     private final MailboxService mailboxes;
+    private final DeliveryService deliveries;
     private volatile boolean running;
 
-    public StartupRecovery(MailboxService mailboxes) {
+    public StartupRecovery(MailboxService mailboxes, DeliveryService deliveries) {
         this.mailboxes = mailboxes;
+        this.deliveries = deliveries;
     }
 
     @Override
     public void start() {
         mailboxes.recoverAfterRestart();
+        deliveries.cleanupTerminalRawFiles();
         running = true;
     }
 

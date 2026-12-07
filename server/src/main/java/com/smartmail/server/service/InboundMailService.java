@@ -48,7 +48,7 @@ public class InboundMailService {
     }
 
     public Delivery deliver(Mailbox mailbox, byte[] raw) {
-        return deliverAll(List.of(mailbox), List.of(raw)).get(0);
+        return deliverAll(List.of(mailbox), List.of(raw), raw).get(0);
     }
 
     /**
@@ -57,6 +57,11 @@ public class InboundMailService {
      * any inactive recipient rolls back the complete set and returns a temporary SMTP failure.
      */
     public List<Delivery> deliverAll(List<Mailbox> mailboxes, List<byte[]> raws) {
+        if (raws.isEmpty()) return List.of();
+        return deliverAll(mailboxes, raws, raws.get(0));
+    }
+
+    public List<Delivery> deliverAll(List<Mailbox> mailboxes, List<byte[]> raws, byte[] dedupeRaw) {
         if (mailboxes.size() != raws.size()) {
             throw new IllegalArgumentException("mailbox and raw message counts differ");
         }
@@ -68,13 +73,13 @@ public class InboundMailService {
                 Mailbox mailbox = mailboxes.get(i);
                 byte[] raw = raws.get(i);
                 if (raw.length > properties.getMaxMessageBytes()) {
-                    throw new IllegalArgumentException("message exceeds configured maximum size");
+                    throw new MessageTooLargeException();
                 }
                 MailParser.ParsedMail parsed = parser.parse(raw);
                 if (parsed.droppedAttachments()) {
                     throw new AttachmentLimitExceeded();
                 }
-                String dedupeKey = dedupeKey(parsed.rfcMessageId(), raw);
+                String dedupeKey = dedupeKey(parsed.rfcMessageId(), dedupeRaw);
                 var existing = repository.findMessageByDedupe(mailbox.id(), dedupeKey);
                 if (existing.isPresent()) {
                     results.put(mailbox.id(), new Delivery(existing.get().id(), true));
@@ -212,6 +217,9 @@ public class InboundMailService {
     }
 
     public static final class AttachmentLimitExceeded extends RuntimeException {
+    }
+
+    public static final class MessageTooLargeException extends RuntimeException {
     }
 
     private record Pending(Mailbox mailbox, StoredMessage message, List<StoredAttachment> attachments,
