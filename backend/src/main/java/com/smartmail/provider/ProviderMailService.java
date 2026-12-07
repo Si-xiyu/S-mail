@@ -481,6 +481,9 @@ public class ProviderMailService {
                 var part = new MimeBodyPart();
                 part.attachFile(file.getStoragePath());
                 part.setFileName(file.getOriginalName());
+                if (file.getMimeType() != null && !file.getMimeType().isBlank()) {
+                    part.setHeader("Content-Type", file.getMimeType());
+                }
                 mixed.addBodyPart(part);
             }
             outgoing.setContent(mixed);

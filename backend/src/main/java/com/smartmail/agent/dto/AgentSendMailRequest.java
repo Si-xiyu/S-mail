@@ -24,7 +24,7 @@ public record AgentSendMailRequest(
     public record Attachment(
             @NotBlank @Size(max = 255) String name,
             @Size(max = 128) String mimeType,
-            @NotBlank String contentBase64
+            @NotBlank @Size(max = 28_000_000) String contentBase64
     ) {
     }
 }

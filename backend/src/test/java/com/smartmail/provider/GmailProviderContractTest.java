@@ -1,5 +1,8 @@
 package com.smartmail.provider;
 
+import jakarta.mail.Message;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -9,9 +12,11 @@ import org.springframework.web.client.RestClient;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Properties;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -81,8 +86,57 @@ class GmailProviderContractTest {
         server.verify();
     }
 
+    @Test
+    void classifiesTokenFailureAsNotSubmitted() {
+        server.expect(requestTo(TOKENS)).andRespond(withServerError());
+
+        assertThatThrownBy(() -> provider.send(account(null), message(), null))
+                .isInstanceOf(MailSendException.class)
+                .satisfies(ex -> assertThat(((MailSendException) ex).getOutcome())
+                        .isEqualTo(MailSendException.Outcome.NOT_SUBMITTED));
+        server.verify();
+    }
+
+    @Test
+    void classifiesSendFailureAsUnknown() {
+        token();
+        server.expect(requestTo(API + "/messages/send")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> provider.send(account(null), message(), null))
+                .isInstanceOf(MailSendException.class)
+                .satisfies(ex -> assertThat(((MailSendException) ex).getOutcome())
+                        .isEqualTo(MailSendException.Outcome.UNKNOWN));
+        server.verify();
+    }
+
+    @Test
+    void successfulSendReturnsRemoteMessageKey() throws Exception {
+        token();
+        server.expect(requestTo(API + "/messages/send"))
+                .andRespond(withSuccess("{\"id\":\"remote-1\",\"threadId\":\"thread-1\"}",
+                        MediaType.APPLICATION_JSON));
+
+        var submission = provider.send(account(null), message(), null);
+
+        assertThat(submission.key()).isEqualTo("remote-1");
+        assertThat(submission.threadKey()).isEqualTo("thread-1");
+        server.verify();
+    }
+
+    private static final String TOKENS = "https://oauth2.googleapis.com/token";
+
+    private MimeMessage message() throws Exception {
+        var message = new MimeMessage(Session.getInstance(new Properties()));
+        message.setFrom("test@example.net");
+        message.setRecipients(Message.RecipientType.TO, "alice@example.com");
+        message.setSubject("test");
+        message.setText("body");
+        message.saveChanges();
+        return message;
+    }
+
     private void token() {
-        server.expect(requestTo("https://oauth2.googleapis.com/token"))
+        server.expect(requestTo(TOKENS))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("refresh_token=refresh")))
                 .andRespond(withSuccess("{\"access_token\":\"test-access\"}", MediaType.APPLICATION_JSON));

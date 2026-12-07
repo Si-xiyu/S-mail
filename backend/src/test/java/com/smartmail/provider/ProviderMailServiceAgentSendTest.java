@@ -6,13 +6,16 @@ import com.smartmail.common.security.ApiKeyCryptoService;
 import com.smartmail.common.security.UserContext;
 import com.smartmail.mail.dto.MailSendResponse;
 import com.smartmail.mail.dto.SendMailRequest;
+import jakarta.mail.BodyPart;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.mockito.ArgumentCaptor;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -77,6 +80,29 @@ class ProviderMailServiceAgentSendTest {
         assertThat(jdbc.queryForObject("SELECT status FROM pending_attachment WHERE id=?",
                 String.class, pending.getId())).isEqualTo("BOUND");
         verify(gmail).send(any(), any(MimeMessage.class), isNull());
+    }
+
+    @Test
+    void usesStoredSnapshotMimeForAttachmentHeader() throws Exception {
+        PendingAttachment pending = attachmentService.storeForUser(1L, "note.txt", "application/pdf",
+                "hello".getBytes(StandardCharsets.UTF_8));
+
+        providerMail.sendForUser(1L, accountId, request(List.of(pending.getId())));
+
+        ArgumentCaptor<MimeMessage> captor = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(gmail).send(any(), captor.capture(), isNull());
+        MimeMultipart multipart = (MimeMultipart) captor.getValue().getContent();
+        boolean found = false;
+        for (int i = 0; i < multipart.getCount(); i++) {
+            BodyPart part = multipart.getBodyPart(i);
+            if ("note.txt".equals(part.getFileName())) {
+                found = true;
+                String[] contentType = part.getHeader("Content-Type");
+                assertThat(contentType).isNotNull();
+                assertThat(contentType[0]).contains("application/pdf");
+            }
+        }
+        assertThat(found).isTrue();
     }
 
     @Test

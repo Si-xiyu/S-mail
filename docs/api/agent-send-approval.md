@@ -100,6 +100,7 @@ Content-Type: application/json
 - 附件最多 10 个，单个大小受 `smartmail.attachment.max-file-size-bytes` 限制；内容保存到附件目录并计算 SHA-256。
 - `clientRequestId` 可选，用于 Agent 重试去重。同一 Key 的相同 `clientRequestId` 返回原请求；请求内容不同时返回 409。
 - 发信身份固定为 Key 绑定邮箱，请求不能指定 `from`。
+- 发信入口对 JSON 请求体有 `smartmail.agent-approval.max-request-bytes`（默认 32MB）限制，附件总量再受 `max-attachment-total-bytes` 限制。
 
 `DIRECT` 成功返回立即提交结果；`APPROVAL_REQUIRED` 返回 `202` 和 `requestId`。待审批请求只有在用户批准并实际提交后才变为 `SUBMITTED`。样例见 [agent-send-direct.json](samples/agent-send-direct.json) 与 [agent-send-pending.json](samples/agent-send-pending.json)。
 
@@ -144,7 +145,7 @@ Content-Type: application/json
 | `POST /api/v1/agent/approvals/{requestId}/approve` | 批准并按服务端记录执行 |
 | `POST /api/v1/agent/approvals/{requestId}/reject` | 拒绝，body 可传 `reason` |
 | `POST /api/v1/agent/approvals/{requestId}/retry` | 失败重试，body 可传 `confirmResubmit` |
-| `POST /api/v1/agent/approvals/{requestId}/cancel` | 用户关闭 `PENDING`/`APPROVED`/`FAILED`/`UNKNOWN` 审批，body 可传 `reason` |
+| `POST /api/v1/agent/approvals/{requestId}/cancel` | 用户关闭逐封审批请求（`PENDING`/`APPROVED`/`FAILED`/`UNKNOWN`），body 可传 `reason`；直发请求请用 Agent 状态/重试接口 |
 | `POST /api/v1/agent/approvals/cancel-by-mailbox` | 按邮箱取消 `PENDING` / `APPROVED` 审批，body 传 `mailboxId`、`reason` |
 | `GET /api/v1/agent/approvals/{requestId}/attachments/{attachmentId}` | 下载审批附件，仅请求所属用户可访问 |
 
@@ -170,7 +171,8 @@ Content-Type: application/json
 
 - `FAILED` 表示确认未提交，可直接重试：`{"confirmResubmit": false}`。Provider 通过 `MailSendException.Outcome.NOT_SUBMITTED` 明确区分连接/认证失败。
 - `UNKNOWN` 表示可能已提交，必须显式传 `{"confirmResubmit": true}` 才允许再次提交，避免重复投递。Provider 在提交阶段失败或本地落库失败时返回 `UNKNOWN`。
-- `FAILED`/`UNKNOWN` 审批可以通过 `/{requestId}/cancel` 关闭并清理未绑定附件，避免无法收敛的失败请求。
+- `FAILED`/`UNKNOWN` 审批可以通过 `/{requestId}/cancel` 关闭并清理未绑定附件，避免无法收敛的失败请求；取消后 `result.status` 与顶层 `status` 一致。
+- 直发请求在真正调用 Provider 前会再次读取 Key。若 Key 规则已从 `DIRECT` 收紧为 `APPROVAL_REQUIRED`，本次直发会以 `FAILED` 结束（未提交），Agent 需按当前规则重新发起。
 - `SUBMITTED` 的重试请求只返回当前结果，不会再次提交。
 - 进程在 `SUBMITTING` 中退出时，超过 `smartmail.agent-approval.submitting-timeout-seconds`（默认 600 秒）后再次批准/重试会把该请求转为 `UNKNOWN`，要求用户检查发件箱后显式确认，不会自动重发。
 - 每次重试都会重新校验 Key 与绑定邮箱；失败样例见 [approval-failed-result.json](samples/approval-failed-result.json)。
@@ -223,10 +225,11 @@ X-Internal-Token: <internal-token>
 - H2 开发库由 `schema.sql` 自动初始化。
 - A03.2 交付真实 `AgentKeyAuthorizer` 后，将 `smartmail.agent-keys.stub.enabled` 设为 `false`。在真实实现接入前，应用使用拒绝全部 Key 的兜底 Authorizer，保证现有 Gmail、QQ 和站内邮件仍可启动。撤销 Key 时应调用 `/internal/v1/agent/send-requests/cancel-by-key`。
 - 非 `dev` profile 下若仍使用源码默认内部令牌，内部取消接口会返回 403；部署时必须配置独立的 `SMARTMAIL_INTERNAL_TOKEN`。空令牌同样拒绝。
-- 附件总量由 `smartmail.agent-approval.max-attachment-total-bytes`（默认 20MB）限制，单附件仍受 `smartmail.attachment.max-file-size-bytes` 限制。
+- 附件总量由 `smartmail.agent-approval.max-attachment-total-bytes`（默认 20MB）限制，单附件仍受 `smartmail.attachment.max-file-size-bytes` 限制；JSON 请求体由 `max-request-bytes`（默认 32MB）限制。
+- 旧库若执行过早期版本的 `04_agent_send_approval.sql`，重新执行当前脚本会通过 `ALTER TABLE` 把 `recipients_json` 升级为 `MEDIUMTEXT` 并重建 `(user_id, key_id, client_request_id)` 唯一键。
 - A05 删除原生邮箱时调用 `/internal/v1/agent/send-requests/cancel-by-mailbox`，并继续复用 `mailboxId` 作为审批绑定资源 ID。
 - A05 原生邮箱发信时实现 `AgentMailboxGateway` 的 `MailboxKind.NATIVE` 分支；审批、状态和取消语义不需要重写。
 
 ## 7. 已验证与待联调
 
-当前自动化覆盖：三种发信规则、无 Web 会话的 Key-only Provider 发信与附件绑定、绑定邮箱身份、审批持久化与附件快照、同长度附件篡改时拒绝提交、附件 MIME/文件名/总量校验、幂等、Agent 状态查询与直发未知重试、列表/详情、批准、拒绝、撤销 Key、规则改为禁止、并发批准、版本令牌与结果清理、失败/未知重试、提交超时恢复、失败请求关闭、按邮箱/Key 取消、同邮箱两把 Key 独立撤销、内部令牌保护、越权访问和附件下载。真实 Gmail/QQ/项目邮箱投递仍需要授权测试账号与地址后单独留证。
+当前自动化覆盖：三种发信规则、Key-only REST 到真实 `ProviderMailService` 的完整发信链路、绑定邮箱身份、审批持久化与附件快照、同长度附件篡改时拒绝提交、附件 MIME/文件名/总量/请求体校验、实际 MIME 头、幂等、Agent 状态查询与直发未知重试、列表/详情、批准、拒绝、撤销 Key、规则改为禁止/收紧、并发批准、版本令牌与结果清理、失败/未知重试、提交超时恢复、失败请求关闭、按邮箱/Key 取消、同邮箱两把 Key 独立撤销、内部令牌保护、越权访问和附件下载。真实 Gmail/QQ/项目邮箱投递仍需要授权测试账号与地址后单独留证。
