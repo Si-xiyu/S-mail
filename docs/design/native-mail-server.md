@@ -82,9 +82,10 @@ PTR 由 IP 所属云商配置为 `mx.smail.example`。若使用 Relay，按 Rela
 - Server 独立进程、内部 HTTP API 和共享令牌认证；
 - 原生邮箱创建、按地址查询、重复创建冲突、完整地址确认删除、删除重试、同地址重建；
 - 入站 SMTP 协议、`RCPT TO` 阶段 `550 5.1.1 User unknown`、邮件与附件落盘/读取；
-- 发信提交、Relay 投递、提交状态与送达状态分离；
+- 可选 STARTTLS（PKCS12 密钥库）；
+- 发信提交、Relay/直连 MX 投递、提交状态与送达状态分离；
 - 旧内部 ID 在删除/重建后的读取、删除和消息请求失效；
-- 自动化测试覆盖上述路径，命令和结果见 [Server README](../../server/README.md) 与[统一收件箱验收记录](./unified-inbox.md)。
+- 自动化测试 14 项全部通过，命令和结果见 [Server README](../../server/README.md) 与[统一收件箱验收记录](./unified-inbox.md#原生邮箱-server-本轮)。
 
 **未完成的外测**（因当前环境无域名、DNS 权限、公网 25 端口和授权测试账号）：
 

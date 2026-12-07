@@ -6,6 +6,9 @@
 | --- | --- |
 | [目标架构图](design/arch.svg) | 核对 Desktop、Core、Server 和外部服务的调用方向 |
 | [实施与验收记录](design/unified-inbox.md) | 查现有实现、已有测试证据和待联调项 |
+| [原生邮箱选型与验收](design/native-mail-server.md) | 查邮件基础设施候选、DNS/资源清单、外测缺口和复验步骤 |
+| [Core ↔ Server 对接契约](design/native-mail-core-contract.md) | 查内部认证、创建/删除/读取/发信接口、错误码和重试语义 |
+| [原生邮箱 Server 说明](../server/README.md) | 本地启动、配置、SMTP 行为、测试与上线检查 |
 | [运行与部署指南](../RUNNING_GUIDE.md) | 本地启动、MySQL 持久化、构建测试和公网联调 |
 | [前端开发指南](FRONTEND_GUIDE.md) | 查工作台、邮箱选择、发送与详情组件 |
 | [前端 API](api/frontend-api.md) | 查当前 Spring Boot 业务接口 |

@@ -278,6 +278,7 @@ GET /internal/v1/native/mailboxes/{mailboxId}/submissions/{submissionId}
 | 状态 | 含义 | Core 行为 |
 | --- | --- | --- |
 | `QUEUED` | 已接收，等待投递或等待重试 | 显示“发送中”，可轮询 |
+| `DELIVERING` | Worker 正在投递；进程中断后启动时会回到 `QUEUED` | 继续轮询，不要重复提交 |
 | `DELIVERED` | SMTP 对端已接受（2xx），不保证进入收件箱 | 显示“已提交/已送达 SMTP”，不要承诺已读 |
 | `FAILED` | 永久失败或重试耗尽 | 显示失败原因，允许用户重新审批/重新提交 |
 
@@ -315,5 +316,6 @@ GET /internal/v1/native/mailboxes/{mailboxId}/submissions?limit=50&offset=0
 - Server 的 HTTP 接口只允许 Core 所在网络访问；SMTP 25 端口对公网开放，但只接受本项目域名的活动地址，不转发第三方邮件（非开放中继）。
 - SMTP 收件上限、附件数量/大小、`localPart` 规则均由配置控制。
 - 删除只按内部 ID + 确认地址执行；任何路径都不允许用地址直接删除。
-- 生产环境必须以 HTTPS 或受控内网传输 Core↔Server；SMTP 入站建议配置 STARTTLS 或前置 MTA。
+- 生产环境必须以 HTTPS 或受控内网传输 Core↔Server；SMTP 入站建议配置 STARTTLS（`SMARTMAIL_NATIVE_SMTP_TLS_*`）或前置 MTA。
+- Server 默认只接受 `SMARTMAIL_NATIVE_MAIL_DOMAIN` 下的活动地址，不转发第三方邮件。
 - 审计日志、Key/审批的最终撤销由 Core 负责；Server 只记录邮箱生命周期和投递状态。
