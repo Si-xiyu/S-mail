@@ -16,6 +16,7 @@
 | [A01 第三方邮箱联调记录](design/a01-provider-verification.md) | 查 Gmail/QQ/通用 IMAP 的自动化证据、真实联调清单与审查记录 |
 | [Agent 发信与审批 API](api/agent-send-approval.md) | 查 Key 校验、三种发信模式、审批接口与对接契约 |
 | [A04 发信审批交付记录](report/a04-send-approval-delivery.md) | 查 A04.1–A04.2 的提交、接口、迁移、测试和审查记录 |
+| [A05 原生邮箱集成交付记录](report/a05-native-integration-delivery.md) | 查原生邮箱 Core 接口、删除/重建、MySQL 迁移、真实联调和缺口 |
 | [Agent Plugin API](api/agent-plugin-api.md) | 查 Java 与 Python Agent 之间的内部接口 |
 | [Agent Key 与外部读取 API](api/agent-api.md) | 查邮箱级 Key、外部 Agent 读取、审批校验和按邮箱撤销入口 |
 | [Agent 开发说明](../agent/README.md) | 启动和验证 FastAPI 服务 |

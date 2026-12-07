@@ -60,6 +60,48 @@ A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止�
 - 浏览器替身证据：`npm run test:e2e` 使用真实 Chromium 和按最终契约实现的 `e2e/mock-api.mjs`，覆盖账号连接、PROJECT 重连、Key 签发、审批详情/批准、原生邮箱创建、地址不一致拒绝和完整地址删除。替身不代表真实后端，合并后仍需按上面清单重跑。
 
 
+## 集成分支联合验收（A03/A04/A05/A06）
+
+分支 `integration/v1-native` 依次合入已验收的 `dev/server`、`feature/v1-mail-providers`、`feature/v1-core-keys`、`feature/v1-send-approval`、`feature/v1-mail-workspace`，并在集成分支补齐：
+
+- A03 的 Key 存储实现 A04 的 `AgentKeyAuthorizer`：按原始 Key 校验，并在审批执行前按 Key ID 重查邮箱状态；
+- A04 的删除钩子适配器（`@Order(0)`）调用 `AgentKeyService.revokeAllForMailbox` 和 `AgentApprovalService.cancelByMailbox`，兜底 SQL 钩子只在其后执行；
+- 原生邮箱创建/删除/审批共用 `mail_account.id`；A03 的邮箱目录对 `DELETING/DELETED` 原生邮箱返回不存在，阻止签发新 Key 和读取；
+- `/api/v1/agent/approvals` 使用工作台登录态，不被 Agent Key 过滤器拦截；
+- 迁移统一为 03→04 审批→05 Provider→06 Key→07 原生邮箱，并提供旧库升级脚本。
+
+### 自动化复测
+
+- 后端：`cd backend && mvn -q test`，165 项通过，0 failure，0 error。
+- Server：`cd server && mvn -q test`，29 项通过，0 failure，0 error。
+- 前端：`npm test` 51 项通过；`npm run build` 通过；`npm run test:e2e` 13 项真实 Chromium + API 替身通过。
+- 原生专项：`NativeServerClientTest` 7 项、`NativeMailboxLifecycleTest` 11 项，覆盖创建/冲突、完整地址删除、失败重试、逐表清理、同址重建、跨页同步、发信幂等、响应丢失恢复。
+
+### 真实 Server + MySQL 多 Key 审批联调
+
+环境：macOS、JDK 21、MySQL 8、真实 Server（HTTP 8090、SMTP 2525、Relay 到本地 sink 2526）、Core（MySQL profile、8080）、本地 Agent。地址脱敏为 `full-653594@smail.local`。
+
+| 场景 | 实际结果 |
+| --- | --- |
+| 三把 Key | 同一原生邮箱签发只读 FORBIDDEN、APPROVAL_REQUIRED、ALLOWED 三把 Key。 |
+| Agent 读取 | 只读 Key 读取 `ACCOUNT/{id}` 收件箱返回 200，读到初始入站邮件。 |
+| 禁止发信 | 只读 Key 调用 `/agent/mail/send` 返回 403。 |
+| 逐封审批 | APPROVAL Key 提交返回 202 + `requestId`；工作台批准后状态 `SUBMITTED`，Core 投递状态 `DELIVERED`。 |
+| 直接发信 | ALLOWED Key 提交返回 200 并绑定本地邮件，投递状态 `DELIVERED`。 |
+| 独立撤销 | 撤销只读 Key 后其读取返回 401，审批/直发 Key 自检仍为 200。 |
+| 删除联动 | 错误地址返回 400；正确删除返回 `revokedKeyCount=2`、`cancelledApprovalCount=1`、`purgedMailCount=3`；旧 Server ID `410`；待审批变为 `CANCELLED`；旧 Key `401`；SMTP `RCPT TO` 返回 `550 5.1.1 User unknown`。 |
+| 同址重建 | 新 Core ID 4、generation 2；旧 Core ID `410`；新只读 Key 读取重建后新邮件返回 200。 |
+| 重启持久化 | Core 重启后仍列出重建邮箱、旧 ID 仍 `410`、收件箱与 Key 状态保留。 |
+
+证据脚本：`scripts/e2e/native_key_approval_e2e.py`；本机证据 `/tmp/smail-e2e/full-evidence.json` 与 `/tmp/smail-e2e/full-persistence.json`。
+
+### 联合验收缺口
+
+- 真实 Gmail/QQ 账号、第二种真实 IMAP/SMTP 服务器、项目域名/DNS/公网 25 端口未提供；本轮公网方向仍以本机真实 Server + 本机 SMTP sink 代替，不冒充公网送达。
+- 真实 LLM 质量与自动归档规则未执行；分类自动化在本轮用 Agent 规则回退验证。
+- 工作台 UI 与真实后端的多 Key/审批链路未做真实浏览器联调；前端浏览器证据使用契约替身。
+
+
 ## 真实联调记录
 
 每次验收记录 Git 提交、环境、脱敏账号或域名、操作步骤和结果。同一个场景优先同时保留正常路径和拒绝路径。

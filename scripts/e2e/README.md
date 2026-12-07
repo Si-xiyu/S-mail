@@ -62,3 +62,18 @@ python3 scripts/e2e/native_e2e.py
 ## 重启持久化
 
 Core 重启后再次登录，调用 `GET /native-mailboxes`、工作台列表和附件下载，确认 MySQL 与附件目录仍可读；旧 ID 继续返回 `410`。
+
+## 多 Key 与审批联合验收
+
+在集成分支（已合入 A03 Key、A04 审批、原生邮箱和 Server）上执行：
+
+```bash
+export CORE_BASE=http://127.0.0.1:8080/api/v1
+export SERVER_BASE=http://127.0.0.1:8090
+export SERVER_TOKEN=e2e-server-token
+export MAIL_DOMAIN=smail.local
+export MYSQL_CMD='/opt/homebrew/opt/mysql/bin/mysql -uroot -N -B smartmail'
+python3 scripts/e2e/native_key_approval_e2e.py
+```
+
+脚本为同一原生邮箱签发只读（禁止发信）、逐封审批和直接发信三把 Key，验证：Agent 读取、禁止发信 403、逐封审批 202→批准→Server `DELIVERED`、直接发信 `DELIVERED`、单独撤销只读 Key 后其余 Key 仍可用、错误地址删除 400、正确删除撤销 2 把 Key/取消待审批、Server `410`、SMTP `550 5.1.1`、旧 Key `401`、同址重建 generation 2 和新 Key 读取。输出证据到 `/tmp/smail-e2e/full-evidence.json`。

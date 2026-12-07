@@ -1,0 +1,72 @@
+# A05 原生邮箱集成交付记录
+
+本文记录 A05.1（Core→Server 原生接口）、A05.3 Core 侧永久删除、A05.4 同地址重建和 A06.1–A06.3 的实现、提交、测试、真实联调与缺口。产品规则见 [CONTEXT.md](../../CONTEXT.md)，接口见[原生邮箱 Core 集成契约](../design/native-mailbox-core-integration.md)，Server 契约见 [Core 对接契约](../design/native-mail-core-contract.md)。
+
+## 分支与提交
+
+- 工作分支：`feature/v1-native-integration`
+  - `73b568e` 建立契约与 Server HTTP 客户端
+  - `845ebb6` 按第一轮审查加固状态校验与重试语义
+  - `0fae508` 原生邮箱创建/同步/发信/完整地址删除
+  - `15e3358` 真实 Server 回环联调、部署与 E2E 脚本
+  - `32af046` 按第二轮审查修复迁移、删除并发、同步回填与发信幂等
+- 集成分支：`integration/v1-native`
+  - `03844fc` 合入已验收 `dev/server`
+  - `7220e0d` 合入 `feature/v1-mail-providers`（A01.3）
+  - `d629c3b` 合入 `feature/v1-core-keys`（A03）
+  - `96a340c` 合入 `feature/v1-send-approval`（A04）
+  - `00ac649` 合入 `feature/v1-mail-workspace`（A05.2）
+  - 集成分支追加 A03/A04 适配器、审批过滤器、统一迁移编号和联合验收证据。
+
+## 接口与身份
+
+- Core 邮箱 ID 统一为 `mail_account.id`；原生邮箱额外保存 `native_mailbox.id`（同值）、`server_mailbox_id`（Server UUID）、`server_generation`。
+- 工作台/Agent/Key/审批均使用 `accountId`；Server UUID 只在 Core→Server 内部使用。
+- 对外 REST：`POST/GET /api/v1/native-mailboxes`、`GET /{id}`、`DELETE /{id}`（完整地址确认）、`POST /{id}/sync`、`GET /{id}/messages/{mailId}/delivery`；读取正文/附件/发信沿用 `/mails`、`/attachments`、`/mailboxes`。
+- Agent Key：A03 的 `ACCOUNT/{accountId}` 同时覆盖已连接邮箱和原生邮箱；A04 审批执行前按 Key ID 重查。
+- 删除钩子：`MailboxAuthorityHook.close(accountId,userId)`；集成分支中 A03/A04 适配器 `@Order(0)`，JDBC 兜底 `@Order(100)`。
+
+## 迁移
+
+新装使用 `backend/src/main/resources/db/mysql/01_schema.sql`。旧库按顺序执行：
+
+1. `03_mail_accounts.sql`
+2. `04_agent_send_approval.sql`
+3. `05_provider_connections.sql`
+4. `06_agent_keys.sql`
+5. `07_native_mail.sql`
+
+`07` 只新增 `native_mailbox`、`native_submission`，不改既有账号、邮件、映射和附件列。已有旧库升级后保留原邮箱连接、`enc:v1:` 凭据、邮件、条目、Provider 映射和附件记录。
+
+## 测试结果
+
+| 范围 | 命令 | 结果 |
+| --- | --- | --- |
+| Core | `cd backend && mvn -q test` | 165 项通过，0 failure，0 error |
+| Server | `cd server && mvn -q test` | 29 项通过，0 failure，0 error |
+| 前端单测 | `cd frontend && npm test` | 51 项通过 |
+| 前端构建 | `npm run build` | 通过 |
+| 浏览器替身 | `npm run test:e2e` | 13 项通过 |
+
+原生专项：`NativeServerClientTest` 7 项、`NativeMailboxLifecycleTest` 11 项。
+
+## 真实 Server + MySQL 联合验收
+
+环境：macOS、JDK 21、MySQL 8、真实 `server/` 进程（HTTP 8090、SMTP 2525、Relay 到本机 sink 2526）、Core（8080，MySQL profile）、本地 Agent。地址脱敏为 `full-653594@smail.local`。
+
+- 同一原生邮箱三把 Key：只读禁止发信、逐封审批、直接发信。
+- Agent 读取 200；禁止发信 403；审批提交 202 → 工作台批准 → `SUBMITTED` → Core 投递 `DELIVERED`；直发 `DELIVERED`。
+- 撤销只读 Key 后读取 401，其余 Key 仍可用。
+- 错误地址删除 400；正确删除 `revokedKeyCount=2`、`cancelledApprovalCount=1`、`purgedMailCount=3`；Server 旧 ID 410；待审批 CANCELLED；旧 Key 401；SMTP `550 5.1.1 User unknown`。
+- 同址重建新 Core ID、generation 2；旧 ID 410；新 Key 读取新邮件 200。
+- Core 重启后邮箱、旧 ID 410、收件箱和 Key 状态保持。
+- MySQL 另用旧 `01_schema.sql` + `07` 完成升级库上的创建→入站→同步→删除→重建→发信。
+
+脚本：`scripts/e2e/native_e2e.py`、`scripts/e2e/native_key_approval_e2e.py`。
+
+## 缺口
+
+- 真实 Gmail、QQ 和第二套 IMAP/SMTP 服务器未提供，相关真实收发未执行。
+- 项目域名、DNS、公网 25 端口、PTR、SPF/DKIM/DMARC 和真实 SMTP `550` 未验证；本机 `550` 与 Relay sink 不能替代公网结果。
+- 真实 LLM 质量/自动归档规则未验证；分类自动化使用 Agent 规则回退。
+- 工作台 UI 与真实后端的 Key/审批/原生邮箱链路未做真实浏览器联调；浏览器证据使用契约替身。

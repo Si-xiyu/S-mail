@@ -46,7 +46,12 @@ public class AgentKeyAuthFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
         String path = request.getRequestURI();
-        return path == null || !(path.equals(AGENT_PATH_PREFIX) || path.startsWith(AGENT_PATH_PREFIX + "/"));
+        if (path == null || !(path.equals(AGENT_PATH_PREFIX) || path.startsWith(AGENT_PATH_PREFIX + "/"))) {
+            return true;
+        }
+        // A04 的审批管理由工作台登录态操作，不使用 Agent Key；只对其余 /agent/** 做 Key 校验。
+        return path.equals(AGENT_PATH_PREFIX + "/approvals")
+                || path.startsWith(AGENT_PATH_PREFIX + "/approvals/");
     }
 
     @Override
