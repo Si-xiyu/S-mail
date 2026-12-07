@@ -10,18 +10,30 @@ import type {
   AiRewritePayload,
   AiRewriteResponse,
   Category,
+  CreateNativeMailboxPayload,
   DailyBriefingResponse,
   ConnectMailAccountPayload,
+  DecideSendApprovalPayload,
+  ImapSmtpTestPayload,
+  ImapSmtpTestResponse,
+  IssueMailApiKeyPayload,
+  IssueMailApiKeyResponse,
   MailAccount,
+  MailApiKey,
   MailDetail,
   MailboxItem,
   MailSendResponse,
+  NativeMailbox,
+  NativeMailboxDeleteResult,
   NotificationPollResponse,
   PendingAttachment,
   PreSendCheckPayload,
   PreSendCheckResponse,
   ReanalyzeRecentResponse,
+  SendApproval,
+  SendApprovalStatus,
   SendMailPayload,
+  SyncMailAccountResponse,
   TestLlmPayload,
   TestLlmResponse,
   ThreadMessage,
@@ -203,23 +215,109 @@ export async function connectMailAccount(payload: ConnectMailAccountPayload): Pr
   if (data.code !== 0) throw new ApiError(data.message)
 }
 
+export async function testImapSmtpConnection(payload: ImapSmtpTestPayload): Promise<ImapSmtpTestResponse> {
+  const { data } = await http.post<ApiResponse<ImapSmtpTestResponse>>('/mail-accounts/imap/test', payload, {
+    timeout: 45000
+  })
+  if (data.code !== 0) throw new ApiError(data.message || '连接测试失败')
+  return data.data
+}
+
 export async function beginGmailAuthorization(): Promise<string> {
   const { data } = await http.post<ApiResponse<{ url: string }>>('/mail-accounts/gmail/authorize')
   if (data.code !== 0) throw new ApiError(data.message)
   return data.data.url
 }
 
-export async function syncMailAccount(accountId: number): Promise<number> {
-  const { data } = await http.post<ApiResponse<{ imported: number }>>(
+export async function syncMailAccount(accountId: number): Promise<SyncMailAccountResponse> {
+  const { data } = await http.post<ApiResponse<SyncMailAccountResponse>>(
     `/mail-accounts/${accountId}/sync`, undefined, { timeout: 180000 }
   )
   if (data.code !== 0) throw new ApiError(data.message)
-  return data.data.imported
+  return data.data
 }
 
 export async function disconnectMailAccount(accountId: number): Promise<void> {
   const { data } = await http.delete<ApiResponse<void>>(`/mail-accounts/${accountId}`, { timeout: 30000 })
   if (data.code !== 0) throw new ApiError(data.message)
+}
+
+// ============ 邮箱级 API Key ============
+export async function listMailboxApiKeys(accountId: number): Promise<MailApiKey[]> {
+  const { data } = await http.get<ApiResponse<MailApiKey[]>>(`/mail-accounts/${accountId}/api-keys`)
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取 API Key')
+  return data.data || []
+}
+
+export async function issueMailboxApiKey(
+  accountId: number,
+  payload: IssueMailApiKeyPayload
+): Promise<IssueMailApiKeyResponse> {
+  const { data } = await http.post<ApiResponse<IssueMailApiKeyResponse>>(
+    `/mail-accounts/${accountId}/api-keys`, payload
+  )
+  if (data.code !== 0) throw new ApiError(data.message || '签发 API Key 失败')
+  return data.data
+}
+
+export async function revokeMailboxApiKey(accountId: number, keyId: number): Promise<void> {
+  const { data } = await http.delete<ApiResponse<void>>(`/mail-accounts/${accountId}/api-keys/${keyId}`)
+  if (data.code !== 0) throw new ApiError(data.message || '撤销 API Key 失败')
+}
+
+// ============ 发信审批 ============
+export async function listSendApprovals(params: {
+  status?: SendApprovalStatus | 'ALL'
+  accountId?: number
+} = {}): Promise<SendApproval[]> {
+  const { data } = await http.get<ApiResponse<SendApproval[]>>('/send-approvals', {
+    params: {
+      status: params.status || undefined,
+      accountId: params.accountId
+    }
+  })
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取发信审批')
+  return data.data || []
+}
+
+export async function approveSendApproval(approvalId: number): Promise<SendApproval> {
+  const { data } = await http.post<ApiResponse<SendApproval>>(`/send-approvals/${approvalId}/approve`)
+  if (data.code !== 0) throw new ApiError(data.message || '批准发信失败')
+  return data.data
+}
+
+export async function rejectSendApproval(
+  approvalId: number,
+  payload: DecideSendApprovalPayload = {}
+): Promise<SendApproval> {
+  const { data } = await http.post<ApiResponse<SendApproval>>(`/send-approvals/${approvalId}/reject`, payload)
+  if (data.code !== 0) throw new ApiError(data.message || '拒绝发信失败')
+  return data.data
+}
+
+// ============ 原生邮箱 ============
+export async function listNativeMailboxes(): Promise<NativeMailbox[]> {
+  const { data } = await http.get<ApiResponse<NativeMailbox[]>>('/native-mailboxes')
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取原生邮箱')
+  return data.data || []
+}
+
+export async function createNativeMailbox(payload: CreateNativeMailboxPayload): Promise<NativeMailbox> {
+  const { data } = await http.post<ApiResponse<NativeMailbox>>('/native-mailboxes', payload, { timeout: 45000 })
+  if (data.code !== 0) throw new ApiError(data.message || '创建原生邮箱失败')
+  return data.data
+}
+
+export async function deleteNativeMailbox(
+  mailboxId: number | string,
+  confirmAddress: string
+): Promise<NativeMailboxDeleteResult> {
+  const { data } = await http.delete<ApiResponse<NativeMailboxDeleteResult>>(
+    `/native-mailboxes/${encodeURIComponent(String(mailboxId))}`,
+    { data: { confirmAddress }, timeout: 60000 }
+  )
+  if (data.code !== 0) throw new ApiError(data.message || '永久删除邮箱失败')
+  return data.data
 }
 
 // ============ 基础邮箱 & Workspace API ============

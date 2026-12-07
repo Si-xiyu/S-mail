@@ -63,16 +63,37 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 ## 邮箱账号与来源
 
-这里的邮箱账号指已连接的 Provider 账号。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。
+这里的邮箱账号指已连接的 Provider 账号。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。`QQ` 继续接受邮箱授权码并自动使用 QQ 预设服务器；`IMAP_SMTP` 用于任意服务器配置，连接前可以单独测试收信和发信。
 
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步及同步错误 |
-| `POST /mail-accounts` | 连接 `QQ` 或 `PROJECT`，提交 `provider`、`email`、`secret` |
+| `POST /mail-accounts` | 连接邮箱。`QQ`/`PROJECT` 保持原有 `provider`、`email`、`secret`；任意 IMAP/SMTP 使用 `provider=IMAP_SMTP` 并提交下面的服务器字段 |
+| `POST /mail-accounts/imap/test` | 使用与连接相同的字段测试 IMAP 登录、SMTP 登录和文件夹发现，不创建账号 |
 | `POST /mail-accounts/gmail/authorize` | 创建浏览器会话绑定的 OAuth 流程，返回跳转 URL |
 | `GET /mail-accounts/gmail/callback` | Google 回调，处理授权后进入邮箱工作台 |
-| `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号 |
+| `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号，返回 `imported` 等同步结果 |
 | `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据。Gmail 连接还会尝试远端撤销授权 |
+
+IMAP/SMTP 连接与测试共用以下可选字段，`preset=QQ` 时服务端使用 QQ 预设，`preset=CUSTOM` 时以前端提交的主机和端口为准：
+
+```json
+{
+  "provider": "IMAP_SMTP",
+  "email": "agent@example.com",
+  "secret": "auth-code",
+  "preset": "CUSTOM",
+  "displayName": "Agent",
+  "imapHost": "imap.example.com",
+  "imapPort": 993,
+  "imapSecurity": "SSL",
+  "smtpHost": "smtp.example.com",
+  "smtpPort": 465,
+  "smtpSecurity": "SSL"
+}
+```
+
+`POST /mail-accounts/imap/test` 返回 `ok`、`imapOk`、`imapMessage`、`smtpOk`、`smtpMessage`、解析后的主机端口和 `discoveredFolders`。连接失败时前端保留表单并展示服务端原因；连接成功后触发账号刷新和当前列表刷新。同步结果在账号行内展示导入数量或错误，账号对象可附带 `displayName`、`isNative`、`nativeMailboxId`。
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 

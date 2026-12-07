@@ -60,7 +60,8 @@ export interface Category {
 }
 
 // ============ Mail Accounts ============
-export type MailAccountProvider = 'GMAIL' | 'QQ' | 'PROJECT'
+export type MailAccountProvider = 'GMAIL' | 'QQ' | 'PROJECT' | 'IMAP_SMTP'
+export type ImapSecurity = 'SSL' | 'STARTTLS' | 'NONE'
 
 export interface MailAccount {
   id: number
@@ -69,12 +70,161 @@ export interface MailAccount {
   connected: boolean
   lastSyncedAt: string | null
   syncError: string | null
+  displayName?: string | null
+  isNative?: boolean
+  nativeMailboxId?: number | string | null
 }
 
 export interface ConnectMailAccountPayload {
   provider: Exclude<MailAccountProvider, 'GMAIL'>
   email: string
   secret: string
+  displayName?: string
+  preset?: 'QQ' | 'CUSTOM'
+  imapHost?: string
+  imapPort?: number
+  imapSecurity?: ImapSecurity
+  smtpHost?: string
+  smtpPort?: number
+  smtpSecurity?: ImapSecurity
+}
+
+export interface ImapSmtpTestPayload {
+  email: string
+  secret: string
+  preset?: 'QQ' | 'CUSTOM'
+  imapHost?: string
+  imapPort?: number
+  imapSecurity?: ImapSecurity
+  smtpHost?: string
+  smtpPort?: number
+  smtpSecurity?: ImapSecurity
+}
+
+export interface ImapSmtpTestResponse {
+  ok: boolean
+  imapOk: boolean
+  imapMessage: string
+  smtpOk: boolean
+  smtpMessage: string
+  resolvedPreset: string
+  imapHost: string
+  imapPort: number
+  smtpHost: string
+  smtpPort: number
+  discoveredFolders: string[]
+}
+
+export interface SyncMailAccountResponse {
+  imported: number
+  accountId?: number
+  syncStatus?: string
+  lastSyncedAt?: string
+  message?: string
+}
+
+// ============ API Keys ============
+export type SendPolicy = 'DISABLED' | 'APPROVAL' | 'ALLOWED'
+export type ApiKeyStatus = 'ACTIVE' | 'REVOKED'
+
+export interface MailApiKey {
+  id: number
+  accountId: number
+  name: string
+  keyPrefix: string
+  readEnabled: boolean
+  sendPolicy: SendPolicy
+  status: ApiKeyStatus
+  createdAt: string
+  lastUsedAt?: string | null
+  revokedAt?: string | null
+}
+
+export interface IssueMailApiKeyPayload {
+  name: string
+  readEnabled: boolean
+  sendPolicy: SendPolicy
+}
+
+export interface IssueMailApiKeyResponse {
+  key: MailApiKey
+  plaintextKey: string
+}
+
+// ============ Send Approvals ============
+export type SendApprovalStatus =
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'EXECUTING'
+  | 'SENT'
+  | 'FAILED'
+  | 'CANCELLED'
+
+export interface SendApprovalAttachment {
+  id: number
+  fileName: string
+  mimeType?: string
+  fileSize: number
+}
+
+export interface SendApproval {
+  id: number
+  status: SendApprovalStatus
+  accountId: number
+  accountEmail: string
+  apiKeyId?: number | null
+  apiKeyName?: string | null
+  to: string[]
+  cc?: string[]
+  bcc?: string[]
+  subject: string
+  contentText: string
+  contentHtml?: string | null
+  attachments: SendApprovalAttachment[]
+  requestedAt: string
+  decidedAt?: string | null
+  decidedByName?: string | null
+  rejectionReason?: string | null
+  executionStatus?: string | null
+  executionError?: string | null
+  resultMailId?: number | null
+}
+
+export interface DecideSendApprovalPayload {
+  reason?: string
+}
+
+// ============ Native Mailboxes ============
+export type NativeMailboxStatus = 'ACTIVE' | 'DELETING' | 'DELETED' | string
+
+export interface NativeMailbox {
+  id: number | string
+  accountId: number
+  address: string
+  localPart?: string
+  displayName?: string | null
+  domain?: string | null
+  status: NativeMailboxStatus
+  generation?: number
+  createdAt: string
+  deletedAt?: string | null
+}
+
+export interface CreateNativeMailboxPayload {
+  localPart: string
+  displayName?: string
+}
+
+export interface NativeMailboxDeleteResult {
+  id: number | string
+  address: string
+  status: 'DELETED'
+  alreadyDeleted: boolean
+  deletedAt: string
+  revokedKeyCount?: number
+  cancelledApprovalCount?: number
+  purgedMailCount?: number
 }
 
 interface MailAccountSource {
