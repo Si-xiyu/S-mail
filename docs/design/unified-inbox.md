@@ -33,9 +33,9 @@
 
 ### 自动化结果
 
-- `backend: mvn test`：56 项通过（`tests=56 failures=0 errors=0 skipped=0`）。其中原生邮箱客户端 6 项、生命周期集成 5 项；既有 Gmail/QQ/工作台/审批替身测试无回归。
-- `NativeServerClientTest`：令牌、201/202/200 校验、按地址 404、400 `ADDRESS_MISMATCH`、409 `MAILBOX_DELETING` 可重试、409 `ADDRESS_IN_USE` 不可重试、410、连接失败、幂等键、完整发信字段与附件 base64。
-- `NativeMailboxLifecycleTest`：创建/列表/重复冲突/跨用户隔离、错误确认地址不改状态、删除失败保持 `DELETING` 并撤销 Key/取消审批、重试成功、同址重建新 Core/Server ID 与旧 ID `410`、同步读取附件、本地已读不被同步重置、发信 `QUEUED→DELIVERED`、创建超时后用同一地址恢复。
+- `backend: mvn test`：62 项通过（`tests=62 failures=0 errors=0 skipped=0`）。其中原生邮箱客户端 7 项、生命周期集成 10 项；既有 Gmail/QQ/工作台/审批替身测试无回归。
+- `NativeServerClientTest`：令牌、201/202/200 校验、错误 2xx 与空响应体视为 `SERVER_PROTOCOL_ERROR`、按地址 404、400 `ADDRESS_MISMATCH`、409 `MAILBOX_DELETING` 可重试、409 `ADDRESS_IN_USE` 不可重试、410、连接失败、幂等键、完整发信字段与附件 base64。
+- `NativeMailboxLifecycleTest`：创建/列表/重复冲突/跨用户隔离、错误确认地址不改状态、删除失败保持 `DELETING` 并撤销 Key/取消审批、删除中断后重试仍隐藏条目并清理、逐表清理邮件/附件/分类/AI/待绑定附件并删除文件、同址重建新 Core/Server ID 与旧 ID `410`、同步读取附件、本地已读不被同步重置、跨页回填超过单轮上限、发信 `QUEUED→DELIVERED`、发信响应丢失后复用幂等键不重复 submission、创建响应丢失后用同一地址恢复。
 
 ### 真实 Server 本机回环联调
 
@@ -56,7 +56,7 @@
 ### MySQL 8 迁移结果
 
 - 新装：执行当前 `01_schema.sql` 后 `native_mailbox`、`native_submission` 存在，`uk_native_active_address` 与 `uk_native_submission_idem` 索引正确。
-- 旧库升级：用 `29a481d` 的旧 `01_schema.sql` 建库并写入 1 个邮箱连接（含 `enc:v1:` 凭据）、1 封邮件、1 条邮箱条目、1 条 Provider 映射、1 条附件记录；执行 `07_native_mail.sql` 后六项数据原样保留，原生表为空可写。
+- 旧库升级：用 `29a481d` 的旧 `01_schema.sql` 建库并写入 1 个邮箱连接（含 `enc:v1:` 凭据）、1 封邮件、1 条邮箱条目、1 条 Provider 映射、1 条附件记录；执行 `07_native_mail.sql` 后六项数据原样保留，`native_mailbox` 含 `purged_mails`，并在升级库上完成创建→入站→同步→删除→同址重建→发信全流程。
 - 该结果只证明本地 MySQL 8；目标数据库版本、备份恢复与生产附件目录仍需按部署文档复验。
 
 ### 本轮缺口

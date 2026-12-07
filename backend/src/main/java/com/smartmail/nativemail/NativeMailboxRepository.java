@@ -73,6 +73,13 @@ public class NativeMailboxRepository {
     public void markDeleting(long id) {
         jdbc.update("UPDATE native_mailbox SET status='DELETING', updated_at=CURRENT_TIMESTAMP " +
                 "WHERE id=? AND status<>'DELETED'", id);
+        // 让正在进行的 Provider 同步在提交事务时看到 revision 变化而放弃写入。
+        jdbc.update("UPDATE mail_account SET revision=revision+1 WHERE id=? AND provider='NATIVE'", id);
+    }
+
+    /** 在删除最终清理事务中锁定邮箱账号行，与同步的 FOR UPDATE 串行化。 */
+    public void lockAccount(long id) {
+        jdbc.query("SELECT id FROM mail_account WHERE id=? FOR UPDATE", (rs, row) -> rs.getLong(1), id);
     }
 
     public void markDeleted(long id, int purgedMails) {
@@ -133,6 +140,7 @@ public class NativeMailboxRepository {
             deleteIn("mail_category_assignment", "mail_id", chunk);
             deleteIn("mailbox_item", "mail_id", chunk);
             deleteIn("mail_attachment", "mail_id", chunk);
+            deleteIn("pending_attachment", "bound_mail_id", chunk);
             deleteIn("mail_recipient", "mail_id", chunk);
             deleteIn("mail_provider_message", "mail_id", chunk);
             deleteIn("mail_message", "id", chunk);

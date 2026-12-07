@@ -129,9 +129,11 @@ Content-Type: application/json
 }
 ```
 
-- 确认地址必须与本地邮箱地址完全一致（忽略首尾空白和大小写）；不一致返回 `400`，此时**不改变任何状态**。
-- 确认正确后先把本地邮箱置为 `DELETING`、隐藏邮箱条目、撤销全部 Key、取消待审批，再调用 Server。此后读取／发信立即失败关闭。
+- 确认地址必须与本地邮箱地址完全一致（忽略首尾空白和大小写）；不一致返回 `400`，此时**不改变任何状态**；已删除的墓碑行同样要求正确确认地址。
+- 确认正确后先做一次只读 Server 地址预检；地址漂移返回 `400` 且不关闭授权。随后把本地邮箱置为 `DELETING`、隐藏邮箱条目、取消未完成 submission、撤销全部 Key、取消待审批，再调用 Server。此后读取／发信立即失败关闭。
+- `DELETING`、隐藏条目、取消 submission 和关闭授权在每次重试都会幂等重跑，进程中断后不会跳过。
 - Server 返回 `200 DELETED` 且对旧 Server ID 的 `GET` 返回 `410` 后，Core 才清除邮件、附件、本地映射并标记 `DELETED`。Server 侧已不存在（`404/410`）时也继续本地清理，避免 `DELETING` 永久停留。
+- 最终清理会锁定 `mail_account` 行，与 Provider 同步事务串行化，并在锁内重新枚举邮件，避免删除期间同步写入残留；清理覆盖邮件、附件文件、邮箱条目、收件人、Provider 映射、分类、AI 结果、待绑定附件和 submission 状态。`native_submission` 保留为审计记录。
 - Server 返回 `503 DELETE_RETRY_REQUIRED`、`409 MAILBOX_DELETING`、网络超时或 `5xx` 时保留 `DELETING`，返回 `503`；用户再次调用同一接口即用同一 Server ID 重试。重复调用是安全的。
 - 已 `DELETED` 的旧 ID 再次删除：返回 `alreadyDeleted=true`，用于超时后的安全重试。
 - 删除开始后，即使 Server 已删除而同地址已重建为新邮箱，旧 ID 的删除、读取、Key 都只作用于旧身份。
@@ -250,7 +252,8 @@ await http.delete(`/native-mailboxes/${created.data.data.id}`, {
 
 ## 7. 验证边界
 
-- 本分支用进程内 HTTP 替身覆盖 Core→Server 的创建、按地址查询、读取、附件、发信、删除、201/202/200 状态校验、409 删除中重试和错误映射（`NativeServerClientTest` 6 项）。
-- 生命周期集成测试（`NativeMailboxLifecycleTest` 5 项）覆盖创建/列表/冲突、完整地址确认、删除失败重试与失败关闭、Key/审批兜底撤销、同址重建与旧 ID 410、同步读取附件、发信投递状态、创建超时后用同一请求恢复。
-- **尚未覆盖**：A03/A04 真实服务适配、审批附件清理、真实 MySQL 上的生命周期、真实 Server 回环与公网互投。真实 Server 回环联调在独立集成分支接入 `dev/server` 已验收提交后执行；证据写入[实施与验收记录](./unified-inbox.md)。
+- 本分支用进程内 HTTP 替身覆盖 Core→Server 的创建、按地址查询、读取、附件、发信、删除、201/202/200 状态校验、409 删除中重试和错误映射（`NativeServerClientTest` 7 项）。
+- 生命周期集成测试（`NativeMailboxLifecycleTest` 10 项）覆盖创建/列表/冲突、完整地址确认、删除失败重试与失败关闭、逐表清理与附件文件删除、Key/审批兜底撤销、同址重建与旧 ID 410、同步读取附件、发信与响应丢失后幂等复用、跨页回填、创建响应丢失后用同一请求恢复、删除中断后重试。
+- 真实 Server 回环与 MySQL 8 新旧库生命周期已执行，证据写入[实施与验收记录](./unified-inbox.md)。
+- **尚未覆盖**：A03/A04 真实服务适配与审批附件清理、公网域名/25 端口互投、真实 Gmail/QQ 账号。
 - 无真实项目域名、公网 25 端口和授权 Gmail／QQ 账号时，公网互投与真实 `550` 只能记录为待复验项，不用本机结果替代。

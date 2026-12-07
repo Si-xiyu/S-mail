@@ -57,7 +57,7 @@ export MYSQL_CMD='/opt/homebrew/opt/mysql/bin/mysql -uroot -N -B smartmail'
 python3 scripts/e2e/native_e2e.py
 ```
 
-脚本会注册测试用户、创建原生邮箱、真实 SMTP 投递、Core 同步读取附件、错误/正确确认删除、验证 Server `410` 与 SMTP `550`、同址重建、旧 ID `410`、经 Relay 发信并轮询 `DELIVERED`，最后输出 JSON 证据到 `/tmp/smail-e2e/evidence.json`。
+脚本会注册测试用户、创建原生邮箱、真实 SMTP 投递、Core 同步读取附件、错误/正确确认删除、验证 Server `410` 与 SMTP `550`、同址重建、旧 ID `410`、经 Relay 发信并轮询 `DELIVERED`，最后输出 JSON 证据到 `/tmp/smail-e2e/evidence.json`。删除 503 重试、进程中断和 Core 重启持久化在自动化测试与手工步骤中验证，脚本本身不注入删除失败。
 
 ## 重启持久化
 

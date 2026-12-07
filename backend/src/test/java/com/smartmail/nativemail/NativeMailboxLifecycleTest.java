@@ -34,7 +34,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:h2:mem:native-lifecycle;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "smartmail.attachment.storage-root=${java.io.tmpdir}/smartmail-native-lifecycle",
         "smartmail.provider-sync-delay-ms=3600000",
-        "smartmail.native.read-timeout-ms=3000"
+        "smartmail.native.read-timeout-ms=3000",
+        "smartmail.native.sync-page-size=2",
+        "smartmail.native.sync-max-pages=2"
 })
 @AutoConfigureMockMvc
 class NativeMailboxLifecycleTest {
@@ -96,6 +98,8 @@ class NativeMailboxLifecycleTest {
         SERVER.failEverySubmit(false);
         SERVER.failNextDeletes(0);
         SERVER.failNextCreates(0);
+        SERVER.failNextCreatesAfterCreating(0);
+        SERVER.failNextSubmitsAfterCreating(0);
     }
 
     @Test
@@ -144,6 +148,29 @@ class NativeMailboxLifecycleTest {
         long userId = userId();
         long id = create(token, "review-b", null).path("data").path("id").asLong();
         String address = "review-b@smail.test";
+        String serverId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, id);
+        var serverMessage = SERVER.addMessage(serverId, "alice@gmail.com", "Delete cleanup", RAW,
+                Map.of("att-del", "delete-file".getBytes(StandardCharsets.UTF_8)));
+        sync(token, id).andExpect(status().isOk());
+        long mailId = jdbc.queryForObject(
+                "SELECT mail_id FROM mail_provider_message WHERE account_id=? AND remote_key=?",
+                Long.class, id, serverMessage.id());
+        long itemId = jdbc.queryForObject("SELECT id FROM mailbox_item WHERE mail_id=?", Long.class, mailId);
+        String attachmentPath = jdbc.queryForObject(
+                "SELECT storage_path FROM mail_attachment WHERE mail_id=?", String.class, mailId);
+        jdbc.update("INSERT INTO mail_category(user_id,name,color,sort_order) VALUES(?, '清理测试', '#000000', 9)",
+                userId);
+        long categoryId = jdbc.queryForObject("SELECT id FROM mail_category WHERE user_id=? AND name='清理测试'",
+                Long.class, userId);
+        jdbc.update("INSERT INTO mail_category_assignment(user_id, category_id, mail_id, assignment_source) " +
+                "VALUES(?, ?, ?, 'AI')", userId, categoryId, mailId);
+        jdbc.update("INSERT INTO mail_ai_result(mail_id, user_id, result_type, result_json, status) " +
+                "VALUES(?, ?, 'ANALYSIS', '{}', 'SUCCEEDED')", mailId, userId);
+        jdbc.update("INSERT INTO pending_attachment(uploader_id, original_name, storage_path, status, bound_mail_id) " +
+                "VALUES(?, 'legacy.txt', ?, 'BOUND', ?)", userId, attachmentPath, mailId);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_analysis_task WHERE mail_id=?", Long.class, mailId))
+                .isGreaterThanOrEqualTo(0);
         jdbc.update("INSERT INTO agent_api_key(user_id, mailbox_type, mailbox_id, status) " +
                 "VALUES(?, 'ACCOUNT', ?, 'ACTIVE')", userId, id);
         jdbc.update("INSERT INTO agent_send_request(request_id, user_id, mailbox_id, status) " +
@@ -161,6 +188,12 @@ class NativeMailboxLifecycleTest {
         assertThat(jdbc.queryForObject("SELECT status FROM agent_send_request WHERE mailbox_id=?", String.class, id))
                 .isEqualTo("CANCELLED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_account WHERE id=?", Long.class, id)).isEqualTo(1);
+        // 删除失败关闭期间，已缓存邮件立即不可读，附件也不可下载。
+        http.perform(get("/api/v1/mails/" + mailId).header("Authorization", token))
+                .andExpect(status().isNotFound());
+        long attachmentId = jdbc.queryForObject("SELECT id FROM mail_attachment WHERE mail_id=?", Long.class, mailId);
+        assertThat(http.perform(get("/api/v1/attachments/" + attachmentId + "/download")
+                .header("Authorization", token)).andReturn().getResponse().getStatus()).isIn(403, 404);
 
         // 删除未完成期间，旧邮箱不能发信或读取。
         http.perform(post("/api/v1/mails").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
@@ -184,10 +217,27 @@ class NativeMailboxLifecycleTest {
                 .isEqualTo("DELETED");
         assertThat(jdbc.queryForObject("SELECT status FROM agent_api_key WHERE mailbox_id=?", String.class, id))
                 .isEqualTo("REVOKED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_message WHERE id=?", Long.class, mailId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE id=?", Long.class, itemId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_attachment WHERE mail_id=?", Long.class, mailId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
+                Long.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_recipient WHERE mail_id=?", Long.class, mailId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_category_assignment WHERE mail_id=?",
+                Long.class, mailId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_ai_result WHERE mail_id=?", Long.class, mailId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_analysis_task WHERE mail_id=?", Long.class, mailId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pending_attachment WHERE bound_mail_id=?",
+                Long.class, mailId)).isZero();
+        assertThat(java.nio.file.Files.exists(java.nio.file.Path.of(attachmentPath))).isFalse();
 
         http.perform(get("/api/v1/native-mailboxes/" + id).header("Authorization", token))
                 .andExpect(status().isGone());
 
+        http.perform(delete("/api/v1/native-mailboxes/" + id).header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmAddress\":\"wrong@smail.test\"}"))
+                .andExpect(status().isBadRequest());
         http.perform(delete("/api/v1/native-mailboxes/" + id).header("Authorization", token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"confirmAddress\":\"" + address + "\"}"))
@@ -335,6 +385,106 @@ class NativeMailboxLifecycleTest {
         assertThat(resumed.path("data").path("status").asText()).isEqualTo("ACTIVE");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_account WHERE email='review-e@smail.test'",
                 Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void syncBackfillsAllPagesAndContinuesAfterMaxPages() throws Exception {
+        String token = login();
+        long id = create(token, "review-pages", null).path("data").path("id").asLong();
+        String serverId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, id);
+        for (int index = 1; index <= 5; index++) {
+            SERVER.addMessage(serverId, "alice@gmail.com", "Page " + index,
+                    RAW.replace("Hello native", "Page " + index), Map.of());
+        }
+        sync(token, id).andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(4));
+        sync(token, id).andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
+        sync(token, id).andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
+                Long.class, id)).isEqualTo(5);
+    }
+
+    @Test
+    void serverCreatedButResponseLostResumesWithoutDuplicate() throws Exception {
+        String token = login();
+        SERVER.failNextCreatesAfterCreating(1);
+        http.perform(post("/api/v1/native-mailboxes").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("localPart", "review-lost"))))
+                .andExpect(status().isServiceUnavailable());
+        long pending = jdbc.queryForObject(
+                "SELECT id FROM native_mailbox WHERE address='review-lost@smail.test' AND status='PENDING'", Long.class);
+        var resumed = create(token, "review-lost", null);
+        assertThat(resumed.path("data").path("id").asLong()).isEqualTo(pending);
+        assertThat(resumed.path("data").path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM native_mailbox WHERE address='review-lost@smail.test'",
+                Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void freshCreateConflictDoesNotAdoptServerMailboxWithoutLocalOwnerRecord() throws Exception {
+        String token = login();
+        SERVER.addMailbox("cross-user@smail.test", "Existing");
+        http.perform(post("/api/v1/native-mailboxes").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("localPart", "cross-user"))))
+                .andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_mailbox WHERE address='cross-user@smail.test'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_account WHERE email='cross-user@smail.test'", Long.class)).isZero();
+    }
+
+    @Test
+    void sendResponseLossReusesIdempotencyKeyAndDoesNotDuplicateSubmission() throws Exception {
+        String token = login();
+        long id = create(token, "review-idem", null).path("data").path("id").asLong();
+        String serverId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, id);
+        SERVER.failNextSubmitsAfterCreating(1);
+        var body = json.writeValueAsString(Map.of("accountId", id, "to", java.util.List.of("bob@gmail.com"),
+                "subject", "Idempotent send", "contentText", "same body"));
+        http.perform(post("/api/v1/mails").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isServiceUnavailable());
+        http.perform(post("/api/v1/mails").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk());
+        assertThat(SERVER.submissionCount(serverId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM native_submission WHERE mailbox_id=? AND status<>'FAILED'",
+                Long.class, id)).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void serverDeletingDuringSendReturnsRetryableNotGenericSuccess() throws Exception {
+        String token = login();
+        long id = create(token, "review-gone", null).path("data").path("id").asLong();
+        String serverId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, id);
+        SERVER.markDeleting(serverId);
+        http.perform(post("/api/v1/mails").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("accountId", id,
+                                "to", java.util.List.of("bob@gmail.com"), "subject", "gone", "contentText", "gone"))))
+                .andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void retryAfterInterruptedDeletingStillHidesItemsAndCleansUp() throws Exception {
+        String token = login();
+        long id = create(token, "review-interrupted", null).path("data").path("id").asLong();
+        String serverId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, id);
+        SERVER.addMessage(serverId, "alice@gmail.com", "Interrupted", RAW, Map.of());
+        sync(token, id).andExpect(status().isOk());
+        long mailId = jdbc.queryForObject("SELECT mail_id FROM mail_provider_message WHERE account_id=?",
+                Long.class, id);
+        // 模拟进程在 markDeleting 之后、hideItems 之前退出。
+        jdbc.update("UPDATE native_mailbox SET status='DELETING' WHERE id=?", id);
+        jdbc.update("UPDATE mailbox_item SET deleted_flag=FALSE WHERE mail_id=?", mailId);
+        var deleted = deleteMailbox(token, id, "review-interrupted@smail.test").andExpect(status().isOk()).andReturn();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=?", Long.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_message WHERE id=?", Long.class, mailId)).isZero();
+        assertThat(SERVER.deleted(serverId)).isTrue();
     }
 
     // ------------------------------------------------------------------ helpers

@@ -176,6 +176,22 @@ class NativeServerClientTest {
     }
 
     @Test
+    void rejectsWrongSuccessStatusOrEmptyBodyAsProtocolError() {
+        stub.forceCreateStatus(200);
+        assertThatThrownBy(() -> client.createMailbox("protocol", null))
+                .isInstanceOfSatisfying(NativeServerException.class, ex -> {
+                    assertThat(ex.getStatus()).isZero();
+                    assertThat(ex.getCode()).isEqualTo("SERVER_PROTOCOL_ERROR");
+                    assertThat(ex.isRetryable()).isFalse();
+                });
+        stub.forceCreateStatus(null);
+        stub.forceEmptyCreateBody(true);
+        assertThatThrownBy(() -> client.createMailbox("protocol-empty", null))
+                .isInstanceOfSatisfying(NativeServerException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("SERVER_PROTOCOL_ERROR"));
+    }
+
+    @Test
     void refusesToCallServerWhenConfigurationIsMissing() {
         var properties = new NativeServerProperties();
         var unconfigured = new NativeServerClient(properties, new ObjectMapper());

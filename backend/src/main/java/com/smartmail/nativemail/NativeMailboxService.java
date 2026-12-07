@@ -77,12 +77,14 @@ public class NativeMailboxService {
         var inUse = mailboxes.findByActiveAddress(address);
         long accountId;
         NativeMailboxRepository.Row row;
+        boolean resumed = false;
         if (inUse.isPresent()) {
             var existing = inUse.get();
             if (existing.userId() == user && "PENDING".equals(existing.status())) {
                 // 上一次创建超时或中断：复用同一本地占位行，按地址查询后接管已创建的 Server 邮箱。
                 accountId = existing.id();
                 row = existing;
+                resumed = true;
             } else {
                 throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
             }
@@ -108,7 +110,7 @@ public class NativeMailboxService {
         try {
             created = client.createMailbox(local, display);
         } catch (NativeServerException ex) {
-            return handleCreateFailure(row, local, display, address, ex);
+            return handleCreateFailure(row, local, display, address, ex, resumed);
         }
         if (created == null || created.id() == null || created.address() == null
                 || !address.equalsIgnoreCase(created.address())) {
@@ -127,7 +129,7 @@ public class NativeMailboxService {
     }
 
     private MailboxView handleCreateFailure(NativeMailboxRepository.Row row, String local, String display,
-                                            String address, NativeServerException ex) {
+                                            String address, NativeServerException ex, boolean resumed) {
         if (ex.hasStatus(400)) {
             mailboxes.deletePendingRow(row.id());
             throw new BusinessException(400, "地址前缀不合法或为保留地址，请更换");
@@ -138,7 +140,12 @@ public class NativeMailboxService {
             throw new BusinessException(503, "原生邮箱服务认证失败，请联系管理员");
         }
         if (ex.hasStatus(409)) {
-            // 创建不是幂等的：冲突时先按地址查询，已存在则接管本次 PENDING 行，避免重复创建。
+            // 只有“复用上次遗留 PENDING 行”的请求才允许按地址接管；全新请求遇到 409
+            // 说明地址已被其他身份占用，不能借 Server 无法返回 owner 的查询接管。
+            if (!resumed) {
+                mailboxes.deletePendingRow(row.id());
+                throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
+            }
             NativeServerClient.Mailbox existing;
             try {
                 existing = client.findMailboxByAddress(address);
@@ -163,22 +170,24 @@ public class NativeMailboxService {
     public DeleteView delete(long id, String confirmAddress) {
         long user = UserContext.requireUserId();
         var row = requireOwned(id);
-        if (row.deleted()) {
-            return DeleteView.from(row, true);
-        }
         if (confirmAddress == null || confirmAddress.isBlank()) {
             throw new BusinessException(400, "请输入完整邮箱地址以确认删除");
         }
         if (!row.address().equalsIgnoreCase(confirmAddress.trim())) {
             throw new BusinessException(400, "确认地址与邮箱地址不一致，邮箱未删除");
         }
-
-        // 1. 先落盘 DELETING，之后即使授权钩子或 Server 调用失败也保持失败关闭。
-        if (!row.deleting()) {
-            mailboxes.markDeleting(id);
-            mailboxes.hideItems(id);
-            submissions.cancelForMailbox(id);
+        if (row.deleted()) {
+            return DeleteView.from(row, true);
         }
+
+        // 0. 只读预检 Server 侧地址，发现漂移时在关闭授权前返回 400，保持本地状态不变。
+        preflightServerAddress(row);
+
+        // 1. 每次都幂等执行：标记 DELETING、隐藏条目、取消未完成 submission。
+        //    即使上次在 hideItems/cancel 前中断，重试也会重新执行，保持失败关闭。
+        mailboxes.markDeleting(id);
+        mailboxes.hideItems(id);
+        submissions.cancelForMailbox(id);
 
         // 2. 撤销 Key、取消待审批（幂等；失败则保留 DELETING 等待重试）。
         try {
@@ -208,26 +217,28 @@ public class NativeMailboxService {
         }
 
         if (serverId != null) {
-            deleteOnServer(serverId, row.address(), confirmAddress.trim());
+            deleteOnServer(serverId, confirmAddress.trim());
             verifyDeletedOnServer(serverId);
         }
 
-        // 4. 清理本地邮件与附件。先删文件再删数据库行，文件失败时保留记录以便重试。
-        List<Long> mailIds = mailboxes.listMailIds(id);
-        for (String stored : mailboxes.listAttachmentPaths(mailIds)) {
-            try {
-                Files.deleteIfExists(Path.of(stored));
-            } catch (IOException ex) {
-                log.warn("原生邮箱 {} 的附件文件删除失败: {}", id, stored, ex);
-                throw new BusinessException(503, "附件清理未完成，请重试删除");
-            }
-        }
+        // 4. 锁定账号行后重新枚举并清理，避免与正在提交的同步事务交错。
         try {
             transactions.executeWithoutResult(status -> {
+                mailboxes.lockAccount(id);
+                List<Long> mailIds = mailboxes.listMailIds(id);
+                for (String stored : mailboxes.listAttachmentPaths(mailIds)) {
+                    try {
+                        Files.deleteIfExists(Path.of(stored));
+                    } catch (IOException ex) {
+                        throw new BusinessException(503, "附件清理未完成，请重试删除");
+                    }
+                }
                 mailboxes.deleteMailData(id, mailIds);
                 mailboxes.markDeleted(id, mailIds.size());
                 mailboxes.deleteAccountAndRow(id);
             });
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             log.error("原生邮箱 {} 的本地清理失败，保留 DELETING 等待重试", id, ex);
             throw new BusinessException(503, "本地清理未完成，请重试删除");
@@ -235,7 +246,22 @@ public class NativeMailboxService {
         return DeleteView.from(mailboxes.findById(id).orElseThrow(), false);
     }
 
-    private void deleteOnServer(String serverId, String address, String confirmAddress) {
+    /** Server 地址与本地不一致时提前失败；404/410/409 交给删除流程处理。 */
+    private void preflightServerAddress(NativeMailboxRepository.Row row) {
+        if (row.serverMailboxId() == null || !properties.isConfigured()) return;
+        try {
+            var server = client.getMailbox(row.serverMailboxId());
+            if (server != null && !"DELETED".equals(server.status())
+                    && !row.address().equalsIgnoreCase(server.address())) {
+                throw new BusinessException(400, "服务端邮箱地址与本地记录不一致，请重新输入或联系管理员");
+            }
+        } catch (NativeServerException ex) {
+            if (ex.hasStatus(404) || ex.hasStatus(410) || ex.hasStatus(409)) return;
+            throw new BusinessException(503, "无法确认服务端邮箱状态，删除未开始，请重试");
+        }
+    }
+
+    private void deleteOnServer(String serverId, String confirmAddress) {
         try {
             var result = client.deleteMailbox(serverId, confirmAddress);
             if (result == null || !"DELETED".equals(result.status())) {

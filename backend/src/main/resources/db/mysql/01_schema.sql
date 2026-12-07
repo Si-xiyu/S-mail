@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS mail_provider_message (
     INDEX idx_provider_thread (account_id, thread_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 原生邮箱 Core 侧身份与发信 submission 映射。详见 04_native_mail.sql。
+-- 原生邮箱 Core 侧身份与发信 submission 映射。详见 07_native_mail.sql。
 CREATE TABLE IF NOT EXISTS native_mailbox (
     id BIGINT NOT NULL PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -220,6 +220,8 @@ CREATE TABLE IF NOT EXISTS native_submission (
     idempotency_key VARCHAR(64) NOT NULL,
     server_submission_id VARCHAR(64) NULL,
     rfc_message_id VARCHAR(512) NULL,
+    payload_hash VARCHAR(64) NULL,
+    subject VARCHAR(255) NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'QUEUED',
     recipients TEXT NULL,
     recipient_results TEXT NULL,

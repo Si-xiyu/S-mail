@@ -1,7 +1,5 @@
 package com.smartmail.nativemail;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -20,8 +18,6 @@ import java.util.Locale;
 @Component
 @Order(100)
 public class JdbcKeyApprovalHook implements MailboxAuthorityHook {
-    private static final Logger log = LoggerFactory.getLogger(JdbcKeyApprovalHook.class);
-
     private final JdbcTemplate jdbc;
 
     JdbcKeyApprovalHook(JdbcTemplate jdbc) {
@@ -55,22 +51,19 @@ public class JdbcKeyApprovalHook implements MailboxAuthorityHook {
 
     private void discardPending(List<Long> pendingIds, long userId) {
         for (Long pendingId : pendingIds) {
-            try {
-                var rows = jdbc.query("SELECT storage_path FROM pending_attachment " +
-                        "WHERE id=? AND uploader_id=? AND status='UPLOADED'",
-                        (rs, row) -> rs.getString(1), pendingId, userId);
-                for (String stored : rows) {
-                    try {
-                        Files.deleteIfExists(Path.of(stored));
-                    } catch (Exception ex) {
-                        log.warn("审批待绑定附件文件删除失败: {}", stored, ex);
-                    }
+            var rows = jdbc.query("SELECT storage_path FROM pending_attachment " +
+                    "WHERE id=? AND uploader_id=? AND status='UPLOADED'",
+                    (rs, row) -> rs.getString(1), pendingId, userId);
+            for (String stored : rows) {
+                try {
+                    Files.deleteIfExists(Path.of(stored));
+                } catch (java.io.IOException ex) {
+                    // 清理失败时让删除保持 DELETING，重试会再次处理同一待绑定附件。
+                    throw new IllegalStateException("审批待绑定附件文件删除失败: " + stored, ex);
                 }
-                jdbc.update("DELETE FROM pending_attachment WHERE id=? AND uploader_id=? AND status='UPLOADED'",
-                        pendingId, userId);
-            } catch (RuntimeException ex) {
-                log.warn("审批待绑定附件清理失败: {}", pendingId, ex);
             }
+            jdbc.update("DELETE FROM pending_attachment WHERE id=? AND uploader_id=? AND status='UPLOADED'",
+                    pendingId, userId);
         }
     }
 

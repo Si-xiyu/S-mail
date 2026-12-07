@@ -29,12 +29,27 @@ public class NativeSubmissionRepository {
         this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    public String createIntent(long mailboxId) {
+    public String createIntent(long mailboxId, String payloadHash, String subject) {
         String key = UUID.randomUUID().toString();
         requiresNew.executeWithoutResult(status -> jdbc.update(
-                "INSERT INTO native_submission(mailbox_id, idempotency_key, status) VALUES(?, ?, 'QUEUED')",
-                mailboxId, key));
+                "INSERT INTO native_submission(mailbox_id, idempotency_key, payload_hash, subject, status) " +
+                        "VALUES(?, ?, ?, ?, 'QUEUED')", mailboxId, key, payloadHash, cap(subject, 255)));
         return key;
+    }
+
+    /**
+     * 超时或进程中断后，同一邮箱、同一内容在 30 分钟内复用原 Idempotency-Key，避免重复提交。
+     * 已绑定本地邮件的记录不复用，防止把新邮件绑到旧 submission。
+     */
+    public Optional<Row> findReusable(long mailboxId, String payloadHash) {
+        if (payloadHash == null) return Optional.empty();
+        var cutoff = LocalDateTime.now().minusMinutes(30);
+        return jdbc.query("SELECT * FROM native_submission WHERE mailbox_id=? AND payload_hash=? " +
+                        "AND mail_id IS NULL AND status IN ('QUEUED','UNKNOWN') " +
+                        "ORDER BY id DESC LIMIT 10",
+                (rs, row) -> map(rs), mailboxId, payloadHash).stream()
+                .filter(row -> row.submittedAt() == null || row.submittedAt().isAfter(cutoff))
+                .findFirst();
     }
 
     public void markSubmitted(long mailboxId, String key, NativeServerClient.Submission submission) {
@@ -106,9 +121,10 @@ public class NativeSubmissionRepository {
     private Row map(java.sql.ResultSet rs) throws java.sql.SQLException {
         Timestamp submitted = rs.getTimestamp("submitted_at");
         Timestamp updated = rs.getTimestamp("updated_at");
-        return new Row(rs.getLong("id"), rs.getLong("mailbox_id"), (Long) rs.getObject("mail_id", Long.class),
+        return new Row(rs.getLong("id"), rs.getLong("mailbox_id"), rs.getObject("mail_id", Long.class),
                 rs.getString("idempotency_key"), rs.getString("server_submission_id"),
-                rs.getString("rfc_message_id"), rs.getString("status"), rs.getString("recipients"),
+                rs.getString("rfc_message_id"), rs.getString("payload_hash"), rs.getString("subject"),
+                rs.getString("status"), rs.getString("recipients"),
                 rs.getString("recipient_results"), rs.getString("last_error"),
                 submitted == null ? null : submitted.toLocalDateTime(),
                 updated == null ? null : updated.toLocalDateTime());
@@ -119,8 +135,8 @@ public class NativeSubmissionRepository {
     }
 
     public record Row(long id, long mailboxId, Long mailId, String idempotencyKey,
-                      String serverSubmissionId, String rfcMessageId, String status, String recipients,
-                      String recipientResults, String lastError, LocalDateTime submittedAt,
-                      LocalDateTime updatedAt) {
+                      String serverSubmissionId, String rfcMessageId, String payloadHash, String subject,
+                      String status, String recipients, String recipientResults, String lastError,
+                      LocalDateTime submittedAt, LocalDateTime updatedAt) {
     }
 }

@@ -37,9 +37,13 @@ public class NativeServerStub implements AutoCloseable {
     private final AtomicInteger generation = new AtomicInteger();
     private final AtomicInteger deleteFailures = new AtomicInteger();
     private final AtomicInteger createFailures = new AtomicInteger();
+    private final AtomicInteger createFailuresAfterCreating = new AtomicInteger();
+    private final AtomicInteger submitFailuresAfterCreating = new AtomicInteger();
     private volatile boolean failEveryDelete;
     private volatile boolean failEveryCreate;
     private volatile boolean failEverySubmit;
+    private volatile Integer createStatusOverride;
+    private volatile boolean emptyCreateBody;
     private volatile String lastIdempotencyKey;
     private volatile String lastConfirmAddress;
     private volatile JsonNode lastSubmitRequest;
@@ -113,12 +117,34 @@ public class NativeServerStub implements AutoCloseable {
         createFailures.set(count);
     }
 
+    /** 先真实创建邮箱，再返回 503，模拟“Server 已创建但响应丢失”。 */
+    public void failNextCreatesAfterCreating(int count) {
+        createFailuresAfterCreating.set(count);
+    }
+
+    /** 先真实创建 submission，再返回 503，模拟“Server 已接收但响应丢失”。 */
+    public void failNextSubmitsAfterCreating(int count) {
+        submitFailuresAfterCreating.set(count);
+    }
+
+    public int submissionCount(String mailboxId) {
+        return (int) submissions.values().stream().filter(item -> mailboxId.equals(item.mailboxId())).count();
+    }
+
     public void failEveryCreate(boolean value) {
         failEveryCreate = value;
     }
 
     public void failEverySubmit(boolean value) {
         failEverySubmit = value;
+    }
+
+    public void forceCreateStatus(Integer status) {
+        createStatusOverride = status;
+    }
+
+    public void forceEmptyCreateBody(boolean value) {
+        emptyCreateBody = value;
     }
 
     public String lastIdempotencyKey() {
@@ -216,6 +242,19 @@ public class NativeServerStub implements AutoCloseable {
             return;
         }
         Mailbox created = addMailbox(address, body.path("displayName").asText(null));
+        if (createFailuresAfterCreating.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
+            error(exchange, 503, "UNAVAILABLE", "create response lost");
+            return;
+        }
+        if (emptyCreateBody) {
+            exchange.sendResponseHeaders(201, -1);
+            exchange.close();
+            return;
+        }
+        if (createStatusOverride != null) {
+            respond(exchange, createStatusOverride, created);
+            return;
+        }
         respond(exchange, 201, created);
     }
 
@@ -370,6 +409,10 @@ public class NativeServerStub implements AutoCloseable {
                 Instant.now().toString(), null);
         submissions.put(id, submission);
         if (key != null) idempotency.put(idempotencyIndex, id);
+        if (submitFailuresAfterCreating.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
+            error(exchange, 503, "UNAVAILABLE", "submit response lost");
+            return;
+        }
         respond(exchange, 202, submission);
     }
 
@@ -399,6 +442,10 @@ public class NativeServerStub implements AutoCloseable {
         }
         if ("DELETED".equals(mailbox.status())) {
             error(exchange, 410, "MAILBOX_DELETED", "mailbox has been permanently deleted");
+            return null;
+        }
+        if ("DELETING".equals(mailbox.status())) {
+            error(exchange, 409, "MAILBOX_DELETING", "deletion in progress, retry");
             return null;
         }
         return mailbox;

@@ -42,7 +42,9 @@ class AccountRepository {
     }
 
     List<MailProvider.Account> due() {
-        return accounts("WHERE (credential IS NOT NULL OR provider = 'NATIVE') " +
+        // 原生邮箱只在 ACTIVE 时参与定时同步；PENDING/DELETING 由用户操作或删除流程处理。
+        return accounts("WHERE credential IS NOT NULL OR (provider = 'NATIVE' AND EXISTS (" +
+                "SELECT 1 FROM native_mailbox n WHERE n.id = mail_account.id AND n.status = 'ACTIVE')) " +
                 "ORDER BY last_attempt_at ASC, id LIMIT 20");
     }
 

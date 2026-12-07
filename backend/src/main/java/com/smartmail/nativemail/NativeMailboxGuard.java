@@ -42,8 +42,11 @@ public class NativeMailboxGuard {
         if (nativeRow.deleted()) {
             throw new BusinessException(410, "原生邮箱已永久删除");
         }
+        if ("PENDING".equals(nativeRow.status())) {
+            throw new BusinessException(409, "原生邮箱正在创建中，暂不可操作");
+        }
         if (!nativeRow.active()) {
-            throw new BusinessException(409, "原生邮箱正在删除，暂不可" + "操作");
+            throw new BusinessException(409, "原生邮箱正在删除，暂不可操作");
         }
         return Optional.of(nativeRow);
     }
@@ -53,6 +56,9 @@ public class NativeMailboxGuard {
         if (nativeRow == null) return null;
         if (nativeRow.deleted()) {
             throw new BusinessException(410, "原生邮箱已永久删除，无法" + action);
+        }
+        if ("PENDING".equals(nativeRow.status())) {
+            throw new BusinessException(409, "原生邮箱正在创建中，无法" + action);
         }
         if (!nativeRow.active()) {
             throw new BusinessException(409, "原生邮箱正在删除，无法" + action);

@@ -127,7 +127,7 @@ public class NativeServerClient {
                 .uri("/internal/v1/native/mailboxes/{id}/messages/{message}/raw", serverMailboxId, messageId)
                 .header(TOKEN_HEADER, properties.getToken())
                 .retrieve().toEntity(byte[].class));
-        return require(entity, 200, "读取邮件原文");
+        return limit(require(entity, 200, "读取邮件原文"), "邮件原文");
     }
 
     public byte[] downloadAttachment(String serverMailboxId, String messageId, String attachmentId) {
@@ -137,7 +137,7 @@ public class NativeServerClient {
                         serverMailboxId, messageId, attachmentId)
                 .header(TOKEN_HEADER, properties.getToken())
                 .retrieve().toEntity(byte[].class));
-        return require(entity, 200, "读取附件");
+        return limit(require(entity, 200, "读取附件"), "附件");
     }
 
     // ------------------------------------------------------------------ submissions
@@ -214,6 +214,14 @@ public class NativeServerClient {
             throw protocol(operation + "：服务端返回空响应体");
         }
         return entity.getBody();
+    }
+
+    private byte[] limit(byte[] body, String what) {
+        if (body.length > properties.getMaxRawBytes()) {
+            throw new NativeServerException(413, "MESSAGE_TOO_LARGE",
+                    what + "超过配置上限 " + properties.getMaxRawBytes() + " 字节", false);
+        }
+        return body;
     }
 
     private NativeServerException protocol(String message) {

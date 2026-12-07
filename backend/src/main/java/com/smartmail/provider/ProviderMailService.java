@@ -173,6 +173,8 @@ public class ProviderMailService {
                 return changed;
             });
             return count == null ? 0 : count;
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (Exception ex) {
             String reason = "邮箱同步失败，请检查授权或服务连通性后重试";
             tx.executeWithoutResult(status -> {
@@ -398,6 +400,8 @@ public class ProviderMailService {
             accounts.bumpRevision(account.id());
             return new MailSendResponse(message.getId(), message.getMessageNo(), List.of(), List.of(),
                     Arrays.stream(outgoing.getAllRecipients()).map(MimeContent::address).toList());
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new BusinessException(400, "邮件提交失败或结果未知，请先检查发件箱再重试");
         }

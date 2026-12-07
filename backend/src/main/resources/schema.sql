@@ -227,6 +227,8 @@ CREATE TABLE native_submission (
     idempotency_key VARCHAR(64) NOT NULL,
     server_submission_id VARCHAR(64),
     rfc_message_id VARCHAR(512),
+    payload_hash VARCHAR(64),
+    subject VARCHAR(255),
     status VARCHAR(16) NOT NULL DEFAULT 'QUEUED',
     recipients TEXT,
     recipient_results TEXT,

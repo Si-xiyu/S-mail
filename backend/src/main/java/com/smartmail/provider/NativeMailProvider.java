@@ -1,5 +1,6 @@
 package com.smartmail.provider;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.nativemail.NativeMailboxRepository;
 import com.smartmail.nativemail.NativeMailboxService;
@@ -37,6 +38,7 @@ import java.util.Set;
  */
 @Component
 class NativeMailProvider implements MailProvider {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(NativeMailProvider.class);
     private static final long MAX_SEND_ATTACHMENT = 25L * 1024 * 1024;
 
     private final NativeMailboxService nativeMailboxes;
@@ -44,15 +46,17 @@ class NativeMailProvider implements MailProvider {
     private final NativeServerProperties properties;
     private final NativeSubmissionRepository submissions;
     private final ProviderMessageRepository links;
+    private final ObjectMapper json;
 
     NativeMailProvider(NativeMailboxService nativeMailboxes, NativeServerClient client,
                        NativeServerProperties properties, NativeSubmissionRepository submissions,
-                       ProviderMessageRepository links) {
+                       ProviderMessageRepository links, ObjectMapper json) {
         this.nativeMailboxes = nativeMailboxes;
         this.client = client;
         this.properties = properties;
         this.submissions = submissions;
         this.links = links;
+        this.json = json;
     }
 
     @Override
@@ -70,9 +74,17 @@ class NativeMailProvider implements MailProvider {
         Set<String> cached = new LinkedHashSet<>(links.allCachedKeys(account.id()));
         List<Change> changes = new ArrayList<>();
         int pageSize = properties.getSyncPageSize();
+        SyncCursor cursor = SyncCursor.parse(account.cursor());
+        int offset = cursor.offset();
+        boolean caughtUp = cursor.caughtUp();
+        boolean advanced = false;
         for (int page = 0; page < properties.getSyncMaxPages(); page++) {
-            NativeServerClient.MessagePage result = client.listMessages(serverId, pageSize, page * pageSize);
-            if (result == null || result.items() == null || result.items().isEmpty()) break;
+            NativeServerClient.MessagePage result = client.listMessages(serverId, pageSize, offset);
+            if (result == null || result.items() == null || result.items().isEmpty()) {
+                caughtUp = true;
+                offset = 0;
+                break;
+            }
             boolean fresh = false;
             for (NativeServerClient.MessageSummary summary : result.items()) {
                 if (cached.contains(summary.id())) continue;
@@ -82,11 +94,24 @@ class NativeMailProvider implements MailProvider {
                 changes.add(new Change(summary.id(), null, "INBOX", false, false,
                         instant(summary.receivedAt()), raw, false));
             }
-            // 列表按 receivedAt 降序；整页都已缓存说明更旧的也已经同步过。
-            if (!fresh || result.items().size() < pageSize) break;
-            if (result.total() > 0 && (long) (page + 1) * pageSize >= result.total()) break;
+            advanced = true;
+            offset += result.items().size();
+            if (result.items().size() < pageSize
+                    || (result.total() > 0 && offset >= result.total())) {
+                caughtUp = true;
+                offset = 0;
+                break;
+            }
+            // 已完整同步过一轮且当前页全是缓存，说明顶部没有新邮件，可以停止本轮扫描。
+            if (caughtUp && !fresh) {
+                offset = 0;
+                break;
+            }
         }
-        return new Batch(null, changes);
+        if (!advanced) {
+            offset = 0;
+        }
+        return new Batch((caughtUp ? "1:" : "0:") + offset, changes);
     }
 
     private byte[] rawMessage(String serverId, NativeServerClient.MessageSummary summary) {
@@ -97,6 +122,7 @@ class NativeMailProvider implements MailProvider {
             return synthesizedMessage(serverId, summary.id());
         } catch (NativeServerException ex) {
             if (ex.hasStatus(404) || ex.hasStatus(410)) return null;
+            if (ex.hasStatus(413)) return synthesizedMessage(serverId, summary.id());
             throw ex;
         }
     }
@@ -137,6 +163,8 @@ class NativeMailProvider implements MailProvider {
                 long total = 0;
                 for (NativeServerClient.AttachmentInfo attachment : detail.attachments()) {
                     if (attachment.sizeBytes() > MAX_SEND_ATTACHMENT || total + attachment.sizeBytes() > MAX_SEND_ATTACHMENT) {
+                        log.warn("原生邮箱邮件 {} 的附件 {} 超过大小上限，已从本地缓存中省略",
+                                messageId, attachment.filename());
                         continue;
                     }
                     byte[] bytes = client.downloadAttachment(serverId, messageId, attachment.id());
@@ -183,7 +211,11 @@ class NativeMailProvider implements MailProvider {
             throw new BusinessException(409, "原生邮箱尚未完成创建，请稍后重试");
         }
         NativeServerClient.SubmitRequest request = submitRequest(message);
-        String idempotencyKey = submissions.createIntent(mailbox.id());
+        String payloadHash = payloadHash(mailbox.id(), request);
+        // 超时后用户重试相同内容时复用原 Idempotency-Key，Server 不会创建第二个 submission。
+        String idempotencyKey = submissions.findReusable(mailbox.id(), payloadHash)
+                .map(NativeSubmissionRepository.Row::idempotencyKey)
+                .orElseGet(() -> submissions.createIntent(mailbox.id(), payloadHash, request.subject()));
         try {
             NativeServerClient.Submission submitted = client.submit(mailbox.serverMailboxId(), request, idempotencyKey);
             if (submitted == null || submitted.submissionId() == null) {
@@ -198,12 +230,7 @@ class NativeMailProvider implements MailProvider {
                 throw new BusinessException(410, "原生邮箱已永久删除，无法发信");
             }
             if (ex.isRetryable()) {
-                // 超时可能已被 Server 接受：先按收件人集合与时间窗对账，避免重复提交。
-                NativeServerClient.Submission recovered = recover(mailbox, message);
-                if (recovered != null) {
-                    submissions.markSubmitted(mailbox.id(), idempotencyKey, recovered);
-                    return new Submission("native:" + recovered.submissionId(), null);
-                }
+                // Server 可能已接受但响应丢失：保留 UNKNOWN 记录，下一次相同内容复用同一幂等键。
                 submissions.markAmbiguous(mailbox.id(), idempotencyKey, ex.getMessage());
                 throw new BusinessException(503, "发信结果未确认，请先在发件箱核对后重试");
             }
@@ -212,21 +239,13 @@ class NativeMailProvider implements MailProvider {
         }
     }
 
-    private NativeServerClient.Submission recover(NativeMailboxRepository.Row mailbox, MimeMessage message) {
+    private String payloadHash(long mailboxId, NativeServerClient.SubmitRequest request) {
         try {
-            NativeServerClient.SubmissionPage page = client.listSubmissions(mailbox.serverMailboxId(), 20, 0);
-            if (page == null || page.items() == null) return null;
-            Set<String> wanted = recipients(message);
-            for (NativeServerClient.Submission item : page.items()) {
-                if (item.recipients() == null || !wanted.equals(Set.copyOf(item.recipients()))) continue;
-                Instant submitted = instantOrNull(item.submittedAt());
-                if (submitted == null || submitted.isAfter(Instant.now().minusSeconds(600))) {
-                    return item;
-                }
-            }
-            return null;
+            var material = json.writeValueAsBytes(new Object[]{mailboxId, request});
+            var digest = java.security.MessageDigest.getInstance("SHA-256").digest(material);
+            return java.util.HexFormat.of().formatHex(digest);
         } catch (Exception ex) {
-            return null;
+            throw new IllegalStateException("无法计算原生发信内容摘要", ex);
         }
     }
 
@@ -303,6 +322,19 @@ class NativeMailProvider implements MailProvider {
                 return OffsetDateTime.parse(value).toInstant();
             } catch (DateTimeParseException ignoredAgain) {
                 return null;
+            }
+        }
+    }
+
+    private record SyncCursor(boolean caughtUp, int offset) {
+        static SyncCursor parse(String cursor) {
+            if (cursor == null || cursor.isBlank()) return new SyncCursor(false, 0);
+            String[] parts = cursor.split(":", 2);
+            if (parts.length != 2) return new SyncCursor(false, 0);
+            try {
+                return new SyncCursor("1".equals(parts[0]), Math.max(0, Integer.parseInt(parts[1])));
+            } catch (NumberFormatException ex) {
+                return new SyncCursor(false, 0);
             }
         }
     }
