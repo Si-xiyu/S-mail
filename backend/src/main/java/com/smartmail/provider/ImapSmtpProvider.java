@@ -1,67 +1,88 @@
 package com.smartmail.provider;
 
+import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.FetchProfile;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
-import jakarta.mail.Session;
+import jakarta.mail.MessagingException;
+import jakarta.mail.Store;
+import jakarta.mail.Transport;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.MimeMessage;
 import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.eclipse.angus.mail.imap.IMAPMessage;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 @Component
 class ImapSmtpProvider implements MailProvider {
-    private final String domain;
-    private final String imapHost;
-    private final int imapPort;
-    private final String smtpHost;
-    private final int smtpPort;
+    private static final int MAX_BODY_BYTES = 10_000_000;
 
-    ImapSmtpProvider(@Value("${smartmail.project-mail.domain:}") String domain,
-                     @Value("${smartmail.project-mail.imap-host:}") String imapHost,
-                     @Value("${smartmail.project-mail.imap-port:993}") int imapPort,
-                     @Value("${smartmail.project-mail.smtp-host:}") String smtpHost,
-                     @Value("${smartmail.project-mail.smtp-port:465}") int smtpPort) {
-        this.domain = domain;
-        this.imapHost = imapHost;
-        this.imapPort = imapPort;
-        this.smtpHost = smtpHost;
-        this.smtpPort = smtpPort;
+    private final ImapSmtpPreset presets;
+    private final ImapSmtpConnectionFactory connections;
+
+    ImapSmtpProvider(ImapSmtpPreset presets, ImapSmtpConnectionFactory connections) {
+        this.presets = presets;
+        this.connections = connections;
     }
 
     public String type() { return "QQ"; }
 
-    boolean permits(String type, String email) {
-        if ("QQ".equals(type)) return email.endsWith("@qq.com");
-        return "PROJECT".equals(type) && !domain.isBlank() && !imapHost.isBlank() && !smtpHost.isBlank()
-                && email.endsWith("@" + domain.toLowerCase(java.util.Locale.ROOT));
+    ImapSmtpSettings resolve(AccountCredentials credentials) {
+        return presets.resolve(credentials);
     }
 
-    void verify(Account account) throws Exception {
-        try (var store = session("imaps").getStore("imaps")) {
-            store.connect(imap(account), imapPort(account), account.email(), account.secret());
+    /**
+     * Rows created before per-account settings existed resolve their previous
+     * QQ/project defaults here, so no connection has to be recreated.
+     */
+    ImapSmtpSettings settings(MailProvider.Account account) {
+        return account.settings() == null ? presets.legacy(account.provider(), account.email()) : account.settings();
+    }
+
+    ProviderConnectionTest test(ImapSmtpSettings settings, String email, String secret) {
+        boolean imapOk = false;
+        String imapMessage;
+        List<ProviderConnectionTest.Folder> folders = List.of();
+        try (Store store = connections.connectImap(settings, email, secret)) {
+            folders = listFolders(store);
+            imapOk = true;
+            imapMessage = "IMAP 连接成功（发现 " + folders.size() + " 个邮件文件夹）";
+        } catch (AuthenticationFailedException ex) {
+            imapMessage = "IMAP 认证失败，请检查邮箱地址与授权码";
+        } catch (Exception ex) {
+            imapMessage = "IMAP 连接失败: " + safeMessage(ex);
         }
-        try (var transport = session("smtps").getTransport("smtps")) {
-            transport.connect(smtp(account), smtpPort(account), account.email(), account.secret());
+
+        boolean smtpOk = false;
+        String smtpMessage;
+        try (Transport transport = connections.connectSmtp(settings, email, secret)) {
+            smtpOk = transport.isConnected();
+            smtpMessage = smtpOk ? "SMTP 连接成功" : "SMTP 未建立连接";
+        } catch (AuthenticationFailedException ex) {
+            smtpMessage = "SMTP 认证失败，请检查邮箱地址与授权码";
+        } catch (Exception ex) {
+            smtpMessage = "SMTP 连接失败: " + safeMessage(ex);
         }
+
+        return new ProviderConnectionTest(imapOk && smtpOk, imapOk, imapMessage, smtpOk, smtpMessage,
+                settings.preset(), settings.imapHost(), settings.imapPort(), settings.imapSecurity(),
+                settings.smtpHost(), settings.smtpPort(), settings.smtpSecurity(), folders);
     }
 
     public Batch sync(Account account, Set<String> newestCachedKeys) throws Exception {
-        try (var store = session("imaps").getStore("imaps")) {
-            store.connect(imap(account), imapPort(account), account.email(), account.secret());
+        ImapSmtpSettings settings = settings(account);
+        try (Store store = connections.connectImap(settings, account.email(), account.secret())) {
             var folderNames = folders(store);
             var next = new LinkedHashMap<String, String>();
             var changes = new ArrayList<Change>();
@@ -89,31 +110,38 @@ class ImapSmtpProvider implements MailProvider {
             Message[] selected;
             boolean resume = previous != null && previous.startsWith(generation + ":");
             if (resume) {
-                String[] progress = previous.substring(generation.length() + 1).split(":", 2);
-                last = Long.parseLong(progress[0]);
-                floor = progress.length == 2 ? Long.parseLong(progress[1]) : last;
-                long next = uids.getUIDNext();
-                selected = next > 0 && next <= last + 1 ? new Message[0] :
-                        uids.getMessagesByUID(last + 1, next > 0 ? next - 1 : UIDFolder.LASTUID);
+                try {
+                    String[] progress = previous.substring(generation.length() + 1).split(":", 2);
+                    last = Long.parseLong(progress[0]);
+                    floor = progress.length == 2 ? Long.parseLong(progress[1]) : last;
+                    long next = uids.getUIDNext();
+                    selected = next > 0 && next <= last + 1 ? new Message[0] :
+                            uids.getMessagesByUID(last + 1, next > 0 ? next - 1 : UIDFolder.LASTUID);
+                } catch (RuntimeException ex) {
+                    // A cursor written by an older/partial build is treated as a fresh folder scan.
+                    resume = false;
+                    last = 0;
+                    floor = 0;
+                    selected = initialMessages(folder);
+                }
             } else {
-                int count = folder.getMessageCount();
-                selected = count == 0 ? new Message[0] : folder.getMessages(Math.max(1, count - 9), count);
+                selected = initialMessages(folder);
             }
-            selected = Arrays.stream(selected).filter(msg -> msg != null && !msg.isExpunged())
+            selected = Arrays.stream(selected).filter(msg -> msg != null && !isExpunged(msg))
                     .limit(10).toArray(Message[]::new);
-            var profile = new FetchProfile();
-            profile.add(UIDFolder.FetchProfileItem.UID);
-            profile.add(FetchProfile.Item.FLAGS);
-            profile.add(FetchProfile.Item.ENVELOPE);
-            profile.add(FetchProfile.Item.SIZE);
+            var profile = profile();
             folder.fetch(selected, profile);
             for (Message msg : selected) {
-                long uid = uids.getUID(msg);
-                if (uid <= last) continue;
-                String key = prefix + uid;
-                changes.add(change(key, group, msg, !known.contains(key)));
-                if (!resume && floor == 0) floor = uid;
-                last = uid;
+                try {
+                    long uid = uids.getUID(msg);
+                    if (uid <= last) continue;
+                    String key = prefix + uid;
+                    changes.add(change(key, group, msg, !known.contains(key)));
+                    if (!resume && floor == 0) floor = uid;
+                    last = uid;
+                } catch (Exception ignored) {
+                    // A message without a stable UID cannot be keyed; continue with the rest of the batch.
+                }
             }
 
             if (resume && floor > 1) floor = backfill(uids, folder, group, prefix, floor, known, profile, changes);
@@ -129,8 +157,12 @@ class ImapSmtpProvider implements MailProvider {
                 for (int i = 0; i < oldMessages.length; i++) {
                     Message old = oldMessages[i];
                     String key = current.get(i);
-                    changes.add(old == null || old.isExpunged() || old.isSet(Flags.Flag.DELETED)
-                            ? removed(key) : change(key, group, old, false));
+                    try {
+                        changes.add(old == null || isExpunged(old) || old.isSet(Flags.Flag.DELETED)
+                                ? removed(key) : change(key, group, old, false));
+                    } catch (Exception ignored) {
+                        // Keep the previous cached state when the remote flag lookup fails.
+                    }
                 }
             }
             return generation + ":" + last + ":" + floor;
@@ -139,44 +171,82 @@ class ImapSmtpProvider implements MailProvider {
         }
     }
 
+    private Message[] initialMessages(Folder folder) throws MessagingException {
+        int count = folder.getMessageCount();
+        return count == 0 ? new Message[0] : folder.getMessages(Math.max(1, count - 9), count);
+    }
+
+    private static FetchProfile profile() {
+        var profile = new FetchProfile();
+        profile.add(UIDFolder.FetchProfileItem.UID);
+        profile.add(FetchProfile.Item.FLAGS);
+        profile.add(FetchProfile.Item.ENVELOPE);
+        profile.add(FetchProfile.Item.SIZE);
+        return profile;
+    }
+
     private long backfill(UIDFolder uids, Folder folder, String group, String prefix, long floor, Set<String> known,
                           FetchProfile profile, List<Change> changes) throws Exception {
         long lower = Math.max(1, floor - 1024);
         Message[] older = uids.getMessagesByUID(lower, floor - 1);
-        var recent = Arrays.stream(older).filter(msg -> msg != null && !msg.isExpunged())
+        var recent = Arrays.stream(older).filter(msg -> msg != null && !isExpunged(msg))
                 .sorted(java.util.Comparator.comparingInt(Message::getMessageNumber).reversed())
                 .limit(10).toArray(Message[]::new);
         folder.fetch(recent, profile);
-        long next = recent.length == 10 ? floor : lower;
+        long next = lower;
         for (Message msg : recent) {
-            long uid = uids.getUID(msg);
-            if (uid < lower || uid >= floor) continue;
-            String key = prefix + uid;
-            changes.add(change(key, group, msg, !known.contains(key)));
-            next = Math.min(next, uid);
+            try {
+                long uid = uids.getUID(msg);
+                if (uid < lower || uid >= floor) continue;
+                String key = prefix + uid;
+                changes.add(change(key, group, msg, !known.contains(key)));
+                next = Math.min(next, uid);
+            } catch (Exception ignored) {
+                // Continue backfilling the remaining messages; the lower bound still advances.
+            }
         }
         return next;
     }
 
-    private Change change(String key, String group, Message msg, boolean fetchBody) throws Exception {
-        if (msg.isSet(Flags.Flag.DELETED)) return removed(key);
-        var received = msg.getReceivedDate();
-        byte[] raw = null;
-        if (fetchBody && msg.getSize() <= 10_000_000) {
-            try (var input = ((IMAPMessage) msg).getMimeStream()) {
-                raw = input.readNBytes(10_000_001);
-                if (raw.length > 10_000_000) raw = null;
+    private Change change(String key, String group, Message msg, boolean fetchBody) {
+        try {
+            if (msg.isSet(Flags.Flag.DELETED)) return removed(key);
+            var received = msg.getReceivedDate();
+            byte[] raw = null;
+            if (fetchBody) {
+                try {
+                    if (msg.getSize() <= MAX_BODY_BYTES) {
+                        try (var input = ((IMAPMessage) msg).getMimeStream()) {
+                            raw = input.readNBytes(MAX_BODY_BYTES + 1);
+                            if (raw.length > MAX_BODY_BYTES) raw = null;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Keep a visible item even when the body stream cannot be read.
+                    raw = null;
+                }
             }
+            return new Change(key, null, group, msg.isSet(Flags.Flag.SEEN), msg.isSet(Flags.Flag.FLAGGED),
+                    received == null ? Instant.now() : received.toInstant(), raw, false);
+        } catch (Exception ignored) {
+            // Envelope/flag failures must not drop the mail; cache a placeholder that can be retried later.
+            return new Change(key, null, group, false, false, Instant.now(), null, false);
         }
-        return new Change(key, null, group, msg.isSet(Flags.Flag.SEEN), msg.isSet(Flags.Flag.FLAGGED),
-                received == null ? Instant.now() : received.toInstant(), raw, false);
+    }
+
+    private static boolean isExpunged(Message msg) {
+        try {
+            return msg.isExpunged();
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private Change removed(String key) {
         return new Change(key, null, null, false, false, null, null, true);
     }
 
-    private LinkedHashMap<String, Folder> folders(jakarta.mail.Store store) throws Exception {
+    private LinkedHashMap<String, Folder> folders(Store store) throws Exception {
         var result = new LinkedHashMap<String, Folder>();
         result.put("INBOX", store.getFolder("INBOX"));
         for (Folder candidate : store.getDefaultFolder().list("*")) {
@@ -187,14 +257,42 @@ class ImapSmtpProvider implements MailProvider {
         return result;
     }
 
+    private List<ProviderConnectionTest.Folder> listFolders(Store store) throws Exception {
+        var result = new ArrayList<ProviderConnectionTest.Folder>();
+        var seen = new HashSet<String>();
+        Folder inbox = store.getFolder("INBOX");
+        addFolder(result, seen, inbox, "INBOX");
+        for (Folder candidate : store.getDefaultFolder().list("*")) {
+            if ((candidate.getType() & Folder.HOLDS_MESSAGES) == 0) continue;
+            String local = standardFolder(candidate);
+            addFolder(result, seen, candidate, local == null ? candidate.getFullName() : local);
+        }
+        return result;
+    }
+
+    private void addFolder(List<ProviderConnectionTest.Folder> result, Set<String> seen, Folder folder, String local) {
+        String remote = folder.getFullName();
+        if (!seen.add(remote)) return;
+        result.add(new ProviderConnectionTest.Folder(remote, local, count(folder, false), count(folder, true)));
+    }
+
+    private int count(Folder folder, boolean unread) {
+        try {
+            int value = unread ? folder.getUnreadMessageCount() : folder.getMessageCount();
+            return Math.max(value, 0);
+        } catch (Exception ex) {
+            return 0;
+        }
+    }
+
     private String generation(Folder folder, long validity) {
         return java.util.UUID.nameUUIDFromBytes(
                 folder.getFullName().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ":" + validity;
     }
 
     public void updateFlags(Account account, String key, Boolean read, Boolean starred) throws Exception {
-        try (var store = session("imaps").getStore("imaps")) {
-            store.connect(imap(account), imapPort(account), account.email(), account.secret());
+        ImapSmtpSettings settings = settings(account);
+        try (Store store = connections.connectImap(settings, account.email(), account.secret())) {
             String group = key.substring(0, key.indexOf('/'));
             Folder folder = "INBOX".equals(group) ? store.getFolder("INBOX") : folders(store).get(group);
             if (folder == null) throw new jakarta.mail.FolderNotFoundException();
@@ -245,31 +343,15 @@ class ImapSmtpProvider implements MailProvider {
     }
 
     public Submission send(Account account, MimeMessage message, String threadKey) throws Exception {
-        var transport = session("smtps").getTransport("smtps");
-        try {
-            transport.connect(smtp(account), smtpPort(account), account.email(), account.secret());
+        ImapSmtpSettings settings = settings(account);
+        try (Transport transport = connections.connectSmtp(settings, account.email(), account.secret())) {
             transport.sendMessage(message, message.getAllRecipients());
             return new Submission(null, null);
-        } finally {
-            try { transport.close(); } catch (jakarta.mail.MessagingException ignored) { }
         }
     }
 
-    private Session session(String protocol) {
-        Properties props = new Properties();
-        String key = "mail." + protocol + ".";
-        props.setProperty(key + "ssl.checkserveridentity", "true");
-        props.setProperty(key + "connectiontimeout", "5000");
-        props.setProperty(key + "timeout", "10000");
-        props.setProperty(key + "writetimeout", "10000");
-        props.setProperty(key + "peek", "true");
-        props.setProperty(key + "auth", "true");
-        props.setProperty(key + "quitwait", "false");
-        return Session.getInstance(props);
+    private static String safeMessage(Throwable ex) {
+        String message = ex.getMessage();
+        return message == null || message.isBlank() ? ex.getClass().getSimpleName() : message;
     }
-
-    private String imap(Account a) { return "QQ".equals(a.provider()) ? "imap.qq.com" : imapHost; }
-    private int imapPort(Account a) { return "QQ".equals(a.provider()) ? 993 : imapPort; }
-    private String smtp(Account a) { return "QQ".equals(a.provider()) ? "smtp.qq.com" : smtpHost; }
-    private int smtpPort(Account a) { return "QQ".equals(a.provider()) ? 465 : smtpPort; }
 }

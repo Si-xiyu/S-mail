@@ -12,6 +12,13 @@ CREATE TABLE IF NOT EXISTS mail_account (
     last_attempt_at TIMESTAMP NULL,
     last_synced_at TIMESTAMP NULL,
     sync_error VARCHAR(255),
+    preset VARCHAR(24) NULL,
+    imap_host VARCHAR(255) NULL,
+    imap_port INT NULL,
+    imap_security VARCHAR(16) NULL,
+    smtp_host VARCHAR(255) NULL,
+    smtp_port INT NULL,
+    smtp_security VARCHAR(16) NULL,
     UNIQUE (user_id, provider, email),
     FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -15,9 +15,14 @@ interface MailProvider {
 
     Submission send(Account account, MimeMessage message, String threadKey) throws Exception;
 
-    record Account(long id, long userId, String provider, String email, String secret, String cursor, long revision) {
+    record Account(long id, long userId, String provider, String email, String secret, String cursor, long revision,
+                   ImapSmtpSettings settings) {
         Account(long id, long userId, String provider, String email, String secret, String cursor) {
-            this(id, userId, provider, email, secret, cursor, 0);
+            this(id, userId, provider, email, secret, cursor, 0, null);
+        }
+
+        Account(long id, long userId, String provider, String email, String secret, String cursor, long revision) {
+            this(id, userId, provider, email, secret, cursor, revision, null);
         }
 
         @Override

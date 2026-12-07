@@ -82,16 +82,26 @@ public class ProviderMailService {
         return accounts.list(UserContext.requireUserId());
     }
 
-    public long connect(String type, String email, String secret) {
+    public long connect(AccountCredentials credentials) {
         long user = UserContext.requireUserId();
-        email = email.trim().toLowerCase(Locale.ROOT);
-        if (!imap.permits(type, email)) throw new BusinessException(400, "当前邮箱地址不适用于所选服务");
-        try {
-            imap.verify(new MailProvider.Account(0, user, type, email, secret, null));
-        } catch (Exception ex) {
-            throw new BusinessException(400, "IMAP 或 SMTP 验证失败，请检查授权码与服务配置");
+        ImapSmtpSettings settings = imap.resolve(credentials);
+        String email = credentials.email().trim().toLowerCase(Locale.ROOT);
+        ProviderConnectionTest test = imap.test(settings, email, credentials.secret());
+        if (!test.ok()) {
+            throw new BusinessException(400, "IMAP 或 SMTP 验证失败，请检查授权码与服务配置（"
+                    + test.imapMessage() + "；" + test.smtpMessage() + "）");
         }
-        return accounts.bind(user, type, email, secret);
+        return accounts.bind(user, settings.preset(), email, credentials.secret(), settings);
+    }
+
+    public long connect(String type, String email, String secret) {
+        return connect(AccountCredentials.legacy(type, email, secret));
+    }
+
+    public ProviderConnectionTest testConnection(AccountCredentials credentials) {
+        UserContext.requireUserId();
+        ImapSmtpSettings settings = imap.resolve(credentials);
+        return imap.test(settings, credentials.email().trim().toLowerCase(Locale.ROOT), credentials.secret());
     }
 
     public void disconnect(long id) {

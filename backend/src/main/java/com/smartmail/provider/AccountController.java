@@ -8,10 +8,6 @@ import com.smartmail.common.security.UserContext;
 import com.smartmail.user.mapper.SysUserMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -48,9 +44,14 @@ class AccountController {
     @GetMapping
     ApiResponse<List<Map<String, Object>>> list() { return ApiResponse.ok(service.accounts()); }
 
+    @PostMapping("/test")
+    ApiResponse<ProviderConnectionTest> test(@Valid @RequestBody AccountCredentials credentials) {
+        return ApiResponse.ok(service.testConnection(credentials));
+    }
+
     @PostMapping
-    ApiResponse<Map<String, Long>> connect(@Valid @RequestBody Credentials credentials) {
-        return ApiResponse.ok(Map.of("id", service.connect(credentials.provider(), credentials.email(), credentials.secret())));
+    ApiResponse<Map<String, Long>> connect(@Valid @RequestBody AccountCredentials credentials) {
+        return ApiResponse.ok(Map.of("id", service.connect(credentials)));
     }
 
     @DeleteMapping("/{id}")
@@ -123,12 +124,6 @@ class AccountController {
 
     private BusinessException expired() {
         return new BusinessException(400, "Gmail 授权流程已过期，请重新开始");
-    }
-
-    record Credentials(@Pattern(regexp = "QQ|PROJECT") @NotBlank String provider,
-                       @NotBlank @Email @Size(max = 128) String email,
-                       @NotBlank @Size(max = 512) String secret) {
-        @Override public String toString() { return "Credentials[" + provider + ", " + email + "]"; }
     }
 
     record OAuthAttempt(long user, String token, String state, String verifier, long at) {
