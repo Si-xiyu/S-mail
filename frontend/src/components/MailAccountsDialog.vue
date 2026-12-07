@@ -7,7 +7,10 @@ import type { MailAccount, MailAccountProvider } from '../types/mail'
 import ImapSmtpConnectForm from './ImapSmtpConnectForm.vue'
 
 const props = defineProps<{ modelValue: boolean }>()
-const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean]
+  nativeClick: []
+}>()
 const mailStore = useMailStore()
 
 const busy = ref(false)
@@ -143,7 +146,6 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
     <template v-else>
       <p class="account-summary">
         已连接 {{ connectedCount }} 个邮箱。
-        <span v-if="mailStore.mailAccounts.length === 0">跳过第三方绑定也可以先连接已有邮箱，原生邮箱可在后续页面创建。</span>
       </p>
       <ul v-if="mailStore.mailAccounts.length" class="accounts-list">
         <li v-for="account in mailStore.mailAccounts" :key="account.id" class="account-row">
@@ -169,7 +171,14 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
           </div>
         </li>
       </ul>
-      <p v-else class="empty-accounts">尚未连接外部邮箱。</p>
+      <p v-else class="empty-accounts">尚未连接外部邮箱。也可以不绑定 Gmail 或 QQ，直接创建 SMail 原生邮箱。</p>
+      <div class="native-entry">
+        <div>
+          <strong>SMail 原生邮箱</strong>
+          <p>使用项目域名创建 Agent 邮箱，跳过第三方绑定即可签发 Key 并公网收发。</p>
+        </div>
+        <el-button type="primary" plain @click="emit('nativeClick')">创建或管理原生邮箱</el-button>
+      </div>
     </template>
 
     <section class="connect-section">
@@ -199,6 +208,20 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
 .native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: #eef2ff; color: #4338ca; font-size: 11px; font-style: normal; }
 .account-actions { flex-shrink: 0; display: flex; gap: 6px; }
 .empty-accounts { color: #64748b; font-size: 13px; }
+.native-entry {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border: 1px dashed #c7d2fe;
+  border-radius: 10px;
+  padding: 12px;
+  background: #f8faff;
+}
+.native-entry strong { font-size: 13px; color: #312e81; }
+.native-entry p { margin: 4px 0 0; font-size: 12px; color: #475569; line-height: 1.5; }
 .connect-section { margin-top: 20px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
 .connect-section h3 { margin: 0 0 10px; color: #111827; }
 .ai-data-notice { margin: 0 0 12px; color: #475569; font-size: 13px; line-height: 1.5; }

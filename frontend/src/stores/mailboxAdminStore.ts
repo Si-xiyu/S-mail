@@ -2,10 +2,13 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import * as apiClient from '../api/client'
 import type {
+  CreateNativeMailboxPayload,
   DecideSendApprovalPayload,
   IssueMailApiKeyPayload,
   IssueMailApiKeyResponse,
   MailApiKey,
+  NativeMailbox,
+  NativeMailboxDeleteResult,
   SendApproval,
   SendApprovalStatus
 } from '../types/mail'
@@ -27,6 +30,12 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
   const approvalStatusFilter = ref<SendApprovalStatus | 'ALL'>('PENDING')
   const decidingApprovalId = ref<number | null>(null)
   const lastIssuedKey = ref<IssueMailApiKeyResponse | null>(null)
+
+  const nativeMailboxes = ref<NativeMailbox[]>([])
+  const nativeLoading = ref(false)
+  const nativeError = ref<string | null>(null)
+  const creatingNative = ref(false)
+  const lastDeleteResult = ref<NativeMailboxDeleteResult | null>(null)
 
   const pendingApprovals = computed(() => approvals.value.filter(item => item.status === 'PENDING'))
   const pendingApprovalCount = computed(() => pendingApprovals.value.length)
@@ -123,12 +132,55 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     lastIssuedKey.value = null
   }
 
+  const loadNativeMailboxes = async (): Promise<NativeMailbox[]> => {
+    nativeLoading.value = true
+    nativeError.value = null
+    try {
+      nativeMailboxes.value = await apiClient.listNativeMailboxes()
+      return nativeMailboxes.value
+    } catch (error) {
+      nativeError.value = error instanceof Error ? error.message : '无法读取原生邮箱'
+      throw error
+    } finally {
+      nativeLoading.value = false
+    }
+  }
+
+  const createNativeMailbox = async (payload: CreateNativeMailboxPayload): Promise<NativeMailbox> => {
+    creatingNative.value = true
+    try {
+      const mailbox = await apiClient.createNativeMailbox(payload)
+      nativeMailboxes.value = [mailbox, ...nativeMailboxes.value.filter(item => item.id !== mailbox.id)]
+      lastDeleteResult.value = null
+      return mailbox
+    } finally {
+      creatingNative.value = false
+    }
+  }
+
+  const deleteNativeMailbox = async (
+    mailboxId: number | string,
+    confirmAddress: string
+  ): Promise<NativeMailboxDeleteResult> => {
+    const result = await apiClient.deleteNativeMailbox(mailboxId, confirmAddress)
+    nativeMailboxes.value = nativeMailboxes.value.filter(item => item.id !== mailboxId)
+    lastDeleteResult.value = result
+    return result
+  }
+
+  const clearDeleteResult = (): void => {
+    lastDeleteResult.value = null
+  }
+
   const reset = (): void => {
     apiKeysByAccount.value = {}
     approvals.value = []
     lastIssuedKey.value = null
     keysError.value = null
     approvalsError.value = null
+    nativeMailboxes.value = []
+    nativeError.value = null
+    lastDeleteResult.value = null
   }
 
   return {
@@ -141,6 +193,15 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     issueApiKey,
     revokeApiKey,
     clearLastIssuedKey,
+    nativeMailboxes,
+    nativeLoading,
+    nativeError,
+    creatingNative,
+    lastDeleteResult,
+    loadNativeMailboxes,
+    createNativeMailbox,
+    deleteNativeMailbox,
+    clearDeleteResult,
     approvals,
     approvalsLoading,
     approvalsError,

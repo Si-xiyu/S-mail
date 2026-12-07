@@ -10,6 +10,7 @@ import HelpDialog from '../components/HelpDialog.vue'
 import MailAccountsDialog from '../components/MailAccountsDialog.vue'
 import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import MailList from '../components/MailList.vue'
+import NativeMailboxDialog from '../components/NativeMailboxDialog.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import Sidebar from '../components/Sidebar.vue'
 import TopBar from '../components/TopBar.vue'
@@ -25,6 +26,9 @@ const showCompose = ref(false)
 const showSettings = ref(false)
 const showMailAccounts = ref(false)
 const showAccessControl = ref(false)
+const showNativeMailboxes = ref(false)
+const accessInitialAccountId = ref<number | undefined>(undefined)
+const accessInitialTab = ref<'keys' | 'approvals'>('keys')
 const showGlobalAgent = ref(false)
 const showHelp = ref(false)
 const syncing = ref(false)
@@ -115,13 +119,29 @@ const handleDraftChanged = () => mailStore.refreshDraftCount()
 const handleSelectMail = (itemId: number) => {
   selectedItemId.value = itemId
 }
+
+const openAccessControl = (accountId?: number, tab: 'keys' | 'approvals' = 'keys') => {
+  accessInitialAccountId.value = accountId
+  accessInitialTab.value = tab
+  showAccessControl.value = true
+}
+
+const openNativeMailboxes = () => {
+  showMailAccounts.value = false
+  showNativeMailboxes.value = true
+}
+
+const manageNativeMailboxKeys = (accountId: number) => {
+  showNativeMailboxes.value = false
+  openAccessControl(accountId, 'keys')
+}
 </script>
 
 <template>
   <div class="mail-app">
     <TopBar
       @global-agent-click="showGlobalAgent = true"
-      @access-click="showAccessControl = true"
+      @access-click="openAccessControl()"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
     />
@@ -131,7 +151,7 @@ const handleSelectMail = (itemId: number) => {
         @compose-click="showCompose = true"
         @draft-click="showCompose = true"
         @accounts-click="showMailAccounts = true"
-        @access-click="showAccessControl = true"
+        @access-click="openAccessControl()"
         @settings-click="showSettings = true"
         @global-agent-click="showGlobalAgent = true"
         @help-click="showHelp = true"
@@ -141,8 +161,13 @@ const handleSelectMail = (itemId: number) => {
     </div>
 
     <ComposeDialog v-model="showCompose" />
-    <MailAccountsDialog v-model="showMailAccounts" />
-    <AccessControlDialog v-model="showAccessControl" />
+    <MailAccountsDialog v-model="showMailAccounts" @native-click="openNativeMailboxes" />
+    <AccessControlDialog
+      v-model="showAccessControl"
+      :initial-account-id="accessInitialAccountId"
+      :initial-tab="accessInitialTab"
+    />
+    <NativeMailboxDialog v-model="showNativeMailboxes" @manage-keys="manageNativeMailboxKeys" />
     <SettingsDialog
       v-model="showSettings"
       v-model:poll-interval="pollInterval"

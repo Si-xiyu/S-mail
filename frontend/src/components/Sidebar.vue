@@ -22,6 +22,7 @@ const emit = defineEmits<{
   composeClick: []
   draftClick: []
   accountsClick: []
+  nativeClick: []
   accessClick: []
   settingsClick: []
   globalAgentClick: []
@@ -261,6 +262,7 @@ const handleDeleteLabel = async (label: Label) => {
       </button>
 
       <button class="add-tag-btn" type="button" @click="emit('accountsClick')">邮箱账号</button>
+      <button class="add-tag-btn" type="button" @click="emit('nativeClick')">原生邮箱</button>
       <button class="add-tag-btn access-btn" type="button" @click="emit('accessClick')">
         <span>Key 与发信审批</span>
         <span v-if="mailboxAdminStore.pendingApprovalCount > 0" class="pending-badge">

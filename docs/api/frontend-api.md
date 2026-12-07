@@ -175,6 +175,59 @@ IMAP/SMTP 连接与测试共用以下可选字段，`preset=QQ` 时服务端使�
 
 状态包括 `PENDING`、`APPROVED`、`REJECTED`、`EXECUTING`、`SENT`、`FAILED`、`CANCELLED`。只有 `PENDING` 显示批准和拒绝操作；批准后的实际发送结果由 `status`、`executionStatus`、`executionError` 和 `resultMailId` 反馈。拒绝原因可显示在已拒绝的审批上。
 
+## 原生邮箱管理
+
+原生邮箱由 SMail Server 分配地址并存储邮件，用户可以不绑定 Gmail 或 QQ 直接创建。`accountId` 是 Core 中同一邮箱的账号 ID，创建后可直接用上述 Key 和审批接口管理；`id` 是原生邮箱内部 ID，删除时只按它定位，不能用地址替代。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /native-mailboxes` | 列出当前用户创建的原生邮箱、域名、状态和创建代数 |
+| `POST /native-mailboxes` | 用 `localPart` 和可选 `displayName` 创建地址；地址占用返回冲突错误 |
+| `DELETE /native-mailboxes/{id}` | 永久删除，请求体必须带用户重新输入的完整 `confirmAddress` |
+
+创建响应示例：
+
+```json
+{
+  "id": 12,
+  "accountId": 34,
+  "address": "review@smail.example",
+  "localPart": "review",
+  "displayName": "Review Agent",
+  "domain": "smail.example",
+  "status": "ACTIVE",
+  "generation": 1,
+  "createdAt": "2026-12-07T08:00:00Z",
+  "deletedAt": null
+}
+```
+
+删除请求与结果：
+
+```http
+DELETE /native-mailboxes/12
+Content-Type: application/json
+```
+
+```json
+{ "confirmAddress": "review@smail.example" }
+```
+
+```json
+{
+  "id": 12,
+  "address": "review@smail.example",
+  "status": "DELETED",
+  "alreadyDeleted": false,
+  "deletedAt": "2026-12-07T09:00:00Z",
+  "revokedKeyCount": 2,
+  "cancelledApprovalCount": 1,
+  "purgedMailCount": 7
+}
+```
+
+`confirmAddress` 与邮箱地址不一致时服务端拒绝且不改变邮箱。删除成功后前端展示状态、撤销的 Key 数、取消的待审批数和清除的邮件数；删除中断时保留邮箱行并允许用同一内部 ID 重试。地址重新创建会得到新的 `id` 和 `accountId`，旧 Key 与旧审批继续失效。
+
 ## AI 设置与工作台
 
 | 方法与路径 | 用途 |
