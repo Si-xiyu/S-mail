@@ -1,0 +1,180 @@
+package com.smartmail.agentkey.service;
+
+import com.smartmail.agentkey.dto.AgentKeyResponse;
+import com.smartmail.agentkey.dto.IssueAgentKeyRequest;
+import com.smartmail.agentkey.entity.AgentApiKey;
+import com.smartmail.agentkey.mapper.AgentApiKeyMapper;
+import com.smartmail.common.exception.BusinessException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class AgentKeyServiceTest {
+
+    private AgentApiKeyMapper keyMapper;
+    private MailboxDirectory mailboxDirectory;
+    private AgentKeyService service;
+
+    @BeforeEach
+    void setUp() {
+        keyMapper = mock(AgentApiKeyMapper.class);
+        mailboxDirectory = mock(MailboxDirectory.class);
+        service = new AgentKeyService(keyMapper, mailboxDirectory);
+        when(mailboxDirectory.findOwned(1L, MailboxRef.account(10L)))
+                .thenReturn(Optional.of(new MailboxIdentity(MailboxRef.account(10L), 1L, "box@example.com", "PROJECT")));
+        when(mailboxDirectory.find(MailboxRef.account(10L)))
+                .thenReturn(Optional.of(new MailboxIdentity(MailboxRef.account(10L), 1L, "box@example.com", "PROJECT")));
+        doAnswer(invocation -> {
+            invocation.<AgentApiKey>getArgument(0).setId(77L);
+            return 1;
+        }).when(keyMapper).insert(any(AgentApiKey.class));
+    }
+
+    @Test
+    void issueReturnsRawKeyOnceAndPersistsOnlyItsHash() {
+        var issued = service.issue(1L, MailboxRef.account(10L),
+                new IssueAgentKeyRequest("审批 Agent", true, "APPROVAL_REQUIRED"));
+
+        assertThat(issued.key()).startsWith("smk_").hasSizeGreaterThan(30);
+        assertThat(issued.agentKey().keyId()).isEqualTo(77L);
+        assertThat(issued.agentKey().permissions().read()).isTrue();
+        assertThat(issued.agentKey().permissions().sendPolicy()).isEqualTo("APPROVAL_REQUIRED");
+        assertThat(issued.agentKey().permissions().requiresApproval()).isTrue();
+
+        ArgumentCaptor<AgentApiKey> captor = ArgumentCaptor.forClass(AgentApiKey.class);
+        verify(keyMapper).insert(captor.capture());
+        AgentApiKey stored = captor.getValue();
+        assertThat(stored.getKeyHash()).hasSize(64).isNotEqualTo(issued.key());
+        assertThat(stored.getKeyPrefix()).isEqualTo(issued.key().substring(0, 16));
+        assertThat(stored.getReadAllowed()).isTrue();
+        assertThat(stored.getSendPolicy()).isEqualTo("APPROVAL_REQUIRED");
+    }
+
+    @Test
+    void oneMailboxCanHaveMultipleKeysWithDifferentPermissions() {
+        AgentApiKey readOnly = key(1L, "只读", true, "FORBIDDEN", "ACTIVE");
+        AgentApiKey sender = key(2L, "直发", true, "ALLOWED", "ACTIVE");
+        when(keyMapper.listByMailbox(1L, "ACCOUNT", 10L)).thenReturn(List.of(sender, readOnly));
+
+        List<AgentKeyResponse> keys = service.list(1L, MailboxRef.account(10L));
+
+        assertThat(keys).hasSize(2);
+        assertThat(keys.get(0).permissions().canSendDirectly()).isTrue();
+        assertThat(keys.get(1).permissions().sendPolicy()).isEqualTo("FORBIDDEN");
+        assertThat(keys.get(1).permissions().canSendDirectly()).isFalse();
+    }
+
+    @Test
+    void revokingOneKeyLeavesAnotherKeyActive() {
+        AgentApiKey first = key(1L, "first", true, "APPROVAL_REQUIRED", "ACTIVE");
+        AgentApiKey second = key(2L, "second", true, "ALLOWED", "ACTIVE");
+        when(keyMapper.selectById(1L)).thenReturn(first);
+        when(keyMapper.listByMailbox(1L, "ACCOUNT", 10L)).thenReturn(List.of(second, first));
+
+        service.revoke(1L, MailboxRef.account(10L), 1L, "leak");
+
+        assertThat(first.getStatus()).isEqualTo("REVOKED");
+        assertThat(first.getRevokedReason()).isEqualTo("leak");
+        assertThat(second.getStatus()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void verifyReturnsMailboxIdentityAndPermissionCombination() {
+        AgentApiKey key = key(1L, "reader", true, "APPROVAL_REQUIRED", "ACTIVE");
+        String raw = "smk_test-key-value";
+        when(keyMapper.findByHash(anyString())).thenReturn(key);
+
+        var verification = service.verify(raw);
+
+        assertThat(verification.valid()).isTrue();
+        assertThat(verification.context().mailbox()).isEqualTo(MailboxRef.account(10L));
+        assertThat(verification.context().mailboxAddress()).isEqualTo("box@example.com");
+        assertThat(verification.context().canRead()).isTrue();
+        assertThat(verification.context().canSendDirectly()).isFalse();
+        assertThat(verification.context().requiresApproval()).isTrue();
+    }
+
+    @Test
+    void verifyRejectsRevokedKeyButKeepsIdentityForAudit() {
+        AgentApiKey key = key(1L, "revoked", true, "ALLOWED", "REVOKED");
+        key.setRevokedAt(LocalDateTime.now());
+        when(keyMapper.findByHash(anyString())).thenReturn(key);
+
+        var verification = service.verify("smk_revoked-key");
+
+        assertThat(verification.valid()).isFalse();
+        assertThat(verification.reason()).isEqualTo("KEY_REVOKED");
+        assertThat(verification.context().keyId()).isEqualTo(1L);
+        assertThat(verification.context().mailbox().id()).isEqualTo(10L);
+    }
+
+    @Test
+    void verifyRejectsUnknownAndMalformedKeys() {
+        when(keyMapper.findByHash(anyString())).thenReturn(null);
+
+        assertThat(service.verify("not-a-key").reason()).isEqualTo("INVALID_KEY_FORMAT");
+        assertThat(service.verify("smk_unknown").reason()).isEqualTo("KEY_NOT_FOUND");
+    }
+
+    @Test
+    void issueRejectsMailboxOwnedByAnotherUser() {
+        when(mailboxDirectory.findOwned(eq(2L), any())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.issue(2L, MailboxRef.account(10L),
+                new IssueAgentKeyRequest("other", true, "FORBIDDEN")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+    }
+
+    @Test
+    void revokeRejectsKeyFromAnotherMailbox() {
+        AgentApiKey otherMailbox = key(1L, "other", true, "FORBIDDEN", "ACTIVE");
+        otherMailbox.setMailboxId(11L);
+        when(keyMapper.selectById(1L)).thenReturn(otherMailbox);
+
+        assertThatThrownBy(() -> service.revoke(1L, MailboxRef.account(10L), 1L, "x"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+    }
+
+    @Test
+    void internalRevokeAllRevokesEveryActiveKeyOfTheMailbox() {
+        when(keyMapper.revokeAll(eq("ACCOUNT"), eq(10L), any(LocalDateTime.class), anyString())).thenReturn(3);
+
+        int revoked = service.revokeAllForMailbox(MailboxRef.account(10L), "native mailbox deleted");
+
+        assertThat(revoked).isEqualTo(3);
+        verify(keyMapper).revokeAll(eq("ACCOUNT"), eq(10L), any(LocalDateTime.class), eq("native mailbox deleted"));
+    }
+
+    private AgentApiKey key(Long id, String name, boolean read, String sendPolicy, String status) {
+        AgentApiKey key = new AgentApiKey();
+        key.setId(id);
+        key.setUserId(1L);
+        key.setMailboxType("ACCOUNT");
+        key.setMailboxId(10L);
+        key.setName(name);
+        key.setKeyPrefix("smk_" + id + "abcd");
+        key.setKeyHash("hash-" + id);
+        key.setReadAllowed(read);
+        key.setSendPolicy(sendPolicy);
+        key.setStatus(status);
+        key.setCreatedAt(LocalDateTime.now());
+        return key;
+    }
+}

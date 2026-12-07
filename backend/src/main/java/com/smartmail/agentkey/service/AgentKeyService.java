@@ -1,0 +1,222 @@
+package com.smartmail.agentkey.service;
+
+import com.smartmail.agentkey.dto.AgentKeyPermissionsView;
+import com.smartmail.agentkey.dto.AgentKeyResponse;
+import com.smartmail.agentkey.dto.AgentMailboxView;
+import com.smartmail.agentkey.dto.IssueAgentKeyRequest;
+import com.smartmail.agentkey.dto.IssuedAgentKeyResponse;
+import com.smartmail.agentkey.entity.AgentApiKey;
+import com.smartmail.agentkey.mapper.AgentApiKeyMapper;
+import com.smartmail.common.exception.BusinessException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Issues, lists and independently revokes mailbox-scoped Agent Keys. A Key binds one
+ * mailbox internal ID and one permission combination. Raw Key material is shown once
+ * and only its SHA-256 hash is persisted.
+ */
+@Service
+public class AgentKeyService implements AgentKeyVerifier {
+
+    private static final String RAW_PREFIX = "smk_";
+    private static final int RAW_BYTES = 32;
+    private static final int PREFIX_LENGTH = 16;
+
+    private final AgentApiKeyMapper keyMapper;
+    private final MailboxDirectory mailboxDirectory;
+    private final SecureRandom random = new SecureRandom();
+
+    public AgentKeyService(AgentApiKeyMapper keyMapper, MailboxDirectory mailboxDirectory) {
+        this.keyMapper = keyMapper;
+        this.mailboxDirectory = mailboxDirectory;
+    }
+
+    @Transactional
+    public IssuedAgentKeyResponse issue(Long userId, MailboxRef mailbox, IssueAgentKeyRequest request) {
+        MailboxIdentity identity = requireOwnedMailbox(userId, mailbox);
+        String raw = generateRawKey();
+        SendPolicy sendPolicy = SendPolicy.parse(request.sendPolicy());
+        LocalDateTime now = LocalDateTime.now();
+
+        AgentApiKey key = new AgentApiKey();
+        key.setUserId(userId);
+        key.setMailboxType(mailbox.type());
+        key.setMailboxId(mailbox.id());
+        key.setName(request.name().trim());
+        key.setKeyPrefix(raw.substring(0, PREFIX_LENGTH));
+        key.setKeyHash(hash(raw));
+        key.setReadAllowed(request.readAllowedOrDefault());
+        key.setSendPolicy(sendPolicy.name());
+        key.setStatus("ACTIVE");
+        key.setCreatedAt(now);
+        keyMapper.insert(key);
+
+        return new IssuedAgentKeyResponse(raw, toResponse(key, identity));
+    }
+
+    public List<AgentKeyResponse> list(Long userId, MailboxRef mailbox) {
+        MailboxIdentity identity = requireOwnedMailbox(userId, mailbox);
+        return keyMapper.listByMailbox(userId, mailbox.type(), mailbox.id()).stream()
+                .map(key -> toResponse(key, identity))
+                .toList();
+    }
+
+    @Transactional
+    public void revoke(Long userId, MailboxRef mailbox, Long keyId, String reason) {
+        AgentApiKey key = keyMapper.selectById(keyId);
+        if (key == null
+                || !userId.equals(key.getUserId())
+                || !mailbox.type().equals(key.getMailboxType())
+                || !mailbox.id().equals(key.getMailboxId())) {
+            throw new BusinessException(404, "Key 不存在或不属于该邮箱");
+        }
+        revokeEntity(key, reason == null || reason.isBlank() ? "owner revoked" : reason.trim());
+    }
+
+    @Transactional
+    public int revokeAllForOwner(Long userId, MailboxRef mailbox, String reason) {
+        requireOwnedMailbox(userId, mailbox);
+        return revokeAllForMailbox(mailbox, reason);
+    }
+
+    /**
+     * Integration entry used by native mailbox deletion or operators. It deliberately
+     * does not require a session owner because the caller has already authenticated
+     * through the internal token.
+     */
+    @Transactional
+    public int revokeAllForMailbox(MailboxRef mailbox, String reason) {
+        return keyMapper.revokeAll(
+                mailbox.type(),
+                mailbox.id(),
+                LocalDateTime.now(),
+                reason == null || reason.isBlank() ? "mailbox revoked" : reason.trim()
+        );
+    }
+
+    @Override
+    public AgentKeyVerification verify(String rawKey) {
+        if (rawKey == null || rawKey.isBlank() || !rawKey.startsWith(RAW_PREFIX)) {
+            return AgentKeyVerification.invalid("INVALID_KEY_FORMAT", null);
+        }
+        AgentApiKey key = keyMapper.findByHash(hash(rawKey));
+        if (key == null) {
+            return AgentKeyVerification.invalid("KEY_NOT_FOUND", null);
+        }
+        MailboxIdentity identity = mailboxDirectory.find(MailboxRef.of(key.getMailboxType(), key.getMailboxId()))
+                .orElse(null);
+        AgentKeyContext context = toContext(key, identity);
+        if (!"ACTIVE".equals(key.getStatus())) {
+            return AgentKeyVerification.invalid("KEY_REVOKED", context);
+        }
+        if (identity == null) {
+            return AgentKeyVerification.invalid("MAILBOX_NOT_FOUND", context);
+        }
+        return AgentKeyVerification.valid(context);
+    }
+
+    @Transactional
+    public void touch(Long keyId) {
+        AgentApiKey key = keyMapper.selectById(keyId);
+        if (key != null) {
+            key.setLastUsedAt(LocalDateTime.now());
+            keyMapper.updateById(key);
+        }
+    }
+
+    public String prefixOf(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) {
+            return null;
+        }
+        return rawKey.substring(0, Math.min(PREFIX_LENGTH, rawKey.length()));
+    }
+
+    private void revokeEntity(AgentApiKey key, String reason) {
+        if (!"ACTIVE".equals(key.getStatus())) {
+            return;
+        }
+        key.setStatus("REVOKED");
+        key.setRevokedAt(LocalDateTime.now());
+        key.setRevokedReason(reason);
+        keyMapper.updateById(key);
+    }
+
+    private MailboxIdentity requireOwnedMailbox(Long userId, MailboxRef mailbox) {
+        return mailboxDirectory.findOwned(userId, mailbox)
+                .orElseThrow(() -> new BusinessException(404, "邮箱不存在或无权管理"));
+    }
+
+    private String generateRawKey() {
+        byte[] bytes = new byte[RAW_BYTES];
+        random.nextBytes(bytes);
+        return RAW_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private String hash(String rawKey) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(rawKey.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    private AgentKeyResponse toResponse(AgentApiKey key, MailboxIdentity identity) {
+        SendPolicy policy = SendPolicy.parse(key.getSendPolicy());
+        boolean active = "ACTIVE".equals(key.getStatus());
+        return new AgentKeyResponse(
+                key.getId(),
+                key.getKeyPrefix(),
+                key.getName(),
+                new AgentMailboxView(
+                        key.getMailboxType(),
+                        key.getMailboxId(),
+                        identity == null ? null : identity.address(),
+                        identity == null ? null : identity.provider()
+                ),
+                new AgentKeyPermissionsView(
+                        Boolean.TRUE.equals(key.getReadAllowed()),
+                        policy.name().toUpperCase(Locale.ROOT),
+                        active && policy.canSendDirectly(),
+                        active && policy.requiresApproval()
+                ),
+                key.getStatus(),
+                key.getCreatedAt(),
+                key.getLastUsedAt(),
+                key.getRevokedAt(),
+                key.getRevokedReason()
+        );
+    }
+
+    private AgentKeyContext toContext(AgentApiKey key, MailboxIdentity identity) {
+        return new AgentKeyContext(
+                key.getId(),
+                key.getUserId(),
+                key.getName(),
+                key.getKeyPrefix(),
+                MailboxRef.of(key.getMailboxType(), key.getMailboxId()),
+                identity == null ? null : identity.address(),
+                identity == null ? null : identity.provider(),
+                Boolean.TRUE.equals(key.getReadAllowed()),
+                SendPolicy.parse(key.getSendPolicy()),
+                key.getStatus(),
+                key.getCreatedAt(),
+                key.getLastUsedAt()
+        );
+    }
+}
