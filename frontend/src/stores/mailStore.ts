@@ -25,7 +25,7 @@ import type {
   WorkspaceView
 } from '../types/mail'
 
-export const STANDARD_FOLDER_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'TRASH', 'JUNK']
+export const STANDARD_FOLDER_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'ARCHIVE', 'TRASH', 'JUNK']
 export const SMART_VIEW_IDS = ['VIEW_TODAY', 'VIEW_IMPORTANT', 'VIEW_UNREAD', 'VIEW_JUNK']
 
 const SMART_VIEW_MAP: Record<string, string> = {
@@ -60,6 +60,7 @@ export const useMailStore = defineStore('mail', () => {
     { id: 'STARRED', name: '标星', count: 0, color: '#f59e0b' },
     { id: 'SENT', name: '已发送', count: 0, color: '#10b981' },
     { id: 'DRAFTS', name: '草稿', count: 0, color: '#8b5cf6' },
+    { id: 'ARCHIVE', name: '归档', count: 0, color: '#0ea5e9' },
     { id: 'TRASH', name: '垃圾箱', count: 0, color: '#ef4444' },
     { id: 'JUNK', name: '垃圾邮件', count: 0, color: '#6b7280' }
   ])
@@ -92,6 +93,13 @@ export const useMailStore = defineStore('mail', () => {
   const defaultAccount = computed(
     () => activeAccounts.value.find(a => a.isDefault) || activeAccounts.value[0] || null
   )
+  const externalAccounts = computed(() =>
+    accounts.value.filter(a => a.providerType !== 'SMARTMAIL' && a.status !== 'DISCONNECTED')
+  )
+  const accountIssues = computed(() =>
+    accounts.value.filter(a => a.status === 'AUTH_EXPIRED' || a.status === 'ERROR' || a.syncStatus === 'ERROR')
+  )
+  const syncingExternal = ref(false)
 
   const currentMailItems = computed((): MailboxItem[] => {
     return mailboxItems.value
@@ -119,6 +127,7 @@ export const useMailStore = defineStore('mail', () => {
       f.sender?.trim() ||
       f.folder ||
       f.categoryId !== undefined ||
+      f.accountId !== undefined ||
       f.read !== undefined ||
       f.dateFrom ||
       f.dateTo
@@ -209,6 +218,11 @@ export const useMailStore = defineStore('mail', () => {
         ...v,
         label: viewNameMap[v.key] || v.label
       }))
+      const archiveFolder = (res.folders || []).find(f => f.key === 'archive')
+      const archiveLabel = labels.value.find(l => l.id === 'ARCHIVE')
+      if (archiveFolder && archiveLabel) {
+        archiveLabel.count = archiveFolder.count ?? 0
+      }
     } catch (err) {
       console.error('Failed to load workspace views:', err)
     }
@@ -450,6 +464,7 @@ export const useMailStore = defineStore('mail', () => {
       sender: params.sender,
       folder: params.folder,
       categoryId: params.categoryId,
+      accountId: params.accountId,
       read: params.read,
       dateFrom: params.dateFrom,
       dateTo: params.dateTo
@@ -873,11 +888,45 @@ export const useMailStore = defineStore('mail', () => {
   const generateDailyBriefing = async (): Promise<DailyBriefingResponse> => {
     briefingLoading.value = true
     try {
-      const res = await apiClient.getDailyBriefing()
+      const res = activeAccountId.value !== null
+        ? await apiClient.getDailyBriefing(activeAccountId.value)
+        : await apiClient.getDailyBriefing()
       dailyBriefing.value = res
       return res
     } finally {
       briefingLoading.value = false
+    }
+  }
+
+  const archiveItem = async (itemId: number): Promise<void> => {
+    await moveMail(itemId, 'ARCHIVE')
+  }
+
+  const batchArchive = async (): Promise<void> => {
+    await batchMove('ARCHIVE')
+  }
+
+  const syncAllExternalAccounts = async (): Promise<number> => {
+    const targets = activeAccounts.value.filter(a =>
+      a.providerType !== 'SMARTMAIL' && (activeAccountId.value === null || a.id === activeAccountId.value)
+    )
+    if (!targets.length) {
+      await refreshCurrent()
+      return 0
+    }
+    syncingExternal.value = true
+    let totalFetched = 0
+    try {
+      for (const acc of targets) {
+        const res = await apiClient.syncMailAccount(acc.id)
+        totalFetched += res.fetchedCount || 0
+      }
+      await loadAccounts()
+      await refreshCurrent()
+      void refreshUnreadCounts()
+      return totalFetched
+    } finally {
+      syncingExternal.value = false
     }
   }
 
@@ -1012,6 +1061,9 @@ export const useMailStore = defineStore('mail', () => {
     providerDescriptors,
     activeAccountId,
     activeAccounts,
+    externalAccounts,
+    accountIssues,
+    syncingExternal,
     defaultAccount,
     mailDomain,
     selfProvisionEnabled,
@@ -1066,6 +1118,8 @@ export const useMailStore = defineStore('mail', () => {
     batchStar,
     batchDelete,
     batchMove,
+    archiveItem,
+    batchArchive,
     changeCategory,
     changeItemCategory,
     removeItemCategory,
@@ -1086,6 +1140,7 @@ export const useMailStore = defineStore('mail', () => {
     setDefaultAccount,
     disconnectAccount,
     syncAccount,
+    syncAllExternalAccounts,
     testImapSmtpConnection,
     connectImapSmtpAccount,
     getMailById,

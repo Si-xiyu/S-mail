@@ -28,7 +28,7 @@ import java.util.Set;
 
 @Service
 public class MailboxService {
-    private static final Set<String> MOVABLE_FOLDERS = Set.of("INBOX", "JUNK");
+    private static final Set<String> MOVABLE_FOLDERS = Set.of("INBOX", "JUNK", "ARCHIVE");
 
     private final MailboxItemMapper mailboxMapper;
     private final MailMessageMapper mailMapper;
@@ -226,6 +226,13 @@ public class MailboxService {
                 item.getReceivedAt(),
                 categories
         );
+    }
+
+    public void propagateRemoteUpdateIfApplicable(MailboxItem item, MessageUpdate update) {
+        if (item == null || update == null) {
+            return;
+        }
+        propagateRemoteUpdate(item, update);
     }
 
     private void propagateRemoteUpdate(MailboxItem item, MessageUpdate update) {

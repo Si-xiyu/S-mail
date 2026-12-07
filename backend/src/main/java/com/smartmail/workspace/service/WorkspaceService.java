@@ -129,12 +129,14 @@ public class WorkspaceService {
                         new FolderItem("inbox", "Inbox", mailboxItemMapper.countByFolder(userId, "INBOX")),
                         new FolderItem("sent", "Sent", mailboxItemMapper.countByFolder(userId, "SENT")),
                         new FolderItem("drafts", "Drafts", mailboxItemMapper.countByFolder(userId, "DRAFTS")),
+                        new FolderItem("archive", "Archive", mailboxItemMapper.countByFolder(userId, "ARCHIVE")),
                         new FolderItem("trash", "Trash", mailboxItemMapper.countByFolder(userId, "TRASH"))
                 )
                 : List.of(
                         new FolderItem("inbox", "Inbox", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "INBOX")),
                         new FolderItem("sent", "Sent", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "SENT")),
                         new FolderItem("drafts", "Drafts", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "DRAFTS")),
+                        new FolderItem("archive", "Archive", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "ARCHIVE")),
                         new FolderItem("trash", "Trash", mailboxItemMapper.countByAccountAndFolder(userId, accountId, "TRASH"))
                 );
 
@@ -298,7 +300,8 @@ public class WorkspaceService {
                     cats,
                     item.getAccountId(),
                     accountEmail,
-                    providerType
+                    providerType,
+                    item.getSyncStatus() != null ? item.getSyncStatus() : "SYNCED"
             ));
         }
 
@@ -382,7 +385,8 @@ public class WorkspaceService {
                 msg.getSentAt(),
                 item.getAccountId(),
                 detailAccountEmail,
-                detailProviderType
+                detailProviderType,
+                item.getSyncStatus() != null ? item.getSyncStatus() : "SYNCED"
         );
     }
 
@@ -511,6 +515,7 @@ public class WorkspaceService {
         return switch (view) {
             case "sent" -> "SENT";
             case "drafts" -> "DRAFTS";
+            case "archive" -> "ARCHIVE";
             case "trash" -> "TRASH";
             case "junk" -> "JUNK";
             default -> "INBOX";

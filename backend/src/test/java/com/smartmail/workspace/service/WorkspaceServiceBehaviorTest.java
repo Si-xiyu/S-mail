@@ -171,6 +171,31 @@ class WorkspaceServiceBehaviorTest {
         assertThat(page.records()).extracting("itemId").containsExactly(2L);
     }
 
+    @Test
+    void getViewsIncludesArchiveAndListMailItemsPropagatesSyncStatus() {
+        when(mailboxItemMapper.countByFolder(1L, "ARCHIVE")).thenReturn(3L);
+        when(categoryMapper.listByUser(1L)).thenReturn(List.of());
+
+        var views = workspaceService.getViews();
+        assertThat(views.folders()).anySatisfy(f -> {
+            assertThat(f.key()).isEqualTo("archive");
+            assertThat(f.count()).isEqualTo(3L);
+        });
+
+        var item = mailboxItem(21L, 301L);
+        item.setFolder("ARCHIVE");
+        item.setSyncStatus("PENDING");
+        when(mailboxItemMapper.listByFolder(1L, "ARCHIVE", 20L, 0L)).thenReturn(List.of(item));
+        when(mailboxItemMapper.countByFolder(1L, "ARCHIVE")).thenReturn(1L);
+        when(mailMessageMapper.selectBatchIds(anySet())).thenReturn(List.of(mailMessage(301L, "Archived note")));
+
+        var page = workspaceService.listMailItems("archive", null, null, 1, 20);
+        assertThat(page.records()).singleElement().satisfies(brief -> {
+            assertThat(brief.folder()).isEqualTo("ARCHIVE");
+            assertThat(brief.syncStatus()).isEqualTo("PENDING");
+        });
+    }
+
     private MailboxItem mailboxItem(Long itemId, Long mailId) {
         MailboxItem item = new MailboxItem();
         item.setId(itemId);

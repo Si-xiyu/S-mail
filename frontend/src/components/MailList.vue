@@ -2,6 +2,7 @@
 import { ElMessage } from 'element-plus'
 import {
   AlertTriangle,
+  Archive,
   ChevronLeft,
   ChevronRight,
   Inbox,
@@ -29,6 +30,7 @@ const selectedItemId = ref<number | null>(null)
 
 const emit = defineEmits<{
   selectMail: [itemId: number]
+  openSettings: []
 }>()
 
 const showBriefing = computed(() =>
@@ -82,6 +84,36 @@ const handleQuickDelete = async (item: MailboxItem) => {
   }
 }
 
+const handleQuickArchive = async (item: MailboxItem) => {
+  try {
+    await mailStore.moveMail(item.itemId, 'ARCHIVE')
+    ElMessage.success('已归档')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '归档失败')
+  }
+}
+
+const handleSyncExternal = async () => {
+  try {
+    const count = await mailStore.syncAllExternalAccounts()
+    ElMessage.success(count > 0 ? `已从外部邮箱同步 ${count} 封新邮件` : '外部邮箱已是最新')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '外部邮箱同步失败')
+  }
+}
+
+const visibleAccountIssues = computed(() => {
+  const issues = mailStore.accountIssues || []
+  if (mailStore.activeAccountId === null) return issues
+  return issues.filter(a => a.id === mailStore.activeAccountId)
+})
+
+const providerBadgeLabel = (providerType?: string | null) => {
+  if (providerType === 'IMAP_SMTP') return 'IMAP'
+  if (providerType === 'GMAIL') return 'Gmail'
+  return '本地'
+}
+
 const runBatch = async (fn: () => Promise<void>, okText: string) => {
   try {
     await fn()
@@ -132,11 +164,24 @@ const priorityLabel = (priority: string) => {
           <RefreshCw :size="15" :class="{ spinning: mailStore.isLoading }" />
         </button>
 
+        <button
+          v-if="mailStore.externalAccounts?.length > 0"
+          type="button"
+          class="sync-external-btn"
+          title="同步外部邮箱（QQ / IMAP）"
+          :disabled="mailStore.syncingExternal"
+          @click="handleSyncExternal"
+        >
+          <RefreshCw :size="13" :class="{ spinning: mailStore.syncingExternal }" />
+          <span>{{ mailStore.syncingExternal ? '同步中…' : '同步外部邮箱' }}</span>
+        </button>
+
         <div v-if="mailStore.selectedItemIds.length > 0" class="batch-bar">
           <span class="batch-count">已选 {{ mailStore.selectedItemIds.length }} 项</span>
           <button type="button" @click="runBatch(() => mailStore.batchMarkRead(true), '已标为已读')">标已读</button>
           <button type="button" @click="runBatch(() => mailStore.batchMarkRead(false), '已标为未读')">标未读</button>
           <button type="button" @click="runBatch(() => mailStore.batchStar(true), '已标星')">标星</button>
+          <button type="button" @click="runBatch(() => mailStore.batchArchive(), '已归档')">归档</button>
           <button type="button" @click="runBatch(() => mailStore.batchMove('JUNK'), '已移至垃圾邮件')">移至 Junk</button>
           <button type="button" class="danger" @click="runBatch(() => mailStore.batchDelete(), '已删除')">删除</button>
         </div>
@@ -158,6 +203,18 @@ const priorityLabel = (priority: string) => {
           <ChevronRight :size="14" />
         </button>
       </div>
+    </div>
+
+    <div v-if="visibleAccountIssues.length > 0" class="account-warning-banner">
+      <div class="warning-copy">
+        <AlertTriangle :size="14" />
+        <span>
+          邮箱 {{ visibleAccountIssues[0].emailAddress }} 处于
+          {{ visibleAccountIssues[0].status === 'AUTH_EXPIRED' ? '授权已失效' : '同步异常' }}状态
+          <template v-if="visibleAccountIssues[0].lastError">（{{ visibleAccountIssues[0].lastError }}）</template>
+        </span>
+      </div>
+      <button type="button" @click="emit('openSettings')">前往重新授权</button>
     </div>
 
     <div v-if="mailStore.error" class="error-state">
@@ -219,7 +276,7 @@ const priorityLabel = (priority: string) => {
             <div class="sender-wrap">
               <span class="sender-name">{{ item.senderEmail }}</span>
               <span v-if="item.accountEmail" class="source-account-pill" :title="`所属账户: ${item.accountEmail}`">
-                {{ item.accountEmail }}
+                [{{ providerBadgeLabel(item.providerType) }}] {{ item.accountEmail }}
               </span>
             </div>
             <div class="right-slot">
@@ -239,6 +296,14 @@ const priorityLabel = (priority: string) => {
                   @click="handleToggleStar(item)"
                 >
                   <Star :size="13" :fill="item.starred ? 'currentColor' : 'none'" />
+                </button>
+                <button
+                  v-if="item.folder !== 'ARCHIVE' && item.folder !== 'SENT' && item.folder !== 'TRASH'"
+                  type="button"
+                  title="归档"
+                  @click="handleQuickArchive(item)"
+                >
+                  <Archive :size="13" />
                 </button>
                 <button
                   type="button"
@@ -439,6 +504,59 @@ const priorityLabel = (priority: string) => {
   cursor: pointer;
   display: grid;
   place-items: center;
+}
+
+.sync-external-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sync-external-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.sync-external-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.account-warning-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  border-bottom: 1px solid var(--warning-border);
+  font-size: 12px;
+}
+
+.warning-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.account-warning-banner button {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .error-state {

@@ -659,10 +659,15 @@ export async function aiPreSendCheck(payload: PreSendCheckPayload): Promise<PreS
   return data.data
 }
 
-export async function getDailyBriefing(): Promise<DailyBriefingResponse> {
-  const { data } = await http.post<ApiResponse<DailyBriefingResponse>>('/ai/briefing', {}, {
-    timeout: 35000
-  })
+export async function getDailyBriefing(accountId?: number | null): Promise<DailyBriefingResponse> {
+  const { data } = await http.post<ApiResponse<DailyBriefingResponse>>(
+    '/ai/briefing',
+    {},
+    {
+      params: accountId ? { accountId } : undefined,
+      timeout: 35000
+    }
+  )
   if (data.code !== 0) {
     throw new Error(data.message || '生成今日简报失败')
   }

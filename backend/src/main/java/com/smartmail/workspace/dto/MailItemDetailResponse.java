@@ -23,7 +23,8 @@ public record MailItemDetailResponse(
         LocalDateTime sentAt,
         Long accountId,
         String accountEmail,
-        String providerType
+        String providerType,
+        String syncStatus
 ) {
     public MailItemDetailResponse(
             Long itemId,
@@ -43,7 +44,31 @@ public record MailItemDetailResponse(
             LocalDateTime sentAt
     ) {
         this(itemId, mailId, folder, senderEmail, recipients, subject, contentText, contentHtml,
-                read, starred, priority, analysis, attachments, agent, sentAt, null, null, null);
+                read, starred, priority, analysis, attachments, agent, sentAt, null, null, null, "SYNCED");
+    }
+
+    public MailItemDetailResponse(
+            Long itemId,
+            Long mailId,
+            String folder,
+            String senderEmail,
+            List<String> recipients,
+            String subject,
+            String contentText,
+            String contentHtml,
+            Boolean read,
+            Boolean starred,
+            String priority,
+            AnalysisSummary analysis,
+            List<AttachmentResponse> attachments,
+            AgentAvailability agent,
+            LocalDateTime sentAt,
+            Long accountId,
+            String accountEmail,
+            String providerType
+    ) {
+        this(itemId, mailId, folder, senderEmail, recipients, subject, contentText, contentHtml,
+                read, starred, priority, analysis, attachments, agent, sentAt, accountId, accountEmail, providerType, "SYNCED");
     }
     public record AnalysisSummary(
             String status,

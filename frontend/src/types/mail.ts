@@ -188,6 +188,7 @@ export interface MailboxItem {
   accountId?: number | null
   accountEmail?: string | null
   providerType?: MailProviderType | null
+  syncStatus?: string
 }
 
 export interface MailDetail {
@@ -243,6 +244,7 @@ export interface WorkspaceMailDetail {
   accountId?: number | null
   accountEmail?: string | null
   providerType?: MailProviderType | null
+  syncStatus?: string
 }
 
 export interface Attachment {

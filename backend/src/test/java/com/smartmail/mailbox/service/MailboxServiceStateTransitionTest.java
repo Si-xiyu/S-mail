@@ -118,6 +118,25 @@ class MailboxServiceStateTransitionTest {
         assertThat(item2.getFolder()).isEqualTo("TRASH");
     }
 
+    @Test
+    void archiveAndRestorePreserveArchiveFolder() {
+        MailboxItem item = item(12L, "INBOX");
+        when(mailboxMapper.selectById(12L)).thenReturn(item);
+
+        service.move(12L, "ARCHIVE");
+        assertThat(item.getFolder()).isEqualTo("ARCHIVE");
+
+        service.delete(12L);
+        assertThat(item.getFolder()).isEqualTo("TRASH");
+        assertThat(item.getOriginalFolder()).isEqualTo("ARCHIVE");
+
+        service.move(12L, "RESTORE");
+        assertThat(item.getFolder()).isEqualTo("ARCHIVE");
+
+        service.move(12L, "INBOX");
+        assertThat(item.getFolder()).isEqualTo("INBOX");
+    }
+
     private MailboxItem item(Long id, String folder) {
         MailboxItem item = new MailboxItem();
         item.setId(id);

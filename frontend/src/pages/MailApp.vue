@@ -153,6 +153,7 @@ const handleSelectMail = (itemId: number) => {
         :compact="isSplitMode"
         :active-item-id="selectedItemId"
         @select-mail="handleSelectMail"
+        @open-settings="showSettings = true"
       />
 
       <div v-if="isSplitMode" class="reading-pane">

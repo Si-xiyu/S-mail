@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import {
+  Archive,
   Bell,
   Calendar,
   Check,
@@ -12,6 +13,7 @@ import {
   Mail,
   Pencil,
   Plus,
+  RefreshCw,
   Send,
   Settings,
   ShieldAlert,
@@ -89,11 +91,33 @@ const selectLabel = (labelId: string) => {
   void mailStore.selectLabel(labelId)
 }
 
+const syncingAccountId = ref<number | null>(null)
+
+const handleSyncOneAccount = async (accountId: number) => {
+  if (syncingAccountId.value !== null) return
+  syncingAccountId.value = accountId
+  try {
+    const res = await mailStore.syncAccount(accountId)
+    ElMessage.success(res.fetchedCount > 0 ? `已同步 ${res.fetchedCount} 封新邮件` : '暂无新邮件')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '同步邮箱失败')
+  } finally {
+    syncingAccountId.value = null
+  }
+}
+
+const providerShortTag = (providerType: string) => {
+  if (providerType === 'IMAP_SMTP') return 'IMAP'
+  if (providerType === 'GMAIL') return 'Gmail'
+  return '本地'
+}
+
 const ICON_MAP: Record<string, Component> = {
   INBOX: Inbox,
   STARRED: Star,
   SENT: Send,
   DRAFTS: FileEdit,
+  ARCHIVE: Archive,
   TRASH: Trash2,
   JUNK: ShieldBan,
   VIEW_TODAY: Calendar,
@@ -181,7 +205,17 @@ const handleDeleteLabel = async (label: Label) => {
     <nav class="labels-section">
       <!-- 多邮箱账户切换 -->
       <div v-if="mailStore.accounts.length > 0" class="labels-group">
-        <div class="group-title">邮箱账户</div>
+        <div class="group-header-row">
+          <span class="group-title">邮箱账户</span>
+          <button
+            type="button"
+            class="quick-add-account-btn"
+            title="绑定或管理邮箱账户"
+            @click="emit('settingsClick')"
+          >
+            + 添加
+          </button>
+        </div>
         <button
           type="button"
           class="label-item account-switch-btn"
@@ -192,19 +226,36 @@ const handleDeleteLabel = async (label: Label) => {
           <span class="label-name">全部邮箱</span>
           <span v-if="mailStore.unreadCount > 0" class="label-count">{{ mailStore.unreadCount }}</span>
         </button>
-        <button
-          v-for="acc in mailStore.accounts"
-          :key="acc.id"
-          type="button"
-          class="label-item account-switch-btn"
-          :class="{ active: mailStore.activeAccountId === acc.id }"
-          :title="acc.emailAddress"
-          @click="mailStore.selectAccount(acc.id)"
-        >
-          <Mail :size="14" class="label-icon" />
-          <span class="label-name">{{ acc.displayName || acc.emailAddress }}</span>
-          <span v-if="acc.unreadCount > 0" class="label-count">{{ acc.unreadCount }}</span>
-        </button>
+        <div v-for="acc in mailStore.accounts" :key="acc.id" class="account-row">
+          <button
+            type="button"
+            class="label-item account-switch-btn"
+            :class="{ active: mailStore.activeAccountId === acc.id }"
+            :title="acc.lastError ? `${acc.emailAddress} (${acc.lastError})` : acc.emailAddress"
+            @click="mailStore.selectAccount(acc.id)"
+          >
+            <span
+              class="acc-status-dot"
+              :class="{
+                warn: acc.status === 'AUTH_EXPIRED' || acc.status === 'ERROR' || acc.syncStatus === 'ERROR',
+                ok: acc.status === 'ACTIVE' && acc.syncStatus !== 'ERROR'
+              }"
+            />
+            <span class="label-name">{{ acc.displayName || acc.emailAddress }}</span>
+            <span class="acc-provider-tag">{{ providerShortTag(acc.providerType) }}</span>
+            <span v-if="acc.unreadCount > 0" class="label-count">{{ acc.unreadCount }}</span>
+          </button>
+          <button
+            v-if="acc.providerType !== 'SMARTMAIL' && acc.status === 'ACTIVE'"
+            type="button"
+            class="account-sync-btn"
+            title="立即同步此邮箱"
+            :disabled="syncingAccountId === acc.id"
+            @click.stop="handleSyncOneAccount(acc.id)"
+          >
+            <RefreshCw :size="12" :class="{ spinning: syncingAccountId === acc.id }" />
+          </button>
+        </div>
       </div>
 
       <!-- AI 智能视图（仅 AI Workspace 模式） -->
@@ -431,6 +482,90 @@ const handleDeleteLabel = async (label: Label) => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.group-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+
+.quick-add-account-btn {
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.quick-add-account-btn:hover {
+  background: var(--accent-soft);
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.account-row .account-switch-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.account-sync-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 5px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.account-sync-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.acc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+
+.acc-status-dot.ok {
+  background: #10b981;
+}
+
+.acc-status-dot.warn {
+  background: #ef4444;
+}
+
+.acc-provider-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.spinning {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .group-title {

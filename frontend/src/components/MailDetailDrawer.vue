@@ -2,6 +2,7 @@
 import { ElMessage } from 'element-plus'
 import {
   AlertTriangle,
+  Archive,
   Bot,
   Forward,
   Paperclip,
@@ -46,6 +47,7 @@ const loading = ref(false)
 const replyMode = ref<'none' | 'reply' | 'forward'>('none')
 const replyTo = ref('')
 const replyContent = ref('')
+const replyAccountId = ref<number | null>(null)
 const sending = ref(false)
 const checkingReply = ref(false)
 const showReplyPolish = ref(false)
@@ -87,6 +89,7 @@ const customLabels = computed(() =>
 )
 const isTrash = computed(() => detail.value?.folder === 'TRASH')
 const isSent = computed(() => detail.value?.folder === 'SENT')
+const isArchive = computed(() => detail.value?.folder === 'ARCHIVE')
 const detailAccountId = computed(() => {
   if (workspaceDetail.value?.accountId) return workspaceDetail.value.accountId
   const matched = mailStore.mailboxItems.find(m => m.itemId === detail.value?.itemId)
@@ -145,12 +148,34 @@ const load = async () => {
 
 watch(() => props.itemId, load, { immediate: true })
 
+const resolveDefaultReplyAccountId = () => {
+  const active = mailStore.activeAccounts
+  if (!active.length) return null
+  if (detailAccountId.value && active.some(a => a.id === detailAccountId.value)) {
+    return detailAccountId.value
+  }
+  return mailStore.defaultAccount?.id ?? active[0].id
+}
+
+const isOwnedSenderAddress = (senderEmail: string) => {
+  const normalized = senderEmail.trim().toLowerCase()
+  if (mailStore.user?.email && mailStore.user.email.trim().toLowerCase() === normalized) {
+    return true
+  }
+  return mailStore.accounts.some(acc => acc.emailAddress.trim().toLowerCase() === normalized)
+}
+
 const startReply = () => {
   if (!detail.value) return
   replyMode.value = 'reply'
-  replyTo.value = detail.value.senderEmail === mailStore.user?.email
-    ? detail.value.recipients[0] || ''
-    : detail.value.senderEmail
+  const sender = detail.value.senderEmail
+  if (isOwnedSenderAddress(sender)) {
+    const externalRecipient = detail.value.recipients.find(r => !isOwnedSenderAddress(r))
+    replyTo.value = externalRecipient || detail.value.recipients[0] || ''
+  } else {
+    replyTo.value = sender
+  }
+  replyAccountId.value = resolveDefaultReplyAccountId()
   replyContent.value = ''
 }
 
@@ -158,6 +183,7 @@ const startForward = () => {
   if (!detail.value) return
   replyMode.value = 'forward'
   replyTo.value = ''
+  replyAccountId.value = resolveDefaultReplyAccountId()
   replyContent.value = `\n\n---------- 转发邮件 ----------\n发件人：${detail.value.senderEmail}\n主题：${detail.value.subject}\n\n${detail.value.contentText}`
 }
 
@@ -257,7 +283,7 @@ const executeSendReply = async () => {
         : isReply ? detail.value.subject : `Fwd: ${detail.value.subject}`,
       contentText: replyContent.value,
       parentMailId: isReply ? detail.value.mailId : undefined,
-      accountId: isReply && detailAccountId.value ? detailAccountId.value : undefined
+      accountId: replyAccountId.value ?? (detailAccountId.value ?? undefined)
     })
     if (isReply) {
       thread.value = await mailStore.getMailThread(detail.value.mailId, true)
@@ -355,6 +381,28 @@ const moveToJunk = async () => {
   if (!detail.value) return
   try {
     await mailStore.moveMail(detail.value.itemId, 'JUNK')
+    emit('close')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '移动邮件失败')
+  }
+}
+
+const archiveMail = async () => {
+  if (!detail.value) return
+  try {
+    await mailStore.moveMail(detail.value.itemId, 'ARCHIVE')
+    ElMessage.success('邮件已归档')
+    emit('close')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '归档邮件失败')
+  }
+}
+
+const unarchiveMail = async () => {
+  if (!detail.value) return
+  try {
+    await mailStore.moveMail(detail.value.itemId, 'INBOX')
+    ElMessage.success('已移回收件箱')
     emit('close')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '移动邮件失败')
@@ -478,10 +526,20 @@ const cancelAction = (action: AgentPendingAction) => {
               <RotateCw :size="13" />
               <span>恢复</span>
             </button>
-            <button v-else-if="!isSent" type="button" @click="moveToJunk">
-              <ShieldAlert :size="13" />
-              <span>移至 Junk</span>
+            <button v-else-if="isArchive" type="button" @click="unarchiveMail">
+              <RotateCw :size="13" />
+              <span>移回收件箱</span>
             </button>
+            <template v-else-if="!isSent">
+              <button type="button" @click="archiveMail">
+                <Archive :size="13" />
+                <span>归档</span>
+              </button>
+              <button type="button" @click="moveToJunk">
+                <ShieldAlert :size="13" />
+                <span>移至 Junk</span>
+              </button>
+            </template>
             <button type="button" class="danger-btn" @click="deleteMail">
               <Trash2 :size="13" />
               <span>{{ isTrash ? '永久删除' : '删除' }}</span>
@@ -633,6 +691,14 @@ const cancelAction = (action: AgentPendingAction) => {
           </div>
 
           <section v-if="replyMode !== 'none'" class="reply-panel">
+            <div v-if="mailStore.activeAccounts.length > 0" class="reply-from-row">
+              <label>发件账户</label>
+              <select v-model="replyAccountId" class="reply-from-select">
+                <option v-for="acc in mailStore.activeAccounts" :key="acc.id" :value="acc.id">
+                  {{ acc.displayName ? `${acc.displayName} <${acc.emailAddress}>` : acc.emailAddress }}
+                </option>
+              </select>
+            </div>
             <input v-model="replyTo" placeholder="收件人，多个地址用逗号分隔" />
             <div v-if="mailStore.aiEnabled" class="reply-polish-bar">
               <button
@@ -1208,6 +1274,28 @@ h1 {
   display: grid;
   gap: 10px;
   margin-top: 14px;
+}
+
+.reply-from-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reply-from-row label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.reply-from-select {
+  flex: 1;
+  padding: 7px 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border-radius: 8px;
+  font-size: 12.5px;
 }
 
 .reply-panel input,

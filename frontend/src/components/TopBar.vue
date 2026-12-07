@@ -43,6 +43,7 @@ const userMenuOpen = ref(false)
 const userMenuRef = ref<HTMLDivElement | null>(null)
 
 const filters = reactive({
+  accountId: '' as string | number,
   sender: '',
   folder: '',
   categoryId: '' as string | number,
@@ -63,6 +64,7 @@ const handleSearch = async () => {
   try {
     await mailStore.searchMailbox({
       keyword: searchQuery.value,
+      accountId: filters.accountId ? Number(filters.accountId) : undefined,
       sender: filters.sender.trim() || undefined,
       folder: filters.folder || undefined,
       categoryId: filters.categoryId ? Number(filters.categoryId) : undefined,
@@ -79,6 +81,7 @@ const handleSearch = async () => {
 const clearSearch = async () => {
   searchQuery.value = ''
   Object.assign(filters, {
+    accountId: '',
     sender: '',
     folder: '',
     categoryId: '',
@@ -158,6 +161,15 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 
       <div v-if="showAdvanced" class="advanced-panel">
         <div class="filter-grid">
+          <label v-if="mailStore.accounts.length > 0">
+            <span>所属账户</span>
+            <select v-model="filters.accountId">
+              <option value="">全部账户</option>
+              <option v-for="acc in mailStore.accounts" :key="acc.id" :value="acc.id">
+                {{ acc.displayName || acc.emailAddress }}
+              </option>
+            </select>
+          </label>
           <label>
             <span>发件人</span>
             <input v-model="filters.sender" placeholder="如 teacher@smartmail.local" />
@@ -168,6 +180,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
               <option value="">全部</option>
               <option value="INBOX">收件箱</option>
               <option value="SENT">已发送</option>
+              <option value="ARCHIVE">归档</option>
               <option value="JUNK">垃圾邮件</option>
               <option value="TRASH">垃圾箱</option>
             </select>
