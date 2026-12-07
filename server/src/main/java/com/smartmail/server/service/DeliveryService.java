@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class DeliveryService {
@@ -39,45 +40,40 @@ public class DeliveryService {
         Submission submission = repository.findSubmission(due.id()).orElse(null);
         if (submission == null || !"QUEUED".equals(submission.status())) return;
         long now = System.currentTimeMillis();
-        if (repository.claimSubmission(submission.id(), now) != 1) return;
+        String leaseToken = UUID.randomUUID().toString();
+        if (repository.claimSubmission(submission.id(), leaseToken, now) != 1) return;
         guard.begin(submission.mailboxId());
         try {
             var mailbox = repository.findMailbox(submission.mailboxId());
             if (mailbox.isEmpty() || !mailbox.get().active()) {
-                failTerminal(submission, "mailbox is no longer active");
+                failTerminal(submission, leaseToken, "mailbox is no longer active");
                 return;
             }
             List<SubmissionRecipient> recipients = recipients(submission);
             byte[] raw = null;
             String firstError = null;
-            boolean transientFailure = false;
             for (SubmissionRecipient recipient : recipients) {
                 if (!recipient.pending()) continue;
                 if (raw == null) raw = storage.read(submission.rawPath());
+                int attempts = recipient.attempts() + 1;
                 try {
                     sender.send(submission, raw, List.of(recipient.address()));
                     repository.updateSubmissionRecipient(submission.id(), recipient.address(),
-                            "DELIVERED", null);
+                            "DELIVERED", attempts, null);
                 } catch (SmtpSender.DeliveryFailure failure) {
-                    if (failure.permanent()) {
-                        repository.updateSubmissionRecipient(submission.id(), recipient.address(),
-                                "FAILED", cap(failure.getMessage()));
-                        firstError = failure.getMessage();
-                    } else {
-                        firstError = failure.getMessage();
-                        transientFailure = true;
-                        break;
-                    }
+                    firstError = failure.getMessage();
+                    repository.updateSubmissionRecipient(submission.id(), recipient.address(),
+                            failure.permanent() ? "FAILED" : "PENDING", attempts,
+                            cap(failure.getMessage()));
                 } catch (RuntimeException ex) {
                     firstError = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
-                    transientFailure = true;
-                    break;
+                    repository.updateSubmissionRecipient(submission.id(), recipient.address(),
+                            "PENDING", attempts, cap(firstError));
                 }
             }
-            finishRound(submission, recipients, firstError, transientFailure);
+            finishRound(submission, leaseToken, firstError);
         } catch (IOException ex) {
-            finishRound(submission, repository.listSubmissionRecipients(submission.id()),
-                    ex.getMessage(), true);
+            finishRound(submission, leaseToken, ex.getMessage());
         } finally {
             guard.end(submission.mailboxId());
         }
@@ -93,29 +89,26 @@ public class DeliveryService {
         return repository.listSubmissionRecipients(submission.id());
     }
 
-    private void finishRound(Submission submission, List<SubmissionRecipient> before, String error,
-                             boolean transientFailure) {
+    private void finishRound(Submission submission, String leaseToken, String error) {
         int attempts = submission.attempts() + 1;
         long now = System.currentTimeMillis();
         List<SubmissionRecipient> rows = repository.listSubmissionRecipients(submission.id());
-        boolean pending = rows.stream().anyMatch(SubmissionRecipient::pending);
-        if (pending && attempts >= Math.max(1, properties.getDelivery().getMaxAttempts())) {
-            for (SubmissionRecipient row : rows) {
-                if (row.pending()) {
-                    repository.updateSubmissionRecipient(submission.id(), row.address(), "FAILED",
-                            cap(error == null ? "delivery attempts exhausted" : error));
-                }
+        int maxAttempts = Math.max(1, properties.getDelivery().getMaxAttempts());
+        for (SubmissionRecipient row : rows) {
+            if (row.pending() && row.attempts() >= maxAttempts) {
+                repository.updateSubmissionRecipient(submission.id(), row.address(), "FAILED",
+                        row.attempts(), cap(error == null ? "delivery attempts exhausted" : error));
             }
-            rows = repository.listSubmissionRecipients(submission.id());
-            pending = false;
         }
+        rows = repository.listSubmissionRecipients(submission.id());
+        boolean pending = rows.stream().anyMatch(SubmissionRecipient::pending);
         String status;
         Long deliveredAt = null;
         long next = now;
         String message = cap(error);
         if (pending) {
             status = "QUEUED";
-            next = now + Math.min(300_000L, 15_000L * attempts);
+            next = now + Math.min(300_000L, Math.max(100L, properties.getDelivery().getRetryDelayMs()) * attempts);
         } else {
             boolean delivered = rows.stream().anyMatch(SubmissionRecipient::delivered);
             boolean failed = rows.stream().anyMatch(SubmissionRecipient::failed);
@@ -130,29 +123,44 @@ public class DeliveryService {
                 submission.mailboxId(), submission.idempotencyKey(), submission.rfcMessageId(),
                 submission.envelopeFrom(), submission.recipientsJson(), submission.subject(),
                 submission.rawPath(), status, attempts, message, next, submission.createdAt(), now,
-                deliveredAt));
+                deliveredAt), leaseToken);
         if (updated == 0) {
             log.warn("Ignoring stale delivery result for submission {}", submission.id());
             return;
+        }
+        if (!"QUEUED".equals(status)) {
+            cleanupRaw(submission);
         }
         log.info("Native submission {} is {} after {} attempt(s){}", submission.id(), status, attempts,
                 error == null ? "" : ": " + error);
     }
 
-    private void failTerminal(Submission submission, String error) {
+    private void failTerminal(Submission submission, String leaseToken, String error) {
         long now = System.currentTimeMillis();
         for (SubmissionRecipient row : repository.listSubmissionRecipients(submission.id())) {
             if (row.pending()) {
-                repository.updateSubmissionRecipient(submission.id(), row.address(), "FAILED", cap(error));
+                repository.updateSubmissionRecipient(submission.id(), row.address(), "FAILED",
+                        row.attempts() + 1, cap(error));
             }
         }
         boolean delivered = repository.listSubmissionRecipients(submission.id()).stream()
                 .anyMatch(SubmissionRecipient::delivered);
-        repository.updateSubmissionIfDelivering(new Submission(submission.id(), submission.mailboxId(),
-                submission.idempotencyKey(), submission.rfcMessageId(), submission.envelopeFrom(),
-                submission.recipientsJson(), submission.subject(), submission.rawPath(),
-                delivered ? "PARTIAL" : "FAILED",
-                submission.attempts() + 1, cap(error), now, submission.createdAt(), now, null));
+        int updated = repository.updateSubmissionIfDelivering(new Submission(submission.id(),
+                submission.mailboxId(), submission.idempotencyKey(), submission.rfcMessageId(),
+                submission.envelopeFrom(), submission.recipientsJson(), submission.subject(),
+                submission.rawPath(), delivered ? "PARTIAL" : "FAILED",
+                submission.attempts() + 1, cap(error), now, submission.createdAt(), now, null), leaseToken);
+        if (updated > 0) {
+            cleanupRaw(submission);
+        }
+    }
+
+    private void cleanupRaw(Submission submission) {
+        try {
+            storage.delete(submission.rawPath());
+        } catch (RuntimeException ex) {
+            log.warn("Could not remove terminal outbound raw file for {}", submission.id(), ex);
+        }
     }
 
     private static String cap(String value) {

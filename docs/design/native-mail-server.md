@@ -84,9 +84,10 @@ PTR 由 IP 所属云商配置为 `mx.smail.example`。若使用 Relay，按 Rela
 - 入站 SMTP 协议、`RCPT TO` 阶段 `550 5.1.1 User unknown`、邮件与附件落盘/读取；
 - 可选 STARTTLS（PKCS12 密钥库）；
 - 发信提交、Relay/直连 MX 投递、提交状态与送达状态分离；
-- 按 envelope 收件人记录投递结果，支持 `PARTIAL`，已送达收件人不会因其他收件人失败而重复发送；
+- 按 envelope 收件人记录投递结果和独立重试次数，支持 `PARTIAL`，已送达收件人不会因其他收件人失败而重复发送；
+- 入站多收件人在同一事务写入，任一收件人删除则整封回滚并返回 `451`；入站原文添加 `Received`/`Return-Path`；
 - 旧内部 ID 在删除/重建后的读取、删除和消息请求失效；
-- 自动化测试 19 项全部通过，命令和结果见 [Server README](../../server/README.md) 与[统一收件箱验收记录](./unified-inbox.md#原生邮箱-server本轮)。
+- 自动化测试 22 项全部通过，命令和结果见 [Server README](../../server/README.md) 与[统一收件箱验收记录](./unified-inbox.md#原生邮箱-server本轮)。
 
 **未完成的外测**（因当前环境无域名、DNS 权限、公网 25 端口和授权测试账号）：
 

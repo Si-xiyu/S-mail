@@ -6,9 +6,14 @@ import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -40,6 +45,29 @@ public class ApiExceptionHandler {
             cause = cause.getCause();
         }
         return ResponseEntity.badRequest().body(new ErrorResponse("INVALID_JSON", "request body is not valid JSON", Map.of()));
+    }
+
+    @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<ErrorResponse> badRequest(Exception ex) {
+        return ResponseEntity.badRequest().body(new ErrorResponse("VALIDATION_ERROR",
+                ex.getMessage() == null ? "invalid request" : ex.getMessage(), Map.of()));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> methodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+        return ResponseEntity.status(405).body(new ErrorResponse("METHOD_NOT_ALLOWED",
+                ex.getMessage() == null ? "method not allowed" : ex.getMessage(), Map.of()));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> mediaType(HttpMediaTypeNotSupportedException ex) {
+        return ResponseEntity.status(415).body(new ErrorResponse("UNSUPPORTED_MEDIA_TYPE",
+                ex.getMessage() == null ? "unsupported media type" : ex.getMessage(), Map.of()));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> notFound(NoResourceFoundException ex) {
+        return ResponseEntity.status(404).body(new ErrorResponse("NOT_FOUND", "resource not found", Map.of()));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

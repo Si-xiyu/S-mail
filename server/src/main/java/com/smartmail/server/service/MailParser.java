@@ -26,6 +26,8 @@ import java.util.Properties;
 public class MailParser {
     private static final Logger log = LoggerFactory.getLogger(MailParser.class);
     private static final int MAX_BODY_CHARS = 2_000_000;
+    private static final int MAX_ADDRESSES = 200;
+    private static final int MAX_MIME_DEPTH = 20;
 
     private final NativeServerProperties properties;
     private final Session session;
@@ -41,29 +43,50 @@ public class MailParser {
     }
 
     public ParsedMail parse(byte[] raw) {
-        String fallbackId = null;
+        MimeMessage message;
         try {
-            MimeMessage message = new MimeMessage(session, new ByteArrayInputStream(raw));
-            String messageId = cap(message.getMessageID(), 998);
-            MailAddress from = first(message.getFrom());
-            List<MailAddress> to = addresses(message.getRecipients(Message.RecipientType.TO));
-            List<MailAddress> cc = addresses(message.getRecipients(Message.RecipientType.CC));
-            String subject = cap(message.getSubject(), 998);
-            Collector collector = new Collector();
-            collect(message, collector);
-            return new ParsedMail(messageId, from, to, cc, subject,
-                    cap(collector.text.toString(), MAX_BODY_CHARS),
-                    cap(collector.html.toString(), MAX_BODY_CHARS),
-                    collector.attachments);
+            message = new MimeMessage(session, new ByteArrayInputStream(raw));
         } catch (Exception ex) {
-            fallbackId = null;
             log.warn("Could not parse inbound message as MIME; storing raw only: {}", ex.getMessage());
             return new ParsedMail(null, new MailAddress("(unknown)", null), List.of(), List.of(),
-                    "(无法解析的邮件)", "", "", List.of());
+                    "(无法解析的邮件)", "", "", List.of(), false);
+        }
+        String messageId = safe(() -> cap(message.getMessageID(), 998), null);
+        MailAddress from = safe(() -> first(message.getFrom()), new MailAddress("(unknown)", null));
+        List<MailAddress> to = safe(() -> addresses(message.getRecipients(Message.RecipientType.TO)),
+                List.of());
+        List<MailAddress> cc = safe(() -> addresses(message.getRecipients(Message.RecipientType.CC)),
+                List.of());
+        String subject = safe(() -> cap(message.getSubject(), 998), null);
+        Collector collector = new Collector();
+        try {
+            collect(message, collector, 0);
+        } catch (Exception ex) {
+            log.warn("Could not fully parse inbound MIME body; keeping parsed metadata: {}", ex.getMessage());
+        }
+        return new ParsedMail(messageId, from, to, cc, subject,
+                cap(collector.text.toString(), MAX_BODY_CHARS),
+                cap(collector.html.toString(), MAX_BODY_CHARS),
+                collector.attachments, collector.droppedAttachments);
+    }
+
+    private static <T> T safe(Field<T> field, T fallback) {
+        try {
+            return field.get();
+        } catch (Exception ex) {
+            return fallback;
         }
     }
 
-    private void collect(Part part, Collector collector) throws Exception {
+    private interface Field<T> {
+        T get() throws Exception;
+    }
+
+    private void collect(Part part, Collector collector, int depth) throws Exception {
+        if (depth > MAX_MIME_DEPTH) {
+            log.warn("Skipping MIME part deeper than {} levels", MAX_MIME_DEPTH);
+            return;
+        }
         String disposition = part.getDisposition();
         String filename = decodedFilename(part.getFileName());
         String contentType = cap(part.getContentType(), 255);
@@ -77,7 +100,7 @@ public class MailParser {
             Object content = part.getContent();
             if (content instanceof Multipart multipart) {
                 for (int i = 0; i < multipart.getCount(); i++) {
-                    collect(multipart.getBodyPart(i), collector);
+                    collect(multipart.getBodyPart(i), collector, depth + 1);
                 }
             }
             return;
@@ -90,7 +113,7 @@ public class MailParser {
         if (part.isMimeType("message/rfc822")) {
             Object content = part.getContent();
             if (content instanceof Part nested) {
-                collect(nested, collector);
+                collect(nested, collector, depth + 1);
             } else {
                 addAttachment(collector, filename == null ? "forwarded.eml" : filename,
                         "message/rfc822", read(part), true, contentId);
@@ -116,7 +139,11 @@ public class MailParser {
     private void addAttachment(Collector collector, String filename, String contentType, byte[] data,
                                boolean inline, String contentId) {
         if (data.length == 0) return;
-        if (collector.attachments.size() >= properties.getMaxAttachments()) return;
+        if (collector.attachments.size() >= properties.getMaxAttachments()) {
+            collector.droppedAttachments = true;
+            log.warn("Dropping attachment beyond configured maximum: {}", filename);
+            return;
+        }
         collector.attachments.add(new ParsedAttachment(safeFilename(filename), contentType, data, inline, contentId));
     }
 
@@ -188,7 +215,10 @@ public class MailParser {
     private static List<MailAddress> addresses(Address[] addresses) {
         if (addresses == null) return List.of();
         List<MailAddress> result = new ArrayList<>();
-        for (Address address : addresses) result.add(address(address));
+        for (Address address : addresses) {
+            if (result.size() >= MAX_ADDRESSES) break;
+            result.add(address(address));
+        }
         return result;
     }
 
@@ -210,10 +240,12 @@ public class MailParser {
         private final StringBuilder text = new StringBuilder();
         private final StringBuilder html = new StringBuilder();
         private final List<ParsedAttachment> attachments = new ArrayList<>();
+        private boolean droppedAttachments;
     }
 
     public record ParsedMail(String rfcMessageId, MailAddress from, List<MailAddress> to, List<MailAddress> cc,
-                             String subject, String text, String html, List<ParsedAttachment> attachments) {
+                             String subject, String text, String html, List<ParsedAttachment> attachments,
+                             boolean droppedAttachments) {
     }
 
     public record ParsedAttachment(String filename, String contentType, byte[] data, boolean inline,

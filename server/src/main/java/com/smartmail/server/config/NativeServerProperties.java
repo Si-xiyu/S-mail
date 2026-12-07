@@ -35,6 +35,12 @@ public class NativeServerProperties {
      */
     private int maxAttachments = 50;
 
+    /**
+     * Opt-in sweep of storage directories that do not correspond to an active/deleting mailbox.
+     * Disabled by default so a wrong database cannot erase retained mail at startup.
+     */
+    private boolean cleanupOrphans = false;
+
     private final Smtp smtp = new Smtp();
     private final Delivery delivery = new Delivery();
 
@@ -48,6 +54,8 @@ public class NativeServerProperties {
     public void setMaxMessageBytes(long maxMessageBytes) { this.maxMessageBytes = maxMessageBytes; }
     public int getMaxAttachments() { return maxAttachments; }
     public void setMaxAttachments(int maxAttachments) { this.maxAttachments = maxAttachments; }
+    public boolean isCleanupOrphans() { return cleanupOrphans; }
+    public void setCleanupOrphans(boolean cleanupOrphans) { this.cleanupOrphans = cleanupOrphans; }
     public Smtp getSmtp() { return smtp; }
     public Delivery getDelivery() { return delivery; }
 
@@ -106,6 +114,7 @@ public class NativeServerProperties {
         private long pollMs = 3000;
         private int maxAttempts = 5;
         private long leaseMs = 1_800_000;
+        private long retryDelayMs = 15_000;
         private String relayHost = "";
         private int relayPort = 587;
         private String relayUsername = "";
@@ -124,6 +133,8 @@ public class NativeServerProperties {
         public void setMaxAttempts(int maxAttempts) { this.maxAttempts = maxAttempts; }
         public long getLeaseMs() { return leaseMs; }
         public void setLeaseMs(long leaseMs) { this.leaseMs = leaseMs; }
+        public long getRetryDelayMs() { return retryDelayMs; }
+        public void setRetryDelayMs(long retryDelayMs) { this.retryDelayMs = retryDelayMs; }
         public String getRelayHost() { return relayHost; }
         public void setRelayHost(String relayHost) { this.relayHost = relayHost; }
         public int getRelayPort() { return relayPort; }

@@ -54,6 +54,8 @@ java -cp "target/classes:$(cat target/cp.txt)" com.smartmail.server.NativeMailSe
 | `SMARTMAIL_NATIVE_STORAGE_PATH` | `./storage/native` | 邮件与附件根目录 |
 | `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES` | `26214400` | 单封邮件上限（25 MiB） |
 | `SMARTMAIL_NATIVE_MAX_ATTACHMENTS` | `50` | 单封邮件附件数上限 |
+| `SMARTMAIL_NATIVE_CLEANUP_ORPHANS` | `false` | 是否在启动时清理无数据库记录的存储目录；确认数据库指向正确后再开启 |
+| `SMARTMAIL_NATIVE_DELIVERY_RETRY_DELAY_MS` | `15000` | 临时失败的基础退避间隔 |
 | `SMARTMAIL_SERVER_DB_URL` | `jdbc:h2:file:./storage/native-db;MODE=MySQL;...` | JDBC 地址 |
 | `SMARTMAIL_SERVER_DB_USERNAME` / `_PASSWORD` / `_DRIVER` | `sa` / 空 / `org.h2.Driver` | 数据库凭据 |
 | `SMARTMAIL_SERVER_SQL_INIT` | `always` | 使用 MySQL 时设为 `never` 并手工执行建表脚本 |
@@ -72,6 +74,7 @@ java -cp "target/classes:$(cat target/cp.txt)" com.smartmail.server.NativeMailSe
 | `SMARTMAIL_NATIVE_DELIVERY_POLL_MS` | `3000` | 投递轮询间隔 |
 | `SMARTMAIL_NATIVE_DELIVERY_MAX_ATTEMPTS` | `5` | 临时失败最大尝试次数 |
 | `SMARTMAIL_NATIVE_DELIVERY_LEASE_MS` | `1800000` | `DELIVERING` 租约，超时后重新排队 |
+| `SMARTMAIL_NATIVE_DELIVERY_RETRY_DELAY_MS` | `15000` | 临时失败的基础退避间隔 |
 | `SMARTMAIL_NATIVE_RELAY_HOST` | 空 | Relay 主机 |
 | `SMARTMAIL_NATIVE_RELAY_PORT` | `587` | Relay 端口 |
 | `SMARTMAIL_NATIVE_RELAY_USERNAME` / `_PASSWORD` | 空 | Relay 凭据 |
@@ -94,6 +97,8 @@ export SMARTMAIL_SERVER_DB_USERNAME=smartmail
 export SMARTMAIL_SERVER_DB_PASSWORD='...'
 export SMARTMAIL_SERVER_DB_DRIVER=com.mysql.cj.jdbc.Driver
 ```
+
+已有数据库升级到本版本时，需要为 `native_submission` 增加 `lease_token`、为 `native_submission_recipient` 增加 `attempts` 并补充 `native_attachment(mailbox_id)` 索引；新装直接执行 `01_native_mail.sql` 即可。H2 开发库如包含旧结构，删除 `server/storage/native-db` 后重启。
 
 ### STARTTLS 证书
 
@@ -173,8 +178,9 @@ with smtplib.SMTP('127.0.0.1', 2525, timeout=10) as s:
 - 未知、已删除、非本域地址统一在 `RCPT TO` 返回 `550 5.1.1 User unknown`。
 - 超过 `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES` 返回 `552 5.3.4`，存储失败返回 `451 4.3.0`。
 - 相同 `Message-ID` 在同一邮箱内去重；重复投递不会产生第二条消息。
-- 支持 UTF-8 主题/正文、普通附件、内联图片和作为附件保存的 `message/rfc822` 邮件。
-- 多收件人逐个投递并记录 `recipientResults`；已送达的收件人不会因其他收件人临时失败而重复接收，整体状态可能是 `PARTIAL`。
+- 支持 UTF-8 主题/正文、普通附件、内联图片和作为附件保存的 `message/rfc822` 邮件；入站原文添加 `Received`/`Return-Path`，超过附件上限返回 `552`。
+- 多收件人逐个投递并记录 `recipientResults`；每个收件人独立计数重试，已送达的收件人不会因其他收件人临时失败而重复接收，整体状态可能是 `PARTIAL`。
+- 入站在 DATA 后对全部收件人加锁、校验并在同一事务写入；任一收件人已删除则整封回滚并返回 `451`，不会只落盘部分收件人。
 - 启动时先完成删除恢复和孤儿目录清理，再开放 SMTP/HTTP 流量；HTTP 默认只绑定 `127.0.0.1`，使用默认开发令牌时拒绝绑定非回环地址。
 
 ## 6. 测试
@@ -184,17 +190,18 @@ cd server
 mvn test
 ```
 
-当前 19 个测试：
+当前 22 个测试：
 
 | 测试类 | 覆盖 |
 | --- | --- |
-| `MailboxLifecycleTest` | 创建、重复冲突、令牌拒绝、错误确认地址、删除、删除幂等、同地址重建、旧 ID 410 |
-| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复、多收件人并发删除 451、DATA 未完整终止不落盘 |
+| `MailboxLifecycleTest` | 创建、重复冲突、令牌拒绝、错误确认地址、删除、删除幂等、同地址重建、旧 ID 410、框架参数/方法/路径 4xx |
+| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复、多收件人并发删除 451、DATA 354 后删除收件人的原子回滚、DATA 未完整终止不落盘 |
 | `SmtpTlsTest` | STARTTLS 握手后投递 |
-| `OutboundSubmissionTest` | 提交/送达状态分离、Relay 回环、附件、Bcc、中文、幂等、删除后 submission 410、部分送达 `PARTIAL` |
+| `OutboundSubmissionTest` | 提交/送达状态分离、Relay 回环、附件、Bcc、中文、幂等、删除后 submission 410、部分送达 `PARTIAL`、长主题校验 |
+| `OutboundRetryTest` | 第一个收件人 4xx、第二个收件人成功时不饿死后者，逐收件人重试/终止 |
 | `OutboundFailureTest` | 202 已接收但 Relay 不可达时最终 FAILED |
 
-最近一次本机结果：`tests=19 failures=0 errors=0 skipped=0`。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
+最近一次本机结果：`tests=22 failures=0 errors=0 skipped=0`。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
 
 ## 7. 上线检查
 

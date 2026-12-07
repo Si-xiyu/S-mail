@@ -66,7 +66,7 @@ public class NativeSmtpServer implements SmartLifecycle {
             this.boundPort = socket.getLocalPort();
             this.sslContext = loadTlsContext();
             this.connections = new Semaphore(Math.max(1, properties.getSmtp().getMaxConnections()));
-            this.workers = Executors.newCachedThreadPool(runnable -> {
+            this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getSmtp().getMaxConnections()), runnable -> {
                 Thread thread = new Thread(runnable, "native-smtp-" + threads.incrementAndGet());
                 thread.setDaemon(true);
                 return thread;

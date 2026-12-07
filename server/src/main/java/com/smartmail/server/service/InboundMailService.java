@@ -18,8 +18,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -45,61 +48,111 @@ public class InboundMailService {
     }
 
     public Delivery deliver(Mailbox mailbox, byte[] raw) {
-        if (raw.length > properties.getMaxMessageBytes()) {
-            throw new IllegalArgumentException("message exceeds configured maximum size");
-        }
-        MailParser.ParsedMail parsed = parser.parse(raw);
-        String dedupeKey = dedupeKey(parsed.rfcMessageId(), raw);
-        String messageId = UUID.randomUUID().toString();
-        long now = System.currentTimeMillis();
-        List<String> writtenPaths = new ArrayList<>();
-        List<StoredAttachment> attachments = new ArrayList<>();
-        try {
-            String rawPath = storage.writeInboundRaw(mailbox.id(), messageId, raw);
-            writtenPaths.add(rawPath);
-            for (MailParser.ParsedAttachment parsedAttachment : parsed.attachments()) {
-                String attachmentId = UUID.randomUUID().toString();
-                String attachmentPath = storage.writeAttachment(mailbox.id(), messageId,
-                        attachmentId, parsedAttachment.data());
-                writtenPaths.add(attachmentPath);
-                attachments.add(new StoredAttachment(attachmentId, messageId, mailbox.id(),
-                        parsedAttachment.filename(), parsedAttachment.contentType(),
-                        parsedAttachment.data().length, attachmentPath, parsedAttachment.inline(),
-                        parsedAttachment.contentId()));
-            }
-            StoredMessage message = new StoredMessage(messageId, mailbox.id(), dedupeKey,
-                    parsed.rfcMessageId(), parsed.from() == null ? null : parsed.from().address(),
-                    parsed.from() == null ? null : parsed.from().name(),
-                    json(parsed.to()), json(parsed.cc()), parsed.subject(), now, raw.length,
-                    rawPath, parsed.text(), parsed.html(), !attachments.isEmpty(), now);
+        return deliverAll(List.of(mailbox), List.of(raw)).get(0);
+    }
 
+    /**
+     * Stores one SMTP transaction for all envelope recipients atomically. Files are written first,
+     * then every mailbox row is locked and checked, and all rows are inserted in one transaction;
+     * any inactive recipient rolls back the complete set and returns a temporary SMTP failure.
+     */
+    public List<Delivery> deliverAll(List<Mailbox> mailboxes, List<byte[]> raws) {
+        if (mailboxes.size() != raws.size()) {
+            throw new IllegalArgumentException("mailbox and raw message counts differ");
+        }
+        Map<String, Delivery> results = new LinkedHashMap<>();
+        List<Pending> pending = new ArrayList<>();
+        List<String> writtenPaths = new ArrayList<>();
+        try {
+            for (int i = 0; i < mailboxes.size(); i++) {
+                Mailbox mailbox = mailboxes.get(i);
+                byte[] raw = raws.get(i);
+                if (raw.length > properties.getMaxMessageBytes()) {
+                    throw new IllegalArgumentException("message exceeds configured maximum size");
+                }
+                MailParser.ParsedMail parsed = parser.parse(raw);
+                if (parsed.droppedAttachments()) {
+                    throw new AttachmentLimitExceeded();
+                }
+                String dedupeKey = dedupeKey(parsed.rfcMessageId(), raw);
+                var existing = repository.findMessageByDedupe(mailbox.id(), dedupeKey);
+                if (existing.isPresent()) {
+                    results.put(mailbox.id(), new Delivery(existing.get().id(), true));
+                    continue;
+                }
+                String messageId = UUID.randomUUID().toString();
+                long now = System.currentTimeMillis();
+                int pathStart = writtenPaths.size();
+                String rawPath = storage.writeInboundRaw(mailbox.id(), messageId, raw);
+                writtenPaths.add(rawPath);
+                List<StoredAttachment> attachments = new ArrayList<>();
+                for (MailParser.ParsedAttachment parsedAttachment : parsed.attachments()) {
+                    String attachmentId = UUID.randomUUID().toString();
+                    String attachmentPath = storage.writeAttachment(mailbox.id(), messageId,
+                            attachmentId, parsedAttachment.data());
+                    writtenPaths.add(attachmentPath);
+                    attachments.add(new StoredAttachment(attachmentId, messageId, mailbox.id(),
+                            parsedAttachment.filename(), parsedAttachment.contentType(),
+                            parsedAttachment.data().length, attachmentPath, parsedAttachment.inline(),
+                            parsedAttachment.contentId()));
+                }
+                StoredMessage message = new StoredMessage(messageId, mailbox.id(), dedupeKey,
+                        parsed.rfcMessageId(), parsed.from() == null ? null : parsed.from().address(),
+                        parsed.from() == null ? null : parsed.from().name(),
+                        json(parsed.to()), json(parsed.cc()), parsed.subject(), now, raw.length,
+                        rawPath, parsed.text(), parsed.html(), !attachments.isEmpty(), now);
+                pending.add(new Pending(mailbox, message, attachments, dedupeKey,
+                        List.copyOf(writtenPaths.subList(pathStart, writtenPaths.size()))));
+            }
+
+            Map<String, String> duplicateIds = new LinkedHashMap<>();
             transactions.executeWithoutResult(status -> {
-                var current = repository.lockMailbox(mailbox.id());
-                if (current.isEmpty() || !current.get().active()) {
-                    throw new InactiveMailbox();
+                List<Pending> locked = pending.stream()
+                        .sorted((a, b) -> a.message().mailboxId().compareTo(b.message().mailboxId()))
+                        .toList();
+                for (Pending item : locked) {
+                    var current = repository.lockMailbox(item.mailbox().id());
+                    if (current.isEmpty() || !current.get().active()) {
+                        throw new InactiveMailbox();
+                    }
                 }
-                var raced = repository.findMessageByDedupe(mailbox.id(), dedupeKey);
-                if (raced.isPresent()) {
-                    throw new DuplicateDelivery(raced.get().id());
-                }
-                repository.insertMessage(message);
-                for (StoredAttachment attachment : attachments) {
-                    repository.insertAttachment(attachment);
+                for (Pending item : locked) {
+                    var raced = repository.findMessageByDedupe(item.mailbox().id(), item.dedupeKey());
+                    if (raced.isPresent()) {
+                        duplicateIds.put(item.mailbox().id(), raced.get().id());
+                        continue;
+                    }
+                    repository.insertMessage(item.message());
+                    for (StoredAttachment attachment : item.attachments()) {
+                        repository.insertAttachment(attachment);
+                    }
                 }
             });
-            log.info("Stored inbound message {} for {}", messageId, mailbox.address());
-            return new Delivery(messageId, false);
+            for (Pending item : pending) {
+                String duplicateId = duplicateIds.get(item.mailbox().id());
+                if (duplicateId != null) {
+                    cleanup(item.paths());
+                    results.put(item.mailbox().id(), new Delivery(duplicateId, true));
+                } else {
+                    results.put(item.mailbox().id(), new Delivery(item.message().id(), false));
+                    log.info("Stored inbound message {} for {}", item.message().id(), item.mailbox().address());
+                }
+            }
+            List<Delivery> ordered = new ArrayList<>();
+            for (Mailbox mailbox : mailboxes) {
+                Delivery delivery = results.get(mailbox.id());
+                if (delivery != null) ordered.add(delivery);
+            }
+            return ordered;
         } catch (InactiveMailbox inactive) {
             cleanup(writtenPaths);
             throw inactive;
-        } catch (DuplicateDelivery duplicate) {
+        } catch (DataIntegrityViolationException conflict) {
             cleanup(writtenPaths);
-            return new Delivery(duplicate.messageId, true);
-        } catch (DataIntegrityViolationException duplicate) {
-            cleanup(writtenPaths);
-            return repository.findMessageByDedupe(mailbox.id(), dedupeKey)
-                    .map(m -> new Delivery(m.id(), true))
-                    .orElseThrow(() -> new IllegalStateException("duplicate message disappeared", duplicate));
+            if (isUniqueViolation(conflict)) {
+                throw new IllegalStateException("duplicate message raced during inbound storage", conflict);
+            }
+            throw new IllegalStateException("inbound message violates a database constraint", conflict);
         } catch (IOException ex) {
             cleanup(writtenPaths);
             throw new IllegalStateException("cannot store inbound message", ex);
@@ -121,6 +174,17 @@ public class InboundMailService {
 
     private String json(List<?> values) throws JsonProcessingException {
         return objectMapper.writeValueAsString(values == null ? List.of() : values);
+    }
+
+    private static boolean isUniqueViolation(DataIntegrityViolationException ex) {
+        Throwable cause = ex.getMostSpecificCause();
+        if (cause instanceof SQLException sql) {
+            if ("23505".equals(sql.getSQLState()) || sql.getErrorCode() == 1062) return true;
+            String message = sql.getMessage();
+            return message != null && message.toLowerCase().contains("unique");
+        }
+        String message = cause.getMessage();
+        return message != null && message.toLowerCase().contains("unique");
     }
 
     private static String dedupeKey(String rfcMessageId, byte[] raw) {
@@ -147,11 +211,10 @@ public class InboundMailService {
     public static final class InactiveMailbox extends RuntimeException {
     }
 
-    private static final class DuplicateDelivery extends RuntimeException {
-        private final String messageId;
+    public static final class AttachmentLimitExceeded extends RuntimeException {
+    }
 
-        private DuplicateDelivery(String messageId) {
-            this.messageId = messageId;
-        }
+    private record Pending(Mailbox mailbox, StoredMessage message, List<StoredAttachment> attachments,
+                           String dedupeKey, List<String> paths) {
     }
 }

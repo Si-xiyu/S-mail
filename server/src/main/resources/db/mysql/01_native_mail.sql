@@ -28,8 +28,8 @@ CREATE TABLE IF NOT EXISTS native_message (
     rfc_message_id VARCHAR(998),
     from_address VARCHAR(512),
     from_name VARCHAR(255),
-    to_json TEXT,
-    cc_json TEXT,
+    to_json LONGTEXT,
+    cc_json LONGTEXT,
     subject VARCHAR(998),
     received_at BIGINT NOT NULL,
     size_bytes BIGINT NOT NULL,
@@ -52,13 +52,15 @@ CREATE TABLE IF NOT EXISTS native_attachment (
     storage_path VARCHAR(512) NOT NULL,
     inline_flag BOOLEAN NOT NULL,
     content_id VARCHAR(255),
-    KEY ix_native_attachment_message (message_id)
+    KEY ix_native_attachment_message (message_id),
+    KEY ix_native_attachment_mailbox (mailbox_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS native_submission_recipient (
     submission_id VARCHAR(36) NOT NULL,
     address VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     status VARCHAR(16) NOT NULL,
+    attempts INT NOT NULL,
     last_error TEXT,
     PRIMARY KEY (submission_id, address)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -69,10 +71,11 @@ CREATE TABLE IF NOT EXISTS native_submission (
     idempotency_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
     rfc_message_id VARCHAR(998) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
     envelope_from VARCHAR(254) NOT NULL,
-    recipients_json TEXT NOT NULL,
+    recipients_json LONGTEXT NOT NULL,
     subject VARCHAR(998),
     raw_path VARCHAR(512) NOT NULL,
     status VARCHAR(16) NOT NULL,
+    lease_token VARCHAR(36),
     attempts INT NOT NULL,
     last_error LONGTEXT,
     next_attempt_at BIGINT NOT NULL,

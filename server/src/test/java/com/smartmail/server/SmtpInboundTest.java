@@ -70,6 +70,13 @@ class SmtpInboundTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.text").value(containsString("Body from Gmail")))
                 .andExpect(jsonPath("$.from.address").value("alice@gmail.com"));
+        MvcResult rawResult = mvc.perform(get(BASE + "/" + mailbox.get("id").asText()
+                                + "/messages/" + detailId + "/raw")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isOk()).andReturn();
+        String rawText = new String(rawResult.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
+        assertThat(rawText).contains("Received: from test.local");
+        assertThat(rawText).contains("Return-Path: <alice@gmail.com>");
 
         String rcpt;
         try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
@@ -269,6 +276,33 @@ class SmtpInboundTest {
         mvc.perform(get(BASE + "/" + mailbox.get("id").asText() + "/messages")
                         .header("X-SMail-Server-Token", TOKEN))
                 .andExpect(jsonPath("$.total").value(0));
+    }
+
+    @Test
+    void deletingRecipientAfterDataCommandRollsBackAllRecipients() throws Exception {
+        JsonNode first = create("atomic-a-" + suffix());
+        JsonNode second = create("atomic-b-" + suffix());
+        String firstAddress = first.get("address").asText();
+        String secondAddress = second.get("address").asText();
+        String raw = rawMessage(firstAddress, "atomic", "body", "<" + UUID.randomUUID() + "@gmail.com>");
+        String result;
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            client.envelope("alice@gmail.com", firstAddress, secondAddress);
+            assertThat(client.dataCommand()).startsWith("354");
+            mvc.perform(delete(BASE + "/" + second.get("id").asText())
+                            .header("X-SMail-Server-Token", TOKEN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"confirmAddress\":\"" + secondAddress + "\"}"))
+                    .andExpect(status().isOk());
+            result = client.sendDataBody(raw);
+        }
+        assertThat(result).startsWith("451 4.3.0");
+        mvc.perform(get(BASE + "/" + first.get("id").asText() + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get(BASE + "/" + second.get("id").asText())
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isGone());
     }
 
     private JsonNode create(String localPart) throws Exception {

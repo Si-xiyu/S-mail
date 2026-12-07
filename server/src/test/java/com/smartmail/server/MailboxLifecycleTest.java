@@ -135,6 +135,22 @@ class MailboxLifecycleTest {
     }
 
     @Test
+    void frameworkClientErrorsAreNotReportedAs500() throws Exception {
+        mvc.perform(get(BASE).header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isBadRequest());
+        JsonNode created = create("http-errors");
+        mvc.perform(get(BASE + "/" + created.get("id").asText() + "/messages?limit=abc")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isBadRequest());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put(BASE).header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isMethodNotAllowed());
+        mvc.perform(get("/internal/v1/native/does-not-exist")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void unknownAddressAndInvalidLocalPart() throws Exception {
         mvc.perform(get(BASE).param("address", "nobody@smail.test")
                         .header("X-SMail-Server-Token", TOKEN))

@@ -41,6 +41,7 @@ smartmail:
     storage-path: ${SMARTMAIL_NATIVE_STORAGE_PATH:./storage/native}
     max-message-bytes: ${SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES:26214400}
     max-attachments: ${SMARTMAIL_NATIVE_MAX_ATTACHMENTS:50}
+    cleanup-orphans: ${SMARTMAIL_NATIVE_CLEANUP_ORPHANS:false}
     smtp:
       enabled: ${SMARTMAIL_NATIVE_SMTP_ENABLED:true}
       host: ${SMARTMAIL_NATIVE_SMTP_BIND:0.0.0.0}
@@ -59,6 +60,7 @@ smartmail:
       poll-ms: ${SMARTMAIL_NATIVE_DELIVERY_POLL_MS:3000}
       max-attempts: ${SMARTMAIL_NATIVE_DELIVERY_MAX_ATTEMPTS:5}
       lease-ms: ${SMARTMAIL_NATIVE_DELIVERY_LEASE_MS:1800000}
+      retry-delay-ms: ${SMARTMAIL_NATIVE_DELIVERY_RETRY_DELAY_MS:15000}
       relay-host: ${SMARTMAIL_NATIVE_RELAY_HOST:}
       relay-port: ${SMARTMAIL_NATIVE_RELAY_PORT:587}
       relay-username: ${SMARTMAIL_NATIVE_RELAY_USERNAME:}

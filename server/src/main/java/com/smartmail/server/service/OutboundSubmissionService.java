@@ -81,6 +81,9 @@ public class OutboundSubmissionService {
                 && (request.subject().contains("\r") || request.subject().contains("\n"))) {
             throw new ApiException(400, "VALIDATION_ERROR", "subject contains a newline");
         }
+        if (request.subject() != null && request.subject().length() > 998) {
+            throw new ApiException(400, "VALIDATION_ERROR", "subject must be at most 998 characters");
+        }
         String messageId = "<" + UUID.randomUUID() + "@" + mailboxes.domain() + ">";
         byte[] raw = buildMessage(mailbox, messageId, to, cc, bcc, request);
         if (raw.length > properties.getMaxMessageBytes()) {
@@ -113,13 +116,13 @@ public class OutboundSubmissionService {
                 return response(stored);
             }
             return response(submission);
-        } catch (DataIntegrityViolationException duplicate) {
-            if (rawPath != null) storage.delete(rawPath);
+        } catch (DataIntegrityViolationException conflict) {
+            cleanup(rawPath);
             if (key != null) {
                 var existing = repository.findSubmissionByKey(mailbox.id(), key);
                 if (existing.isPresent()) return response(existing.get());
             }
-            throw new ApiException(409, "CONFLICT", "submission already exists");
+            throw new ApiException(400, "VALIDATION_ERROR", "submission violates a field constraint");
         } catch (IOException ex) {
             cleanup(rawPath);
             throw new ApiException(500, "INTERNAL_ERROR", "cannot store outbound message");

@@ -37,8 +37,10 @@ public class NativeRequestSizeFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
+        String transferEncoding = request.getHeader("Transfer-Encoding");
         long length = request.getContentLengthLong();
-        if (length > maxRequestBytes) {
+        if ((transferEncoding != null && transferEncoding.toLowerCase().contains("chunked"))
+                || length > maxRequestBytes) {
             response.setStatus(413);
             response.setContentType("application/json;charset=UTF-8");
             response.getOutputStream().write(TOO_LARGE);

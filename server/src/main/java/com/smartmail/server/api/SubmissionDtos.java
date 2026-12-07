@@ -4,6 +4,7 @@ import com.smartmail.server.domain.Submission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.util.List;
@@ -20,7 +21,7 @@ public final class SubmissionDtos {
     public record SubmitRequest(@NotEmpty(message = "at least one To recipient is required") List<String> to,
                                 List<String> cc,
                                 List<String> bcc,
-                                String subject,
+                                @Size(max = 998, message = "subject must be at most 998 characters") String subject,
                                 String text,
                                 String html,
                                 @Valid List<AttachmentInput> attachments,

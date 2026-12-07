@@ -75,7 +75,7 @@ public class NativeMailRepository {
 
     private static final RowMapper<SubmissionRecipient> SUBMISSION_RECIPIENT = (rs, i) ->
             new SubmissionRecipient(rs.getString("submission_id"), rs.getString("address"),
-                    rs.getString("status"), rs.getString("last_error"));
+                    rs.getString("status"), rs.getInt("attempts"), rs.getString("last_error"));
 
     private final JdbcTemplate jdbc;
 
@@ -245,8 +245,8 @@ public class NativeMailRepository {
     public void insertSubmissionRecipients(String submissionId, List<String> addresses) {
         for (String address : addresses) {
             jdbc.update("INSERT INTO native_submission_recipient "
-                    + "(submission_id, address, status, last_error) VALUES (?, ?, 'PENDING', NULL)",
-                    submissionId, address);
+                    + "(submission_id, address, status, attempts, last_error) "
+                    + "VALUES (?, ?, 'PENDING', 0, NULL)", submissionId, address);
         }
     }
 
@@ -255,9 +255,10 @@ public class NativeMailRepository {
                 SUBMISSION_RECIPIENT, submissionId);
     }
 
-    public int updateSubmissionRecipient(String submissionId, String address, String status, String lastError) {
-        return jdbc.update("UPDATE native_submission_recipient SET status = ?, last_error = ? "
-                + "WHERE submission_id = ? AND address = ?", status, lastError, submissionId, address);
+    public int updateSubmissionRecipient(String submissionId, String address, String status, int attempts,
+                                         String lastError) {
+        return jdbc.update("UPDATE native_submission_recipient SET status = ?, attempts = ?, last_error = ? "
+                + "WHERE submission_id = ? AND address = ?", status, attempts, lastError, submissionId, address);
     }
 
     public Optional<Submission> findSubmission(String id) {
@@ -291,29 +292,29 @@ public class NativeMailRepository {
      * Atomically claims a queued submission so a second worker cannot send the same message.
      * Returns 1 when this caller won the claim, 0 when another worker already took it.
      */
-    public int claimSubmission(String id, long updatedAt) {
-        return jdbc.update("UPDATE native_submission SET status = 'DELIVERING', updated_at = ? "
-                + "WHERE id = ? AND status = 'QUEUED'", updatedAt, id);
+    public int claimSubmission(String id, String leaseToken, long updatedAt) {
+        return jdbc.update("UPDATE native_submission SET status = 'DELIVERING', lease_token = ?, updated_at = ? "
+                + "WHERE id = ? AND status = 'QUEUED'", leaseToken, updatedAt, id);
     }
 
-    public int updateSubmissionIfDelivering(Submission submission) {
+    public int updateSubmissionIfDelivering(Submission submission, String leaseToken) {
         return jdbc.update("""
                 UPDATE native_submission
                 SET status = ?, attempts = ?, last_error = ?, next_attempt_at = ?,
                     updated_at = ?, delivered_at = ?
-                WHERE id = ? AND status = 'DELIVERING'
+                WHERE id = ? AND status = 'DELIVERING' AND lease_token = ?
                 """, submission.status(), submission.attempts(), submission.lastError(),
                 submission.nextAttemptAt(), submission.updatedAt(), submission.deliveredAt(),
-                submission.id());
+                submission.id(), leaseToken);
     }
 
     public void requeueDelivering() {
-        jdbc.update("UPDATE native_submission SET status = 'QUEUED', next_attempt_at = ? WHERE status = 'DELIVERING'",
+        jdbc.update("UPDATE native_submission SET status = 'QUEUED', lease_token = NULL, next_attempt_at = ? WHERE status = 'DELIVERING'",
                 System.currentTimeMillis());
     }
 
     public int requeueStaleDelivering(long cutoff, long now) {
-        return jdbc.update("UPDATE native_submission SET status = 'QUEUED', next_attempt_at = ? "
+        return jdbc.update("UPDATE native_submission SET status = 'QUEUED', lease_token = NULL, next_attempt_at = ? "
                 + "WHERE status = 'DELIVERING' AND updated_at < ?", now, cutoff);
     }
 

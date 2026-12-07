@@ -10,6 +10,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
@@ -32,6 +38,7 @@ final class SmtpSession {
     private OutputStream output;
 
     private boolean helo;
+    private String heloName;
     private boolean hasMailFrom;
     private String fromAddress;
     private final List<Mailbox> recipients = new ArrayList<>();
@@ -92,6 +99,7 @@ final class SmtpSession {
     private void ehlo(String argument, boolean extended) throws IOException {
         if (argument.isBlank()) throw new Reject(501, "5.5.2 EHLO requires a domain");
         helo = true;
+        heloName = argument.trim();
         hasMailFrom = false;
         fromAddress = null;
         recipients.clear();
@@ -202,11 +210,15 @@ final class SmtpSession {
         }
         String firstId = null;
         try {
+            List<byte[]> deliveryMessages = new ArrayList<>();
             for (Mailbox mailbox : recipients) {
-                var delivery = inbound.deliver(mailbox, raw);
-                if (firstId == null) firstId = delivery.messageId();
+                deliveryMessages.add(withEnvelopeHeaders(raw, mailbox.address()));
             }
+            var deliveries = inbound.deliverAll(recipients, deliveryMessages);
+            if (!deliveries.isEmpty()) firstId = deliveries.get(0).messageId();
             write("250 2.0.0 Ok: queued as " + (firstId == null ? "unknown" : firstId));
+        } catch (InboundMailService.AttachmentLimitExceeded limit) {
+            write("552 5.3.4 Too many message attachments");
         } catch (InboundMailService.InactiveMailbox inactive) {
             write("451 4.3.0 Recipient no longer available");
         } catch (RuntimeException ex) {
@@ -231,6 +243,27 @@ final class SmtpSession {
             buffer.write('\n');
             if (buffer.size() > max) throw new TooLargeException();
         }
+    }
+
+    private byte[] withEnvelopeHeaders(byte[] raw, String recipient) throws IOException {
+        String from = fromAddress == null ? "" : sanitize(fromAddress);
+        String helo = heloName == null ? "unknown" : sanitize(heloName);
+        String clientIp = socket.getInetAddress() == null ? "unknown" : socket.getInetAddress().getHostAddress();
+        String date = DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.now(ZoneOffset.UTC));
+        String received = "Received: from " + helo + " ([" + clientIp + "]) by "
+                + sanitize(properties.getSmtp().getHostname()) + " with ESMTP id "
+                + UUID.randomUUID() + " for <" + sanitize(recipient) + ">; " + date + "\r\n";
+        String returnPath = "Return-Path: <" + from + ">\r\n";
+        ByteArrayOutputStream output = new ByteArrayOutputStream(raw.length + received.length()
+                + returnPath.length());
+        output.write(received.getBytes(StandardCharsets.UTF_8));
+        output.write(returnPath.getBytes(StandardCharsets.UTF_8));
+        output.write(raw);
+        return output.toByteArray();
+    }
+
+    private static String sanitize(String value) {
+        return value == null ? "" : value.replaceAll("[\\r\\n]", "").trim();
     }
 
     private void reset() throws IOException {

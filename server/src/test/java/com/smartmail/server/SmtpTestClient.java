@@ -140,6 +140,21 @@ final class SmtpTestClient implements AutoCloseable {
         socket.close();
     }
 
+    String dataCommand() throws Exception {
+        return command("DATA");
+    }
+
+    String sendDataBody(String raw) throws Exception {
+        for (String line : raw.split("\r\n", -1)) {
+            if (line.startsWith(".")) writer.write(".");
+            writer.write(line);
+            writer.write("\r\n");
+        }
+        writer.write(".\r\n");
+        writer.flush();
+        return readReply();
+    }
+
     private String readReply() throws Exception {
         String first = reader.readLine();
         if (first == null) throw new IllegalStateException("SMTP server closed the connection");

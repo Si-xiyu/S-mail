@@ -166,6 +166,10 @@ public class MailboxService {
                 log.error("Could not finish interrupted deletion of native mailbox {}", mailbox.id(), ex);
             }
         }
+        if (!properties.isCleanupOrphans()) {
+            log.info("Skipping orphan storage sweep; set SMARTMAIL_NATIVE_CLEANUP_ORPHANS=true after verifying the database");
+            return;
+        }
         try {
             storage.purgeOrphans(Set.copyOf(repository.activeMailboxIds()));
         } catch (IOException ex) {

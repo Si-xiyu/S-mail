@@ -185,6 +185,13 @@ class OutboundSubmissionTest {
                         .content("{\"to\":[\"friends: a@b.test, c@d.test;\"],\"subject\":\"x\",\"text\":\"y\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_RECIPIENT"));
+        mvc.perform(post(BASE + "/" + id + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to\":[\"a@b.test\"],\"subject\":\"" + "x".repeat(999)
+                                + "\",\"text\":\"y\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
     @Test
