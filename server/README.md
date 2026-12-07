@@ -187,7 +187,7 @@ with smtplib.SMTP('127.0.0.1', 2525, timeout=10) as s:
 - 支持 UTF-8 主题/正文、普通附件、内联图片和作为附件保存的 `message/rfc822` 邮件；入站原文添加 `Received`/`Return-Path`，超过附件上限返回 `552`。
 - 多收件人逐个投递并记录 `recipientResults`；每个收件人独立计数重试，已送达的收件人不会因其他收件人临时失败而重复接收，整体状态可能是 `PARTIAL`。
 - 入站在 DATA 后对全部收件人加锁、校验并在同一事务写入；任一收件人已删除则整封回滚并返回 `451`，不会只落盘部分收件人。
-- 启动时先完成删除恢复和孤儿目录清理，再开放 SMTP/HTTP 流量；HTTP 默认只绑定 `127.0.0.1`，使用默认开发令牌时拒绝绑定非回环地址。
+- 启动时先完成删除恢复、终态 outbound raw 对账和可选的孤儿目录清理，再开放 SMTP/HTTP 流量；HTTP 默认只绑定 `127.0.0.1`，使用默认开发令牌时拒绝绑定非回环地址。
 
 ## 6. 测试
 
@@ -204,8 +204,8 @@ mvn test
 | `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复、多收件人并发删除 451、DATA 354 后删除收件人的原子回滚、DATA 未完整终止不落盘、无 Message-ID 去重、命名 text 附件、附件超限 552 |
 | `SmtpTlsTest` | STARTTLS 握手后投递 |
 | `OutboundSubmissionTest` | 提交/送达状态分离、Relay 回环、附件、Bcc、中文、幂等、删除后 submission 410、部分送达 `PARTIAL`、长主题校验 |
-| `OutboundRetryTest` | 第一个收件人 4xx、第二个收件人成功时不饿死后者，逐收件人重试/终止 |
-| `OutboundRawFailureTest` | raw 文件缺失时按收件人重试耗尽进入 FAILED；lease 过期旧 Worker 不能覆盖新结果 |
+| `OutboundRetryTest` | 第一个收件人 4xx、第二个收件人成功时不饿死后者；已送达收件人只投递一次 |
+| `OutboundRawFailureTest` | raw 文件缺失时按收件人重试耗尽进入 FAILED；submission/recipient 级 lease 过期旧 Worker 不能覆盖新结果；终端 raw 删除 |
 | `SmtpLimitTest` | 超过邮件大小上限返回 552 且不落盘 |
 | `OutboundFailureTest` | 202 已接收但 Relay 不可达时最终 FAILED |
 
