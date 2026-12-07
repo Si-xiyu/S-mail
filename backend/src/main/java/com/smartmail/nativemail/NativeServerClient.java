@@ -137,7 +137,7 @@ public class NativeServerClient {
                         serverMailboxId, messageId, attachmentId)
                 .header(TOKEN_HEADER, properties.getToken())
                 .retrieve().toEntity(byte[].class));
-        return limit(require(entity, 200, "读取附件"), "附件");
+        return limit(require(entity, 200, "读取附件"), properties.getMaxAttachmentBytes(), "附件");
     }
 
     // ------------------------------------------------------------------ submissions
@@ -217,9 +217,13 @@ public class NativeServerClient {
     }
 
     private byte[] limit(byte[] body, String what) {
-        if (body.length > properties.getMaxRawBytes()) {
+        return limit(body, properties.getMaxRawBytes(), what);
+    }
+
+    private byte[] limit(byte[] body, long max, String what) {
+        if (body.length > max) {
             throw new NativeServerException(413, "MESSAGE_TOO_LARGE",
-                    what + "超过配置上限 " + properties.getMaxRawBytes() + " 字节", false);
+                    what + "超过配置上限 " + max + " 字节", false);
         }
         return body;
     }

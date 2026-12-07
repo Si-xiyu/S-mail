@@ -17,6 +17,7 @@ public class NativeServerProperties {
     private int connectTimeoutMs = 3000;
     private int readTimeoutMs = 15000;
     private long maxRawBytes = 20L * 1024 * 1024;
+    private long maxAttachmentBytes = 25L * 1024 * 1024;
     private int syncPageSize = 100;
     private int syncMaxPages = 10;
 
@@ -66,6 +67,14 @@ public class NativeServerProperties {
 
     public void setMaxRawBytes(long maxRawBytes) {
         this.maxRawBytes = maxRawBytes;
+    }
+
+    public long getMaxAttachmentBytes() {
+        return maxAttachmentBytes;
+    }
+
+    public void setMaxAttachmentBytes(long maxAttachmentBytes) {
+        this.maxAttachmentBytes = maxAttachmentBytes;
     }
 
     public int getSyncPageSize() {

@@ -234,19 +234,16 @@ public class AgentApprovalService {
     public int cancelByMailbox(long userId, long mailboxId, String reason) {
         String stored = hasText(reason) ? reason.trim() : "邮箱删除或停用，取消未执行审批";
         int cancelled = requests.cancelByMailbox(userId, mailboxId, stored, LocalDateTime.now());
-        if (cancelled > 0) {
-            requests.listByUser(userId, mailboxId, ApprovalStatus.CANCELLED, null, 10_000, 0)
-                    .forEach(this::discardAttachments);
-        }
+        // 即使本次没有新取消（上次取消已提交但附件清理中断），也要重试清理所有 CANCELLED 请求的附件。
+        requests.listByUser(userId, mailboxId, ApprovalStatus.CANCELLED, null, 10_000, 0)
+                .forEach(this::discardAttachments);
         return cancelled;
     }
 
     public int cancelByKey(String keyId, String reason) {
         String stored = hasText(reason) ? reason.trim() : "Key 已撤销，取消未执行审批";
         int cancelled = requests.cancelByKey(keyId, stored, LocalDateTime.now());
-        if (cancelled > 0) {
-            requests.listByKeyAndStatus(keyId, ApprovalStatus.CANCELLED).forEach(this::discardAttachments);
-        }
+        requests.listByKeyAndStatus(keyId, ApprovalStatus.CANCELLED).forEach(this::discardAttachments);
         return cancelled;
     }
 

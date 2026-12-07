@@ -16,7 +16,7 @@ def login():
 def H(t): return {'Authorization':'Bearer '+t}
 def inbound(to,subject,body):
     m=EmailMessage(); m['From']='Alice <alice@gmail.test>'; m['To']=to; m['Subject']=subject; m.set_content(body)
-    with smtplib.SMTP('127.0.0.1',2525,timeout=10) as s: s.send_message(m)
+    with smtplib.SMTP(os.environ.get('SMTP_HOST','127.0.0.1'),int(os.environ.get('SMTP_PORT','2525')),timeout=10) as s: s.send_message(m)
 
 t=login(); H1=H(t)
 c=requests.post(B+'/native-mailboxes',headers=H1,json={'localPart':LOCAL,'displayName':'Full Agent'}); assert c.status_code==200,c.text
@@ -42,7 +42,7 @@ def agent_get(key,path,params=None):
 def agent_send(key,payload):
     return requests.post(B+'/agent/mail/send',headers={'X-SMail-Key':key},json=payload)
 
-r=agent_get(read_key,f'/agent/mailboxes/ACCOUNT/{mid}/messages'); assert r.status_code==200,r.text
+r=agent_get(read_key,f'/agent-api/mailboxes/ACCOUNT/{mid}/messages'); assert r.status_code==200,r.text
 items=r.json()['data']['records']; assert items and items[0]['subject']=='Initial inbox',items
 E['agent_read']={'http':200,'total':r.json()['data']['total']}
 
@@ -82,9 +82,9 @@ E['direct_delivered']={'mailId':direct['result']['mailId'],'status':'DELIVERED'}
 
 # 撤销 read-only Key，其余 Key 仍可用于自检
 r=requests.delete(B+f"/mailboxes/ACCOUNT/{mid}/agent-keys/{kr['agentKey']['keyId']}",headers=H1); assert r.status_code==200,r.text
-assert agent_get(read_key,f'/agent/mailboxes/ACCOUNT/{mid}/messages').status_code==401
+assert agent_get(read_key,f'/agent-api/mailboxes/ACCOUNT/{mid}/messages').status_code==401
 for key in (appr_key,direct_key):
-    assert requests.get(B+'/agent/key',headers={'X-SMail-Key':key}).status_code==200
+    assert requests.get(B+'/agent-api/key',headers={'X-SMail-Key':key}).status_code==200
 E['independent_revoke']={'revokedReadKey':401,'otherKeys':200}
 
 # 再建一个待审批请求，删除时一并取消
@@ -103,8 +103,8 @@ E['delete']=dd
 assert requests.get(S+f'/internal/v1/native/mailboxes/{server_id}',headers={'X-SMail-Server-Token':ST}).status_code==410
 d=requests.get(B+f'/agent/approvals/{pending_req}',headers=H1)
 assert d.status_code==200 and d.json()['data']['status']=='CANCELLED',d.text
-assert agent_get(appr_key,f'/agent/mailboxes/ACCOUNT/{mid}/messages').status_code==401
-with smtplib.SMTP('127.0.0.1',2525,timeout=10) as smtp:
+assert agent_get(appr_key,f'/agent-api/mailboxes/ACCOUNT/{mid}/messages').status_code==401
+with smtplib.SMTP(os.environ.get('SMTP_HOST','127.0.0.1'),int(os.environ.get('SMTP_PORT','2525')),timeout=10) as smtp:
     smtp.ehlo(); smtp.mail('alice@gmail.test'); smtp.putcmd(f'RCPT TO:<{ADDR}>'); code,msg=smtp.getreply()
 assert code==550 and b'5.1.1' in msg,(code,msg)
 E['post_delete']={'server410':True,'approvalCancelled':True,'oldKey401':True,'smtp':f'{code} {msg.decode()}'}
@@ -116,7 +116,7 @@ assert requests.get(B+f'/native-mailboxes/{mid}',headers=H1).status_code==410
 inbound(ADDR,'After rebuild','new mailbox'); time.sleep(0.5)
 requests.post(B+f"/native-mailboxes/{rebuilt['id']}/sync",headers=H1).raise_for_status()
 nk=issue(rebuilt['id'],'new-key',True,'FORBIDDEN')
-r=agent_get(nk['key'],f"/agent/mailboxes/ACCOUNT/{rebuilt['id']}/messages")
+r=agent_get(nk['key'],f"/agent-api/mailboxes/ACCOUNT/{rebuilt['id']}/messages")
 assert r.status_code==200 and r.json()['data']['records'][0]['subject']=='After rebuild',r.text
 E['rebuild']={'oldId':mid,'newId':rebuilt['id'],'generation':rebuilt['generation'],'oldId410':True,'newKeyRead':200}
 

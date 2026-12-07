@@ -39,7 +39,8 @@ import java.util.Set;
 @Component
 class NativeMailProvider implements MailProvider {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(NativeMailProvider.class);
-    private static final long MAX_SEND_ATTACHMENT = 25L * 1024 * 1024;
+    private final java.util.concurrent.ConcurrentHashMap<Long, Object> sendLocks =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private final NativeMailboxService nativeMailboxes;
     private final NativeServerClient client;
@@ -162,12 +163,22 @@ class NativeMailProvider implements MailProvider {
             if (detail.attachments() != null) {
                 long total = 0;
                 for (NativeServerClient.AttachmentInfo attachment : detail.attachments()) {
-                    if (attachment.sizeBytes() > MAX_SEND_ATTACHMENT || total + attachment.sizeBytes() > MAX_SEND_ATTACHMENT) {
+                    if (attachment.sizeBytes() > properties.getMaxAttachmentBytes()
+                            || total + attachment.sizeBytes() > properties.getMaxAttachmentBytes()) {
                         log.warn("原生邮箱邮件 {} 的附件 {} 超过大小上限，已从本地缓存中省略",
                                 messageId, attachment.filename());
                         continue;
                     }
-                    byte[] bytes = client.downloadAttachment(serverId, messageId, attachment.id());
+                    byte[] bytes;
+                    try {
+                        bytes = client.downloadAttachment(serverId, messageId, attachment.id());
+                    } catch (NativeServerException ex) {
+                        if (ex.hasStatus(413)) {
+                            log.warn("原生邮箱邮件 {} 的附件 {} 下载超限，已跳过", messageId, attachment.filename());
+                            continue;
+                        }
+                        throw ex;
+                    }
                     if (bytes == null) continue;
                     total += bytes.length;
                     var part = new MimeBodyPart();
@@ -211,8 +222,14 @@ class NativeMailProvider implements MailProvider {
             throw new BusinessException(409, "原生邮箱尚未完成创建，请稍后重试");
         }
         NativeServerClient.SubmitRequest request = submitRequest(message);
+        // 同一邮箱串行提交：并发同内容请求在第一个完成后再判断能否复用幂等键。
+        synchronized (sendLocks.computeIfAbsent(mailbox.id(), key -> new Object())) {
+            return doSend(mailbox, request);
+        }
+    }
+
+    private Submission doSend(NativeMailboxRepository.Row mailbox, NativeServerClient.SubmitRequest request) {
         String payloadHash = payloadHash(mailbox.id(), request);
-        // 超时后用户重试相同内容时复用原 Idempotency-Key，Server 不会创建第二个 submission。
         String idempotencyKey = submissions.findReusable(mailbox.id(), payloadHash)
                 .map(NativeSubmissionRepository.Row::idempotencyKey)
                 .orElseGet(() -> submissions.createIntent(mailbox.id(), payloadHash, request.subject()));
@@ -229,8 +246,12 @@ class NativeMailProvider implements MailProvider {
                 submissions.markFailed(mailbox.id(), idempotencyKey, ex.getMessage());
                 throw new BusinessException(410, "原生邮箱已永久删除，无法发信");
             }
+            if (ex.hasStatus(401) || ex.hasStatus(403)) {
+                submissions.markFailed(mailbox.id(), idempotencyKey, ex.getMessage());
+                log.error("原生邮箱服务认证失败，无法发信: {}", ex.getCode());
+                throw new BusinessException(503, "原生邮箱服务认证失败，邮件未提交");
+            }
             if (ex.isRetryable()) {
-                // Server 可能已接受但响应丢失：保留 UNKNOWN 记录，下一次相同内容复用同一幂等键。
                 submissions.markAmbiguous(mailbox.id(), idempotencyKey, ex.getMessage());
                 throw new BusinessException(503, "发信结果未确认，请先在发件箱核对后重试");
             }
@@ -259,7 +280,7 @@ class NativeMailProvider implements MailProvider {
         var out = new ByteArrayOutputStream();
         message.writeTo(out);
         var content = new MimeContent(out.toByteArray(), Integer.MAX_VALUE,
-                (int) MAX_SEND_ATTACHMENT, 100);
+                (int) Math.min(properties.getMaxAttachmentBytes(), Integer.MAX_VALUE), 100);
         List<NativeServerClient.SubmitAttachment> attachments = new ArrayList<>();
         for (MimeContent.File file : content.files) {
             attachments.add(new NativeServerClient.SubmitAttachment(file.name(), file.type(),

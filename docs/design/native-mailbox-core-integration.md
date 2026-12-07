@@ -212,6 +212,7 @@ A03 当前表为 `agent_api_key`，以 `mailbox_type='ACCOUNT' + mailbox_id` 绑
 | `db/mysql/05_provider_connections.sql` | A01.3 通用 IMAP/SMTP 连接 | 旧库一次 |
 | `db/mysql/06_agent_keys.sql` | A03 Key 表 | 旧库一次 |
 | `db/mysql/07_native_mail.sql` | A05 原生邮箱与 submission 表 | 旧库一次 |
+| `db/mysql/08_provider_body_retry.sql` | A01.3 占位正文补全标记 | 旧库一次 |
 | `schema.sql` | H2 开发库，自动初始化 | 开发启动 |
 
 升级脚本只新增表和索引，不改动 `mail_account`、`mail_message`、`mailbox_item`、`mail_attachment`、`mail_provider_message` 的既有列，已有邮箱连接、凭据密文、邮件映射和附件记录原样保留。MySQL 8 的 `ADD COLUMN` 不支持 `IF NOT EXISTS`，脚本按“旧库执行一次”管理；重复执行前先核对表结构。
@@ -253,7 +254,7 @@ await http.delete(`/native-mailboxes/${created.data.data.id}`, {
 ## 7. 验证边界
 
 - 本分支用进程内 HTTP 替身覆盖 Core→Server 的创建、按地址查询、读取、附件、发信、删除、201/202/200 状态校验、409 删除中重试和错误映射（`NativeServerClientTest` 7 项）。
-- 生命周期集成测试（`NativeMailboxLifecycleTest` 10 项）覆盖创建/列表/冲突、完整地址确认、删除失败重试与失败关闭、逐表清理与附件文件删除、Key/审批兜底撤销、同址重建与旧 ID 410、同步读取附件、发信与响应丢失后幂等复用、跨页回填、创建响应丢失后用同一请求恢复、删除中断后重试。
+- 生命周期集成测试（`NativeMailboxLifecycleTest` 12 项）覆盖创建/列表/冲突、完整地址确认、删除失败重试与失败关闭、逐表清理与附件文件删除、Key/审批兜底撤销、同址重建与旧 ID 410、同步读取附件、发信与响应丢失后幂等复用、跨页回填、创建响应丢失后用同一请求恢复、删除中断后重试。
 - 真实 Server 回环与 MySQL 8 新旧库生命周期已执行，证据写入[实施与验收记录](./unified-inbox.md)。
-- **尚未覆盖**：A03/A04 真实服务适配与审批附件清理、公网域名/25 端口互投、真实 Gmail/QQ 账号。
+- **尚未覆盖**：审批附件清理的崩溃注入测试、公网域名/25 端口互投、真实 Gmail/QQ 账号；A03/A04 真实服务适配已在集成分支接入并通过三 Key 联合验收。
 - 无真实项目域名、公网 25 端口和授权 Gmail／QQ 账号时，公网互投与真实 `550` 只能记录为待复验项，不用本机结果替代。

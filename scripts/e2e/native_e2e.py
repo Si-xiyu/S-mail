@@ -30,11 +30,11 @@ def inbound(to,subject,body,attach_name=None,attach_bytes=None):
     msg=EmailMessage(); msg['From']='Alice <alice@gmail.test>'; msg['To']=to; msg['Subject']=subject
     msg.set_content(body)
     if attach_name: msg.add_attachment(attach_bytes, maintype='application', subtype='octet-stream', filename=attach_name)
-    with smtplib.SMTP('127.0.0.1',2525,timeout=10) as s:
+    with smtplib.SMTP(os.environ.get('SMTP_HOST','127.0.0.1'),int(os.environ.get('SMTP_PORT','2525')),timeout=10) as s:
         s.send_message(msg)
     return msg['Message-ID']
 def rcpt(address):
-    with smtplib.SMTP('127.0.0.1',2525,timeout=10) as s:
+    with smtplib.SMTP(os.environ.get('SMTP_HOST','127.0.0.1'),int(os.environ.get('SMTP_PORT','2525')),timeout=10) as s:
         s.ehlo(); s.mail('alice@gmail.test')
         s.putcmd('RCPT TO:<%s>'%address)
         return s.getreply()
@@ -62,13 +62,6 @@ data=requests.get('http://127.0.0.1:8080'+atts[0]['downloadUrl'] if atts[0].get(
 assert data==b'inbound-file-content', data
 EVID['inbound_read']={'mailId':mail['mailId'],'subject':mail['subject'],'attachmentBytes':len(data)}
 
-# A03/A04 hook tables (stand-ins; real services merge in integration branch)
-sql("""CREATE TABLE IF NOT EXISTS agent_api_key (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, mailbox_type VARCHAR(20) NOT NULL, mailbox_id BIGINT NOT NULL, name VARCHAR(80), key_prefix VARCHAR(24), key_hash VARCHAR(64), read_allowed BOOLEAN DEFAULT TRUE, send_policy VARCHAR(24) DEFAULT 'FORBIDDEN', status VARCHAR(16) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, last_used_at TIMESTAMP NULL, revoked_at TIMESTAMP NULL, revoked_reason VARCHAR(255));""")
-sql("""CREATE TABLE IF NOT EXISTS agent_send_request (request_id VARCHAR(64) PRIMARY KEY, user_id BIGINT NOT NULL, mailbox_id BIGINT NOT NULL, status VARCHAR(20) NOT NULL, version BIGINT DEFAULT 0, cancel_reason VARCHAR(500), cancelled_at TIMESTAMP NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);""")
-uid=sql("SELECT id FROM sys_user WHERE email='%s'" % os.environ.get('E2E_EMAIL','e2e@smartmail.local'))[0][0]
-sql(f"INSERT INTO agent_api_key(user_id,mailbox_type,mailbox_id,name,key_prefix,key_hash,status) VALUES({uid},'ACCOUNT',{old_id},'e2e','smk_e2e','hash_e2e','ACTIVE')")
-sql(f"INSERT INTO agent_send_request(request_id,user_id,mailbox_id,status) VALUES('e2e-req-{old_id}',{uid},{old_id},'PENDING')")
-
 wrong=requests.delete(BASE+f'/native-mailboxes/{old_id}',headers=H(t),json={'confirmAddress':'wrong@smail.local'},timeout=10)
 assert wrong.status_code==400, wrong.text
 EVID['wrong_address_delete']={'http':wrong.status_code}
@@ -79,8 +72,6 @@ code,body=server_get(old_server); assert code==410, (code,body)
 EVID['old_server_after_delete']={'http':code,'code':body.get('code')}
 r=rcpt(address); assert r[0]==550 and '5.1.1' in r[1].decode(), r
 EVID['smtp_after_delete']={'code':r[0],'message':r[1].decode()}
-assert sql(f"SELECT status FROM agent_api_key WHERE mailbox_id={old_id}")[0][0]=='REVOKED'
-assert sql(f"SELECT status FROM agent_send_request WHERE mailbox_id={old_id}")[0][0]=='CANCELLED'
 
 rebuilt=create(t,local,'E2E Second'); assert rebuilt[0]==200, rebuilt
 second=rebuilt[1]['data']; new_id=second['id']

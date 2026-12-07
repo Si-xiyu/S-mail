@@ -19,7 +19,7 @@
 
 A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止三种规则、绑定邮箱身份、审批绑定与附件、幂等、批准/拒绝、撤销 Key、规则改为禁止、并发批准、失败/未知重试、按邮箱/Key 取消、越权与附件下载。测试使用 H2、`AgentMailboxGateway` 替身，以及无 Web 会话时走真实 `ProviderMailService`（仅 mock 上游 Gmail API）的用例；真实 Provider 投递待联调。
 
-当前分支后端全量 77 项测试通过，包含 Gmail 合约与 OAuth 工作流、QQ/项目/自定义预设、TLS 属性、主机策略、UIDVALIDITY、重复同步、历史回填分页、正文/MIME 失败重试、凭据不落明文和上游切换隔离。A01 的自动化证据与真实账号清单见 [A01 第三方邮箱联调与验收记录](./a01-provider-verification.md)。真实 Gmail OAuth、QQ 授权、非 QQ 服务器收发和 MySQL 真机迁移仍需单独留证；本轮环境未提供这些真实凭据。
+集成分支后端全量 188 项测试通过，包含 Gmail 合约与 OAuth 工作流、QQ/项目/自定义预设、TLS 属性、主机策略、UIDVALIDITY、重复同步、历史回填分页、正文/MIME 失败重试、凭据不落明文和上游切换隔离。A01 的自动化证据与真实账号清单见 [A01 第三方邮箱联调与验收记录](./a01-provider-verification.md)。真实 Gmail OAuth、QQ 授权、非 QQ 服务器收发和 MySQL 真机迁移仍需单独留证；本轮环境未提供这些真实凭据。
 
 原生邮箱 Server 本轮记录：`server/` 的 29 个测试全部通过（`tests=29 failures=0 errors=0 skipped=0`）。测试覆盖创建、重复冲突、错误地址确认、删除幂等、删除中断恢复、claim 残留恢复、孤儿 claim 自愈、同地址重建、旧内部 ID `410`、入站 SMTP 投递、未知/删除后 `RCPT TO` `550 5.1.1 User unknown`、附件下载、Message-ID 去重、STARTTLS、Relay 回环送达、Bcc 不泄漏、UTF-8、部分送达 `PARTIAL`、多收件人并发删除 `451`、DATA 终止校验和投递失败状态。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
 
@@ -60,7 +60,7 @@ A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止�
 - 已完成：通过 API 注册测试用户，真实 Chromium 登录工作台并打开邮箱账号弹窗；提交自定义 IMAP 测试后，后端返回 HTTP 500，页面显示「服务器内部错误」且「测试连接」按钮恢复可用。
 - 结论：前端真实请求、错误反馈和 loading 解除路径可用；但 A01.3 的 `POST /mail-accounts/test` 对 `imap.qq.com`、`imap.gmail.com` 和 `127.0.0.1` 都返回 500，真实连接测试与收发被后端缺陷阻塞，需要 A01.3 修复后复测。
 - 缺口：A03/A04/A05 后端分支尚未合入 `dev/main`；本次未用真实 Key、审批、原生邮箱和公网投递完成浏览器链路；真实 Gmail/QQ 凭据、测试域名和 SMTP `RCPT TO` 证据仍未取得。
-- 集成分支证据（由集成组执行，非本工作包本轮命令）：`integration/v1-native` 合入 `dev/server`、A01.3、A03、A04 与本分支 `9ae6523` 后，后端 165 项、Server 29 项、前端 51 项测试通过；真实 Server + MySQL 验证了同一原生邮箱三把 Key 的读取/禁止发信/逐封审批/直发、单独撤销、错误与正确地址删除、待审批取消、SMTP `550 5.1.1`、同址重建和重启持久化。该记录仍注明工作台 UI 与真实后端的 Key/审批/原生邮箱链路未做真实浏览器联调。
+- 集成分支证据（由集成组执行，非本工作包本轮命令）：`integration/v1-native` 合入 `dev/server`、A01.3、A03、A04 与本分支最新 tip 后，后端 188 项、Server 29 项、前端 54 项测试通过；真实 Server + MySQL 验证了同一原生邮箱三把 Key 的读取/禁止发信/逐封审批/直发、单独撤销、错误与正确地址删除、待审批取消、SMTP `550 5.1.1`、同址重建和重启持久化。该记录仍注明工作台 UI 与真实后端的 Key/审批/原生邮箱链路未做真实浏览器联调。
 - 浏览器替身证据：`npm run test:e2e` 使用真实 Chromium 和按最终契约实现的 `e2e/mock-api.mjs`，覆盖账号连接、PROJECT 重连、Key 签发、审批详情/批准、原生邮箱创建、地址不一致拒绝和完整地址删除。替身不代表真实后端，合并后仍需按上面清单重跑。
 
 
@@ -72,18 +72,18 @@ A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止�
 - A04 的删除钩子适配器（`@Order(0)`）调用 `AgentKeyService.revokeAllForMailbox` 和 `AgentApprovalService.cancelByMailbox`，兜底 SQL 钩子只在其后执行；
 - 原生邮箱创建/删除/审批共用 `mail_account.id`；A03 的邮箱目录对 `DELETING/DELETED` 原生邮箱返回不存在，阻止签发新 Key 和读取；
 - `/api/v1/agent/approvals` 使用工作台登录态，不被 Agent Key 过滤器拦截；
-- 迁移统一为 03→04 审批→05 Provider→06 Key→07 原生邮箱，并提供旧库升级脚本。
+- 迁移统一为 03→04 审批→05 Provider→06 Key→07 原生邮箱→08 Provider 正文重试，并提供旧库升级脚本。
 
 ### 自动化复测
 
-- 后端：`cd backend && mvn -q test`，165 项通过，0 failure，0 error。
+- 后端：`cd backend && mvn -q test`，188 项通过，0 failure，0 error。
 - Server：`cd server && mvn -q test`，29 项通过，0 failure，0 error。
-- 前端：`npm test` 51 项通过；`npm run build` 通过；`npm run test:e2e` 13 项真实 Chromium + API 替身通过。
-- 原生专项：`NativeServerClientTest` 7 项、`NativeMailboxLifecycleTest` 11 项，覆盖创建/冲突、完整地址删除、失败重试、逐表清理、同址重建、跨页同步、发信幂等、响应丢失恢复。
+- 前端：`npm test` 54 项通过；`npm run build` 通过；`npm run test:e2e` 13 项真实 Chromium + API 替身通过。
+- 原生专项：`NativeServerClientTest` 7 项、`NativeMailboxLifecycleTest` 12 项，覆盖创建/冲突、完整地址删除、失败重试、逐表清理、同址重建、跨页同步、发信幂等、响应丢失恢复。
 
 ### 真实 Server + MySQL 多 Key 审批联调
 
-环境：macOS、JDK 21、MySQL 8、真实 Server（HTTP 8090、SMTP 2525、Relay 到本地 sink 2526）、Core（MySQL profile、8080）、本地 Agent。地址脱敏为 `full-653594@smail.local`。
+环境：macOS、JDK 21、MySQL 8、真实 Server（HTTP 8090、SMTP 2525、Relay 到本地 sink 2526）、Core（MySQL profile、8080）、本地 Agent。地址脱敏为 `final5-224804@smail.local`。
 
 | 场景 | 实际结果 |
 | --- | --- |
@@ -94,7 +94,7 @@ A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止�
 | 直接发信 | ALLOWED Key 提交返回 200 并绑定本地邮件，投递状态 `DELIVERED`。 |
 | 独立撤销 | 撤销只读 Key 后其读取返回 401，审批/直发 Key 自检仍为 200。 |
 | 删除联动 | 错误地址返回 400；正确删除返回 `revokedKeyCount=2`、`cancelledApprovalCount=1`、`purgedMailCount=3`；旧 Server ID `410`；待审批变为 `CANCELLED`；旧 Key `401`；SMTP `RCPT TO` 返回 `550 5.1.1 User unknown`。 |
-| 同址重建 | 新 Core ID 4、generation 2；旧 Core ID `410`；新只读 Key 读取重建后新邮件返回 200。 |
+| 同址重建 | 新 Core ID 7、generation 2；旧 Core ID `410`；新只读 Key 读取重建后新邮件返回 200。 |
 | 重启持久化 | Core 重启后仍列出重建邮箱、旧 ID 仍 `410`、收件箱与 Key 状态保留。 |
 
 证据脚本：`scripts/e2e/native_key_approval_e2e.py`；本机证据 `/tmp/smail-e2e/full-evidence.json` 与 `/tmp/smail-e2e/full-persistence.json`。
@@ -122,7 +122,7 @@ A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止�
 
 ### 自动化结果
 
-- `backend: mvn test`：62 项通过（`tests=62 failures=0 errors=0 skipped=0`）。其中原生邮箱客户端 7 项、生命周期集成 10 项；既有 Gmail/QQ/工作台/审批替身测试无回归。
+- `backend: mvn test` 在该阶段为 63 项通过；集成分支最终为 188 项。其中原生邮箱客户端 7 项、生命周期集成最终 12 项；既有 Gmail/QQ/工作台/审批测试无回归。
 - `NativeServerClientTest`：令牌、201/202/200 校验、错误 2xx 与空响应体视为 `SERVER_PROTOCOL_ERROR`、按地址 404、400 `ADDRESS_MISMATCH`、409 `MAILBOX_DELETING` 可重试、409 `ADDRESS_IN_USE` 不可重试、410、连接失败、幂等键、完整发信字段与附件 base64。
 - `NativeMailboxLifecycleTest`：创建/列表/重复冲突/跨用户隔离、错误确认地址不改状态、删除失败保持 `DELETING` 并撤销 Key/取消审批、删除中断后重试仍隐藏条目并清理、逐表清理邮件/附件/分类/AI/待绑定附件并删除文件、同址重建新 Core/Server ID 与旧 ID `410`、同步读取附件、本地已读不被同步重置、跨页回填超过单轮上限、发信 `QUEUED→DELIVERED`、发信响应丢失后复用幂等键不重复 submission、创建响应丢失后用同一地址恢复。
 
@@ -150,11 +150,11 @@ A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止�
 
 ### 本轮缺口
 
-- **A03/A04 真实服务适配未合入本分支**：删除钩子在集成分支应调用 `AgentKeyService.revokeAllForMailbox` 与 `AgentApprovalService.cancelByMailbox`；本分支的 `JdbcKeyApprovalHook` 只按实际表结构兜底，审批附件清理和完整状态机需联合验收。
 - **公网互投未执行**：无真实项目域名、DNS、公网 25 端口和授权 Gmail/QQ 账号；本轮是本机真实 Server 回环，不是公网投递。
-- **Gmail、QQ、第二种 IMAP/SMTP、多 Key 审批**：依赖 A01/A03/A04 与真实账号，未在本轮完成。
+- **Gmail、QQ、第二种 IMAP/SMTP**：依赖真实账号与外部服务器，本轮未完成。
+- **多 Key 审批**：已在集成分支用真实 Server + MySQL 完成只读/逐封审批/直发/独立撤销联合验收，见下节。
 - **分类归档自动化**：本轮用本地 Agent 规则回退验证了分析任务、AI 分类来源和归档移动；真实 LLM 质量、自动归档规则和前端交互仍由 A03/A05.2 与真实模型配置验收。
-- **工作台 UI 联调**：A05.2 前端由工作台工作包交付，本分支只提供 REST 契约与样例。
+- **工作台 UI 联调**：A05.2 前端组件与浏览器替身测试已合入；真实后端 + 真实浏览器的 Key/审批/原生邮箱链路仍未联调。
 
 
 ## 原生邮箱 Server（本轮）

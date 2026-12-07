@@ -90,16 +90,15 @@ public class NativeMailboxService {
             }
         } else {
             try {
-                accountId = mailboxes.insertAccount(user, address);
+                long createdId = transactions.execute(status -> {
+                    long id = mailboxes.insertAccount(user, address);
+                    mailboxes.insertPending(id, user, address, local, display);
+                    return id;
+                });
+                accountId = createdId;
             } catch (NativeMailboxRepository.NativeConflictException | org.springframework.dao.DuplicateKeyException ex) {
                 throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
             } catch (RuntimeException ex) {
-                throw new BusinessException(503, "原生邮箱创建未完成，请稍后重试");
-            }
-            try {
-                mailboxes.insertPending(accountId, user, address, local, display);
-            } catch (RuntimeException ex) {
-                mailboxes.deletePendingRow(accountId);
                 throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
             }
             row = mailboxes.findById(accountId).orElseThrow(() ->
@@ -119,10 +118,14 @@ public class NativeMailboxService {
             throw new BusinessException(503, "原生邮箱服务返回的地址与配置不一致，请检查域名配置");
         }
         try {
-            mailboxes.markActive(row.id(), created.id(), created.generation(), display);
+            if (mailboxes.markActive(row.id(), created.id(), created.generation(), display) == 0) {
+                compensateServerMailbox(created);
+                throw new BusinessException(409, "邮箱状态已变化，请刷新后重试");
+            }
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             compensateServerMailbox(created);
-            mailboxes.deletePendingRow(row.id());
             throw new BusinessException(503, "原生邮箱创建未完成，请稍后重试");
         }
         return MailboxView.from(mailboxes.findById(row.id()).orElseThrow(), properties.getDomain());
@@ -160,7 +163,9 @@ public class NativeMailboxService {
                 mailboxes.deletePendingRow(row.id());
                 throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
             }
-            mailboxes.markActive(row.id(), existing.id(), existing.generation(), display);
+            if (mailboxes.markActive(row.id(), existing.id(), existing.generation(), display) == 0) {
+                throw new BusinessException(409, "邮箱状态已变化，请刷新后重试");
+            }
             return MailboxView.from(mailboxes.findById(row.id()).orElseThrow(), properties.getDomain());
         }
         // 超时、5xx 或连接失败：保留 PENDING 行，按地址查询仍失败的靠用户用同一地址重试。
@@ -221,10 +226,16 @@ public class NativeMailboxService {
             verifyDeletedOnServer(serverId);
         }
 
-        // 4. 锁定账号行后重新枚举并清理，避免与正在提交的同步事务交错。
+        // 4. 锁定账号行后重新枚举并清理，避免与正在提交的同步/并发删除交错。
+        java.util.concurrent.atomic.AtomicBoolean alreadyDeleted = new java.util.concurrent.atomic.AtomicBoolean(false);
         try {
             transactions.executeWithoutResult(status -> {
                 mailboxes.lockAccount(id);
+                String currentStatus = mailboxes.lockRow(id);
+                if ("DELETED".equals(currentStatus)) {
+                    alreadyDeleted.set(true);
+                    return;
+                }
                 List<Long> mailIds = mailboxes.listMailIds(id);
                 for (String stored : mailboxes.listAttachmentPaths(mailIds)) {
                     try {
@@ -243,7 +254,7 @@ public class NativeMailboxService {
             log.error("原生邮箱 {} 的本地清理失败，保留 DELETING 等待重试", id, ex);
             throw new BusinessException(503, "本地清理未完成，请重试删除");
         }
-        return DeleteView.from(mailboxes.findById(id).orElseThrow(), false);
+        return DeleteView.from(mailboxes.findById(id).orElseThrow(), alreadyDeleted.get());
     }
 
     /** Server 地址与本地不一致时提前失败；404/410/409 交给删除流程处理。 */

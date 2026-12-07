@@ -175,7 +175,9 @@ public class AttachmentService {
         }
         try {
             Files.deleteIfExists(Path.of(pending.getStoragePath()));
-        } catch (IOException ignored) {
+        } catch (IOException ex) {
+            // 文件未清理时保留记录，让审批取消/邮箱删除保持可重试，而不是留下孤儿文件。
+            throw new IllegalStateException("待绑定附件文件删除失败: " + pending.getStoragePath(), ex);
         }
         pendingMapper.deleteById(pendingId);
     }

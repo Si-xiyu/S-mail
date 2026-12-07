@@ -22,7 +22,7 @@ DROP TABLE IF EXISTS sys_user;
 
 CREATE TABLE sys_user (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    email VARCHAR(128) NOT NULL UNIQUE,
+    email VARCHAR(190) NOT NULL UNIQUE,
     username VARCHAR(64) NOT NULL,
     password_hash VARCHAR(128) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
@@ -227,6 +227,7 @@ CREATE TABLE native_mailbox (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TIMESTAMP,
     CONSTRAINT uk_native_active_address UNIQUE (active_address),
+    CONSTRAINT uk_native_server UNIQUE (server_mailbox_id),
     CONSTRAINT fk_native_mailbox_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_native_user ON native_mailbox(user_id, status);
@@ -247,7 +248,8 @@ CREATE TABLE native_submission (
     last_error VARCHAR(500),
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uk_native_submission_idem UNIQUE (mailbox_id, idempotency_key)
+    CONSTRAINT uk_native_submission_idem UNIQUE (mailbox_id, idempotency_key),
+    CONSTRAINT uk_native_submission_server UNIQUE (server_submission_id)
 );
 CREATE INDEX idx_native_submission_mail ON native_submission(mailbox_id, mail_id);
 CREATE INDEX idx_native_submission_server ON native_submission(server_submission_id);

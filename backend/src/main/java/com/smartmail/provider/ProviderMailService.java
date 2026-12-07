@@ -43,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class ProviderMailService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ProviderMailService.class);
     private final AccountRepository accounts;
     private final ProviderMessageRepository links;
     private final GmailProvider gmail;
@@ -218,6 +219,8 @@ public class ProviderMailService {
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
+            log.warn("Provider 同步失败: account={} provider={} error={}",
+                    snapshot.id(), snapshot.provider(), ex.toString(), ex);
             String reason = "邮箱同步失败，请检查授权或服务连通性后重试";
             tx.executeWithoutResult(status -> {
                 var current = accounts.require(snapshot.userId(), snapshot.id(), true);

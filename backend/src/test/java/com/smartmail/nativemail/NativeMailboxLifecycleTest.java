@@ -407,6 +407,39 @@ class NativeMailboxLifecycleTest {
     }
 
     @Test
+    void deletingNativeMailboxDeniesAgentReadAndNewKeysEvenBeforeLocalCleanup() throws Exception {
+        String token = login();
+        long id = create(token, "review-agent", null).path("data").path("id").asLong();
+        String serverId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, id);
+        SERVER.addMessage(serverId, "alice@gmail.com", "Agent read", RAW, Map.of());
+        sync(token, id).andExpect(status().isOk());
+        var issued = http.perform(post("/api/v1/mailboxes/ACCOUNT/" + id + "/agent-keys")
+                        .header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"read\",\"readAllowed\":true,\"sendPolicy\":\"FORBIDDEN\"}"))
+                .andExpect(status().isOk()).andReturn();
+        String rawKey = json.readTree(issued.getResponse().getContentAsString()).path("data").path("key").asText();
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + id + "/messages")
+                        .header("X-SMail-Key", rawKey))
+                .andExpect(status().isOk());
+
+        // 模拟进程在 markDeleting 之后、hideItems/撤销 Key 之前退出。
+        jdbc.update("UPDATE native_mailbox SET status='DELETING' WHERE id=?", id);
+        jdbc.update("UPDATE mailbox_item SET deleted_flag=FALSE WHERE account_id=?", id);
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + id + "/messages")
+                        .header("X-SMail-Key", rawKey))
+                .andExpect(status().isUnauthorized());
+        http.perform(post("/api/v1/mailboxes/ACCOUNT/" + id + "/agent-keys")
+                        .header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"new\",\"readAllowed\":true,\"sendPolicy\":\"FORBIDDEN\"}"))
+                .andExpect(status().isNotFound());
+
+        deleteMailbox(token, id, "review-agent@smail.test").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=?",
+                Long.class, id)).isZero();
+    }
+
+    @Test
     void serverCreatedButResponseLostResumesWithoutDuplicate() throws Exception {
         String token = login();
         SERVER.failNextCreatesAfterCreating(1);

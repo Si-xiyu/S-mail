@@ -64,9 +64,10 @@ public class NativeMailboxRepository {
                 "ORDER BY id DESC", (rs, row) -> map(rs), userId);
     }
 
-    public void markActive(long id, String serverMailboxId, int generation, String displayName) {
-        jdbc.update("UPDATE native_mailbox SET status='ACTIVE', server_mailbox_id=?, server_generation=?, " +
-                        "display_name=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    /** 只有 PENDING 行可以转 ACTIVE，防止删除/重建并发把墓碑改回活动邮箱。 */
+    public int markActive(long id, String serverMailboxId, int generation, String displayName) {
+        return jdbc.update("UPDATE native_mailbox SET status='ACTIVE', server_mailbox_id=?, server_generation=?, " +
+                        "display_name=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'",
                 serverMailboxId, generation, displayName, id);
     }
 
@@ -82,13 +83,22 @@ public class NativeMailboxRepository {
         jdbc.query("SELECT id FROM mail_account WHERE id=? FOR UPDATE", (rs, row) -> rs.getLong(1), id);
     }
 
-    public void markDeleted(long id, int purgedMails) {
-        jdbc.update("UPDATE native_mailbox SET status='DELETED', active_address=NULL, purged_mails=?, " +
-                "deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?", purgedMails, id);
+    public int markDeleted(long id, int purgedMails) {
+        return jdbc.update("UPDATE native_mailbox SET status='DELETED', active_address=NULL, purged_mails=?, " +
+                "deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='DELETING'",
+                purgedMails, id);
+    }
+
+    /** 在最终清理事务内锁定原生邮箱行并读取当前状态。 */
+    public String lockRow(long id) {
+        var rows = jdbc.query("SELECT status FROM native_mailbox WHERE id=? FOR UPDATE",
+                (rs, row) -> rs.getString(1), id);
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     public void setServerMailboxId(long id, String serverMailboxId, int generation) {
-        jdbc.update("UPDATE native_mailbox SET server_mailbox_id=?, server_generation=? WHERE id=?",
+        jdbc.update("UPDATE native_mailbox SET server_mailbox_id=?, server_generation=? " +
+                        "WHERE id=? AND status IN ('PENDING','DELETING')",
                 serverMailboxId, generation, id);
     }
 
