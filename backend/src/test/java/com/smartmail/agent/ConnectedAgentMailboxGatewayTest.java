@@ -99,6 +99,21 @@ class ConnectedAgentMailboxGatewayTest {
     }
 
     @Test
+    void directRequestIsRejectedIfPolicyTightensBeforeProvider() {
+        when(provider.mailboxEmail(1L, 5L)).thenReturn("agent@example.net");
+        when(keys.findRevalidated("key_1")).thenReturn(java.util.Optional.of(new AgentKeyPrincipal(
+                "key_1", 1L, MailboxKind.CONNECTED, 5L, "agent@example.net", SendPolicy.APPROVAL_REQUIRED)));
+        AgentOutgoingMessage direct = new AgentOutgoingMessage(List.of("alice@example.com"), null, null,
+                "subject", "text", null, List.of(), SendPolicy.DIRECT);
+
+        AgentSubmission result = gateway.submit(principal, "agent@example.net", direct);
+
+        assertThat(result.status()).isEqualTo("FAILED");
+        assertThat(result.error()).contains("收紧");
+        verify(provider, never()).sendForUser(anyLong(), anyLong(), any());
+    }
+
+    @Test
     void nativeMailboxCannotUseConnectedGatewayYet() {
         AgentKeyPrincipal nativeKey = new AgentKeyPrincipal(
                 "key_native", 1L, MailboxKind.NATIVE, 5L, "agent@smail.example", SendPolicy.DIRECT);

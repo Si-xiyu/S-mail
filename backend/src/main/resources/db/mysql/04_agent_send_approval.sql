@@ -51,3 +51,10 @@ CREATE TABLE IF NOT EXISTS agent_send_attachment (
     CONSTRAINT fk_agent_send_attachment_request FOREIGN KEY (request_id)
         REFERENCES agent_send_request(request_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Upgrade safety for databases that ran an earlier revision of this script
+-- (recipients_json was TEXT and the unique key did not include user_id).
+ALTER TABLE agent_send_request MODIFY recipients_json MEDIUMTEXT NOT NULL;
+ALTER TABLE agent_send_request DROP INDEX uq_agent_send_request_client;
+ALTER TABLE agent_send_request ADD UNIQUE KEY uq_agent_send_request_client
+    (user_id, key_id, client_request_id);

@@ -81,11 +81,6 @@ public class AgentSendService {
             throw new BusinessException(403, "该 Agent Key 禁止发信");
         }
         Normalized normalized = normalize(request);
-        String mailboxEmail = gateway.resolveEmail(principal);
-        if (!mailboxEmail.equalsIgnoreCase(principal.mailboxEmail())) {
-            throw new BusinessException(409, "Key 绑定邮箱与当前邮箱身份不一致，请重新签发或绑定 Key");
-        }
-
         List<DecodedAttachment> decoded = decodeAttachments(request.attachments());
         String payloadHash = payloadHash(normalized, decoded, principal);
 
@@ -103,6 +98,11 @@ public class AgentSendService {
                 }
                 return responseFor(existing, "请求已存在，返回当前状态");
             }
+        }
+
+        String mailboxEmail = gateway.resolveEmail(principal);
+        if (!mailboxEmail.equalsIgnoreCase(principal.mailboxEmail())) {
+            throw new BusinessException(409, "Key 绑定邮箱与当前邮箱身份不一致，请重新签发或绑定 Key");
         }
 
         List<PendingAttachment> stored = new ArrayList<>();
@@ -341,9 +341,15 @@ public class AgentSendService {
 
     AgentOutgoingMessage outgoing(AgentSendRequest row, List<AgentSendAttachment> attachments) {
         AgentRecipients recipients = readRecipients(row.getRecipientsJson());
+        SendPolicy expectedPolicy;
+        try {
+            expectedPolicy = SendPolicy.parse(row.getSendPolicy());
+        } catch (IllegalArgumentException ex) {
+            expectedPolicy = SendPolicy.APPROVAL_REQUIRED;
+        }
         return new AgentOutgoingMessage(recipients.to(), recipients.cc(), recipients.bcc(), row.getSubject(),
                 row.getContentText(), row.getContentHtml(),
-                attachments.stream().map(AgentSendAttachment::getPendingAttachmentId).toList());
+                attachments.stream().map(AgentSendAttachment::getPendingAttachmentId).toList(), expectedPolicy);
     }
 
     private AgentSendAcceptResponse responseFor(AgentSendRequest existing, String message) {
@@ -353,7 +359,9 @@ public class AgentSendService {
         AgentSubmission result = null;
         if (hasText(existing.getResultJson()) && isResultStatus(existing.getStatus())) {
             try {
-                result = json.readValue(existing.getResultJson(), AgentSubmission.class);
+                AgentSubmission parsed = json.readValue(existing.getResultJson(), AgentSubmission.class);
+                result = existing.getStatus().equals(parsed.status())
+                        ? parsed : AgentSubmission.statusOnly(existing.getStatus(), existing.getErrorMessage());
             } catch (Exception ignored) {
                 result = AgentSubmission.statusOnly(existing.getStatus(), existing.getErrorMessage());
             }

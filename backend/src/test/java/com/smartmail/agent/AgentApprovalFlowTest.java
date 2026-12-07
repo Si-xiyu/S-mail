@@ -422,6 +422,46 @@ class AgentApprovalFlowTest {
     }
 
     @Test
+    void pendingApprovalCanBeClosedButSubmittedCannot() throws Exception {
+        String pending = createPending("smk_approval", "cancel-pending-1", null);
+        String submitted = createPending("smk_approval", "cancel-submitted-1", null);
+        String token = login("demo@smartmail.local");
+
+        http.perform(post("/api/v1/agent/approvals/" + pending + "/cancel")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.data.result.status").value("CANCELLED"));
+        http.perform(post("/api/v1/agent/approvals/" + pending + "/cancel")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"));
+
+        http.perform(post("/api/v1/agent/approvals/" + submitted + "/approve")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUBMITTED"));
+        http.perform(post("/api/v1/agent/approvals/" + submitted + "/cancel")
+                        .header("Authorization", token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void changedAttachmentMimeSnapshotIsNotSubmitted() throws Exception {
+        String requestId = createPending("smk_approval", "mime-snapshot-1", "aGVsbG8=");
+        jdbc.update("UPDATE agent_send_attachment SET mime_type='application/pdf' WHERE request_id=?", requestId);
+        String token = login("demo@smartmail.local");
+
+        http.perform(post("/api/v1/agent/approvals/" + requestId + "/approve")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.result.error")
+                        .value(org.hamcrest.Matchers.containsString("附件")));
+        verify(gateway, never()).submit(any(), anyString(), any());
+    }
+
+    @Test
     void anotherUserCannotDownloadTheApprovalAttachment() throws Exception {
         String requestId = createPending("smk_approval", "attachment-owner-1", "aGVsbG8=");
         long attachmentId = jdbc.queryForObject(
@@ -450,6 +490,8 @@ class AgentApprovalFlowTest {
                         .content("{\"reason\":\"不再重试\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.data.result.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.data.errorMessage").isEmpty())
                 .andExpect(jsonPath("$.data.completedAt").isNotEmpty());
         assertThat(java.nio.file.Files.exists(java.nio.file.Path.of(storagePath))).isFalse();
     }

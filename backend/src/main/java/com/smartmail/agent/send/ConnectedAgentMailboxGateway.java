@@ -60,6 +60,9 @@ public class ConnectedAgentMailboxGateway implements AgentMailboxGateway {
                 || !current.get().mailboxEmail().equalsIgnoreCase(actualFrom)) {
             return AgentSubmission.failed("Agent Key 已撤销或绑定邮箱已变化，邮件未提交");
         }
+        if (message.expectedPolicy() == SendPolicy.DIRECT && current.get().sendPolicy() != SendPolicy.DIRECT) {
+            return AgentSubmission.failed("Key 发信规则已收紧，邮件未提交，请按当前规则重新发起");
+        }
         SendMailRequest request = new SendMailRequest(
                 message.to(), message.cc(), message.bcc(), message.subject(),
                 message.contentText(), message.contentHtml(), message.pendingAttachmentIds(), null,

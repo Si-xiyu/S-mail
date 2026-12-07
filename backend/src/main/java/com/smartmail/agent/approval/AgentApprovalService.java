@@ -200,7 +200,7 @@ public class AgentApprovalService {
      * SUBMITTING 只有在超时后才能转为 UNKNOWN 再取消，已提交请求不可取消。
      */
     public AgentApprovalDetail cancel(long userId, String requestId, String reason) {
-        AgentSendRequest row = requireOwned(userId, requestId);
+        AgentSendRequest row = requireApproval(userId, requestId);
         if (ApprovalStatus.CANCELLED.equals(row.getStatus())) {
             return detail(row);
         }
@@ -412,7 +412,10 @@ public class AgentApprovalService {
     private AgentSubmission result(AgentSendRequest row) {
         if (hasText(row.getResultJson()) && isResultStatus(row.getStatus())) {
             try {
-                return json.readValue(row.getResultJson(), AgentSubmission.class);
+                AgentSubmission parsed = json.readValue(row.getResultJson(), AgentSubmission.class);
+                if (row.getStatus().equals(parsed.status())) {
+                    return parsed;
+                }
             } catch (Exception ignored) {
                 // Fall through to a status-only result for old or partially written rows.
             }

@@ -234,6 +234,42 @@ class AgentSendFlowTest {
     }
 
     @Test
+    void agentRetryRecoversStaleSubmittingBeforeConfirmation() throws Exception {
+        JsonNode first = send("smk_direct", request("stale-direct", "提交中超时", null));
+        String requestId = first.path("data").path("requestId").asText();
+        jdbc.update("UPDATE agent_send_request SET status='SUBMITTING', submitting_at=?, version=2 WHERE request_id=?",
+                java.time.LocalDateTime.now().minusHours(1), requestId);
+
+        http.perform(post("/api/v1/agent/mail/requests/" + requestId + "/retry")
+                        .header("X-SMail-Key", "smk_direct").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmResubmit\":false}"))
+                .andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("SELECT status FROM agent_send_request WHERE request_id=?",
+                String.class, requestId)).isEqualTo("UNKNOWN");
+
+        http.perform(post("/api/v1/agent/mail/requests/" + requestId + "/retry")
+                        .header("X-SMail-Key", "smk_direct").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmResubmit\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUBMITTED"));
+        verify(gateway, org.mockito.Mockito.times(2))
+                .submit(any(AgentKeyPrincipal.class), anyString(), any());
+    }
+
+    @Test
+    void rejectsInvalidMimeType() throws Exception {
+        var request = request("bad-mime", "非法 MIME", "aGVsbG8=");
+        request.put("attachments", List.of(Map.of(
+                "name", "note.txt", "mimeType", "text/plain\r\nX-Injected: 1",
+                "contentBase64", "aGVsbG8=")));
+        http.perform(post("/api/v1/agent/mail/send")
+                        .header("X-SMail-Key", "smk_approval")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void agentRequestStatusIsScopedToItsKey() throws Exception {
         JsonNode approval = send("smk_approval", request("scope-1", "范围", null));
         String requestId = approval.path("data").path("requestId").asText();
