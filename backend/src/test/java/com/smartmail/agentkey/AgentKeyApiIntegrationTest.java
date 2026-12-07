@@ -257,7 +257,11 @@ class AgentKeyApiIntegrationTest {
                 """, Integer.class)).isGreaterThanOrEqualTo(2);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM agent_access_audit
-                WHERE decision='DENY' AND action='READ_LIST'
+                WHERE decision='DENY' AND action='READ_LIST' AND reason='MAILBOX_MISMATCH'
+                """, Integer.class)).isGreaterThanOrEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE decision='DENY' AND action='READ_LIST' AND reason='READ_FORBIDDEN'
                 """, Integer.class)).isGreaterThanOrEqualTo(1);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM agent_access_audit

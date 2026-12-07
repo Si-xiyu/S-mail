@@ -20,7 +20,8 @@ public class AccountMailboxDirectory implements MailboxDirectory {
         if (!MailboxRef.ACCOUNT.equals(ref.type())) {
             return Optional.empty();
         }
-        return query("SELECT id, user_id, provider, email FROM mail_account WHERE id = ?", ref.id());
+        return query("SELECT a.id, a.user_id, a.provider, a.email FROM mail_account a "
+                + "JOIN sys_user u ON u.id = a.user_id WHERE a.id = ? AND u.status = 'ACTIVE'", ref.id());
     }
 
     @Override
@@ -28,8 +29,9 @@ public class AccountMailboxDirectory implements MailboxDirectory {
         if (!MailboxRef.ACCOUNT.equals(ref.type())) {
             return Optional.empty();
         }
-        return query("SELECT id, user_id, provider, email FROM mail_account WHERE id = ? AND user_id = ?",
-                ref.id(), userId);
+        return query("SELECT a.id, a.user_id, a.provider, a.email FROM mail_account a "
+                + "JOIN sys_user u ON u.id = a.user_id "
+                + "WHERE a.id = ? AND a.user_id = ? AND u.status = 'ACTIVE'", ref.id(), userId);
     }
 
     private Optional<MailboxIdentity> query(String sql, Object... args) {

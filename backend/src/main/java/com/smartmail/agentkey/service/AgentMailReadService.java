@@ -95,18 +95,24 @@ public class AgentMailReadService {
 
     private <T> T execute(AgentKeyContext key, MailboxRef target, String action, String resource,
                           HttpServletRequest request, boolean requireRead, Supplier<T> supplier) {
+        String auditReason = null;
         try {
             if (!key.mailbox().equals(target)) {
+                auditReason = "MAILBOX_MISMATCH";
                 throw new BusinessException(403, "Agent Key 无权访问该邮箱");
             }
             if (requireRead && !key.readAllowed()) {
+                auditReason = "READ_FORBIDDEN";
                 throw new BusinessException(403, "该 Agent Key 未被授予读取权限");
             }
             T result = supplier.get();
             auditService.record(key, target, action, resource, true, null, request);
             return result;
         } catch (BusinessException ex) {
-            auditService.record(key, target, action, resource, false, ex.getMessage(), request);
+            String reason = auditReason != null
+                    ? auditReason
+                    : (ex.getCode() == 404 ? "RESOURCE_NOT_FOUND" : "ACCESS_DENIED");
+            auditService.record(key, target, action, resource, false, reason, request);
             throw ex;
         } catch (RuntimeException ex) {
             auditService.record(key, target, action, resource, false, "UNEXPECTED_ERROR", request);

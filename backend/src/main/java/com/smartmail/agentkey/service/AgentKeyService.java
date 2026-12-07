@@ -122,6 +122,9 @@ public class AgentKeyService implements AgentKeyVerifier {
         if (identity == null) {
             return AgentKeyVerification.invalid("MAILBOX_NOT_FOUND", context);
         }
+        if (!key.getUserId().equals(identity.ownerUserId())) {
+            return AgentKeyVerification.invalid("MAILBOX_OWNER_MISMATCH", context);
+        }
         return AgentKeyVerification.valid(context);
     }
 

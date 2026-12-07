@@ -464,7 +464,8 @@ export const useMailStore = defineStore('mail', () => {
     isLoading.value = true
     error.value = null
     try {
-      const detail = await apiClient.getMailDetailByItem(itemId, accountId)
+      const item = mailboxItems.value.find(m => m.itemId === itemId)
+      const detail = await apiClient.getMailDetailByItem(itemId, accountId ?? item?.accountId ?? undefined)
       mailDetailCache.value.set(itemId, detail)
       return detail
     } catch (err) {

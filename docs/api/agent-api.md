@@ -211,6 +211,6 @@ Content-Type: application/json
 `agent_access_audit` 记录调用主体、动作、目标邮箱、资源、允许/拒绝、原因、IP 和 User-Agent。
 
 - 动作包括 `AUTHENTICATE`、`KEY_SELF`、`READ_LIST`、`READ_SEARCH`、`READ_DETAIL`、`READ_ATTACHMENT`、`KEY_VERIFY`、`KEY_REVOKE_ALL`。
-- `decision` 为 `ALLOW`/`DENY`；拒绝原因如 `KEY_REVOKED`、`MAILBOX_MISMATCH`、`READ_FORBIDDEN`。
+- `decision` 为 `ALLOW`/`DENY`；拒绝原因使用稳定代码：`MISSING_KEY`、`INVALID_KEY_FORMAT`、`KEY_NOT_FOUND`、`KEY_REVOKED`、`MAILBOX_NOT_FOUND`、`MAILBOX_OWNER_MISMATCH`、`MAILBOX_MISMATCH`、`READ_FORBIDDEN`、`RESOURCE_NOT_FOUND`、`ACCESS_DENIED`、`UNEXPECTED_ERROR`。
 - 审计只保存 Key 前缀和名称，不保存原始 Key 或哈希。
 - 审计写入失败不会让已成功的读取失败；服务端记录告警日志。
