@@ -70,7 +70,8 @@ class OutboundRetryTest {
         assertThat(status.get("recipientResults").findValuesAsText("status"))
                 .containsExactlyInAnyOrder("FAILED", "DELIVERED");
         assertThat(status.get("recipientResults").findValuesAsText("status")).contains("DELIVERED");
-        assertThat(RELAY.recipients()).anyMatch(address -> address.contains("zzz-good@good.test"));
+        assertThat(RELAY.recipients().stream().filter(address -> address.contains("zzz-good@good.test")).count())
+                .isEqualTo(1);
         assertThat(RELAY.recipients().stream().filter(address -> address.contains("aaa-bad@bad.test")).count())
                 .isGreaterThanOrEqualTo(2);
     }

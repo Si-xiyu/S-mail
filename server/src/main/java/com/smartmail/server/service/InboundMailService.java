@@ -72,7 +72,7 @@ public class InboundMailService {
             for (int i = 0; i < mailboxes.size(); i++) {
                 Mailbox mailbox = mailboxes.get(i);
                 byte[] raw = raws.get(i);
-                if (raw.length > properties.getMaxMessageBytes()) {
+                if (dedupeRaw.length > properties.getMaxMessageBytes()) {
                     throw new MessageTooLargeException();
                 }
                 MailParser.ParsedMail parsed = parser.parse(raw);

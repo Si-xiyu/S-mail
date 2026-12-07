@@ -286,12 +286,16 @@ public class NativeMailRepository {
                 """, SUBMISSION, now, limit);
     }
 
-    public List<Submission> terminalSubmissions(int limit) {
+    public List<Submission> terminalSubmissionsWithRaw(int limit) {
         return jdbc.query("""
                 SELECT * FROM native_submission
-                WHERE status IN ('DELIVERED', 'PARTIAL', 'FAILED')
+                WHERE status IN ('DELIVERED', 'PARTIAL', 'FAILED') AND raw_path <> ''
                 ORDER BY created_at LIMIT ?
                 """, SUBMISSION, limit);
+    }
+
+    public void clearRawPath(String submissionId) {
+        jdbc.update("UPDATE native_submission SET raw_path = '' WHERE id = ?", submissionId);
     }
 
     public List<Submission> listSubmissions(String mailboxId, int limit, int offset) {
