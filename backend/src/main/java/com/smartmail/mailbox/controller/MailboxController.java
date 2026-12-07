@@ -42,10 +42,11 @@ public class MailboxController {
     @GetMapping
     public ApiResponse<PageResponse<MailboxItemResponse>> list(
             @RequestParam(defaultValue = "INBOX") String folder,
+            @RequestParam(required = false) Long accountId,
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize
     ) {
-        return ApiResponse.ok(mailboxService.list(folder, page, pageSize));
+        return ApiResponse.ok(mailboxService.list(folder, page, pageSize, accountId));
     }
 
     @PatchMapping("/items/{itemId}/read")

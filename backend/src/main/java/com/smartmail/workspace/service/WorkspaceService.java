@@ -253,9 +253,20 @@ public class WorkspaceService {
     }
 
     public MailItemDetailResponse getMailItemDetail(Long itemId) {
+        return getMailItemDetail(itemId, null);
+    }
+
+    /**
+     * Reads one mailbox item inside an explicit mailbox scope. Reading never marks the
+     * item as read; the workspace status change endpoint remains the only write path.
+     */
+    public MailItemDetailResponse getMailItemDetail(Long itemId, Long accountId) {
         Long userId = UserContext.requireUserId();
         MailboxItem item = mailboxItemMapper.selectById(itemId);
         if (item == null || !item.getUserId().equals(userId) || Boolean.TRUE.equals(item.getDeletedFlag())) {
+            throw new BusinessException(404, "邮件不存在或无权访问");
+        }
+        if (accountId != null && !accountId.equals(item.getAccountId())) {
             throw new BusinessException(404, "邮件不存在或无权访问");
         }
 

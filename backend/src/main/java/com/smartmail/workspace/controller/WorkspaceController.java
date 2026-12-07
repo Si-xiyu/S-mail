@@ -36,7 +36,10 @@ public class WorkspaceController {
     }
 
     @GetMapping("/mail-items/{itemId}")
-    public ApiResponse<MailItemDetailResponse> mailItemDetail(@PathVariable Long itemId) {
-        return ApiResponse.ok(workspaceService.getMailItemDetail(itemId));
+    public ApiResponse<MailItemDetailResponse> mailItemDetail(
+            @PathVariable Long itemId,
+            @RequestParam(required = false) Long accountId
+    ) {
+        return ApiResponse.ok(workspaceService.getMailItemDetail(itemId, accountId));
     }
 }

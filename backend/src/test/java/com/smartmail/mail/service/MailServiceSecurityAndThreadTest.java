@@ -166,6 +166,23 @@ class MailServiceSecurityAndThreadTest {
                 .containsExactly("alice@smartmail.local", "bob@smartmail.local");
     }
 
+    @Test
+    void detailInMailboxScopeRejectsAnotherMailboxAndDoesNotMarkRead() {
+        UserContext.set(new CurrentUser(1L, "user@smartmail.local", "User"));
+        MailboxItem item = item(101L, 501L, 1L);
+        item.setAccountId(10L);
+        when(mailboxMapper.selectById(101L)).thenReturn(item);
+        when(mailboxMapper.findVisibleByUserAndMailAndAccount(1L, 501L, 11L)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.detailByItemId(101L, 11L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+        assertThatThrownBy(() -> service.detail(501L, 11L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+        verify(mailboxMapper, never()).updateById(any(MailboxItem.class));
+    }
+
     private SendMailRequest request(List<String> to, List<String> cc, List<String> bcc, Long parentMailId) {
         return new SendMailRequest(to, cc, bcc, "Subject", "Body", null, List.of(), parentMailId);
     }

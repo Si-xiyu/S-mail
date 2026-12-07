@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -40,13 +41,15 @@ public class MailController {
     }
 
     @GetMapping("/{mailId}")
-    public ApiResponse<MailDetailResponse> detail(@PathVariable Long mailId) {
-        return ApiResponse.ok(mailService.detail(mailId));
+    public ApiResponse<MailDetailResponse> detail(@PathVariable Long mailId,
+                                                  @RequestParam(required = false) Long accountId) {
+        return ApiResponse.ok(mailService.detail(mailId, accountId));
     }
 
     @GetMapping("/items/{itemId}")
-    public ApiResponse<MailDetailResponse> detailByItem(@PathVariable Long itemId) {
-        return ApiResponse.ok(mailService.detailByItemId(itemId));
+    public ApiResponse<MailDetailResponse> detailByItem(@PathVariable Long itemId,
+                                                        @RequestParam(required = false) Long accountId) {
+        return ApiResponse.ok(mailService.detailByItemId(itemId, accountId));
     }
 
     @GetMapping("/{mailId}/thread")

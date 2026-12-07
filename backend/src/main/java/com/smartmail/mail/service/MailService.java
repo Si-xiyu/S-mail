@@ -154,8 +154,14 @@ public class MailService {
     }
 
     public MailDetailResponse detail(Long mailId) {
+        return detail(mailId, null);
+    }
+
+    public MailDetailResponse detail(Long mailId, Long accountId) {
         Long userId = UserContext.requireUserId();
-        MailboxItem item = mailboxMapper.findVisibleByUserAndMail(userId, mailId);
+        MailboxItem item = accountId == null
+                ? mailboxMapper.findVisibleByUserAndMail(userId, mailId)
+                : mailboxMapper.findVisibleByUserAndMailAndAccount(userId, mailId, accountId);
         if (item == null) {
             throw new BusinessException(404, "邮件不存在或无权访问");
         }
@@ -163,9 +169,14 @@ public class MailService {
     }
 
     public MailDetailResponse detailByItemId(Long itemId) {
+        return detailByItemId(itemId, null);
+    }
+
+    public MailDetailResponse detailByItemId(Long itemId, Long accountId) {
         Long userId = UserContext.requireUserId();
         MailboxItem item = mailboxMapper.selectById(itemId);
-        if (item == null || !userId.equals(item.getUserId()) || Boolean.TRUE.equals(item.getDeletedFlag())) {
+        if (item == null || !userId.equals(item.getUserId()) || Boolean.TRUE.equals(item.getDeletedFlag())
+                || (accountId != null && !accountId.equals(item.getAccountId()))) {
             throw new BusinessException(404, "邮件不存在或无权访问");
         }
         return buildDetailResponse(item, userId);

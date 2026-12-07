@@ -149,13 +149,19 @@ public class AttachmentService {
     }
 
     public org.springframework.core.io.Resource download(Long attachmentId) {
+        return download(attachmentId, null);
+    }
+
+    public org.springframework.core.io.Resource download(Long attachmentId, Long accountId) {
         Long userId = UserContext.requireUserId();
         MailAttachment attachment = mailAttachmentMapper.selectById(attachmentId);
         if (attachment == null) {
             throw new BusinessException(404, "附件不存在");
         }
         if (attachment.getMailId() != null) {
-            var item = mailboxItemMapper.findVisibleByUserAndMail(userId, attachment.getMailId());
+            var item = accountId == null
+                    ? mailboxItemMapper.findVisibleByUserAndMail(userId, attachment.getMailId())
+                    : mailboxItemMapper.findVisibleByUserAndMailAndAccount(userId, attachment.getMailId(), accountId);
             if (item == null) {
                 throw new BusinessException(403, "无权下载该附件");
             }
