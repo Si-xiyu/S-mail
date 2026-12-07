@@ -36,3 +36,6 @@ doc/周报/
 backend/storage/
 storage/attachments/*
 !storage/attachments/.gitkeep
+
+# Native mail server runtime
+server/storage/

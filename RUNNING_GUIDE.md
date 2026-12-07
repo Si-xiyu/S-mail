@@ -1,12 +1,12 @@
 # SMail 运行与部署指南
 
-本地可用 H2 快速启动，也可用 MySQL 8 验证数据持久化。本页的命令对应当前 Web、Spring Boot 和 FastAPI 实现。目标环境与产品验收以 [CONTEXT.md](CONTEXT.md) 为准。
+本地可用 H2 快速启动，也可用 MySQL 8 验证数据持久化。本页的命令对应当前 Web、Spring Boot、FastAPI 和原生邮箱 Server 实现。目标环境与产品验收以 [CONTEXT.md](CONTEXT.md) 为准。
 
 ## 本地运行
 
 后端使用 JDK 17+ 和 Maven，Agent 使用 Python 3.10+。前端按 `package-lock.json` 安装，使用 Node.js 22.22.2 或更新的 22.x，或 24.15.0 或更新的 24.x。
 
-在仓库根目录开三个终端，分别运行下面的命令。Windows 安装依赖后也可执行 `.\start-all.ps1`，脚本会联动调整被占用的端口。需要指定 Python 时可传入 `-PythonExe`。
+在仓库根目录开终端，分别运行下面的命令。只验证 Gmail/QQ 接入时可以不启动原生邮箱 Server；验证原生邮箱时再启动第四项。Windows 安装依赖后也可执行 `.\start-all.ps1`，脚本会联动调整被占用的端口。需要指定 Python 时可传入 `-PythonExe`。
 
 **Agent · 8000**
 
@@ -27,6 +27,16 @@ cd backend
 mvn -DskipTests package
 java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --server.address=127.0.0.1
 ```
+
+**原生邮箱 Server · 8090 / 2525（按需）**
+
+```bash
+cd server
+mvn test
+mvn spring-boot:run
+```
+
+默认域名 `smail.local`、HTTP `8090`、SMTP `2525`、数据目录 `server/storage/`。接口、配置、TLS、Relay 和测试见 [Server 说明](./server/README.md) 与 [Core 对接契约](./docs/design/native-mail-core-contract.md)。
 
 **Vue 工作台 · 5173**
 
@@ -106,11 +116,42 @@ curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/1 \
 
 **本机回环联调脚本**：`scripts/e2e/README.md` 说明如何启动本地 SMTP sink、真实 Server 与 Core，并执行创建→入站→读取附件→删除→550→重建→发信→投递状态→重启持久化。
 
+### SMail Server 配置
+
+原生邮箱 Server 使用独立数据库和存储目录。生产必须替换共享令牌，并在 Core 侧配置 `SMARTMAIL_NATIVE_SERVER_BASE_URL` 和 `SMARTMAIL_NATIVE_SERVER_TOKEN`。
+
+| 环境变量 | 配置说明 |
+| --- | --- |
+| `SMARTMAIL_SERVER_BIND`、`SMARTMAIL_SERVER_PORT`、`SMARTMAIL_NATIVE_SERVER_TOKEN` | 内部 HTTP 绑定地址、端口与 Core↔Server 共享令牌 |
+| `SMARTMAIL_NATIVE_MAIL_DOMAIN` | 原生邮箱域名，例如 `smail.example` |
+| `SMARTMAIL_NATIVE_STORAGE_PATH` | 原始邮件与附件根目录，运行用户需有读写权限 |
+| `SMARTMAIL_SERVER_DB_URL`、`SMARTMAIL_SERVER_DB_USERNAME`、`SMARTMAIL_SERVER_DB_PASSWORD`、`SMARTMAIL_SERVER_DB_DRIVER` | Server 数据库连接；默认 H2 文件库 |
+| `SMARTMAIL_SERVER_SQL_INIT` | 默认 `always`；使用 MySQL 时先执行 `server/src/main/resources/db/mysql/01_native_mail.sql`，再设为 `never` |
+| `SMARTMAIL_NATIVE_SMTP_ENABLED`、`SMARTMAIL_NATIVE_SMTP_BIND`、`SMARTMAIL_NATIVE_SMTP_PORT`、`SMARTMAIL_NATIVE_SMTP_HOSTNAME` | 入站 SMTP 开关、绑定地址、端口和 EHLO 名；公网改为 `0.0.0.0:25` |
+| `SMARTMAIL_NATIVE_SMTP_TLS_ENABLED`、`SMARTMAIL_NATIVE_SMTP_TLS_KEYSTORE`、`SMARTMAIL_NATIVE_SMTP_TLS_KEYSTORE_PASSWORD` | 可选 STARTTLS 与 PKCS12 证书 |
+| `SMARTMAIL_NATIVE_DELIVERY_MODE` | `relay`（推荐）、`direct` 或 `disabled` |
+| `SMARTMAIL_NATIVE_RELAY_HOST`、`SMARTMAIL_NATIVE_RELAY_PORT`、`SMARTMAIL_NATIVE_RELAY_USERNAME`、`SMARTMAIL_NATIVE_RELAY_PASSWORD`、`SMARTMAIL_NATIVE_RELAY_STARTTLS`、`SMARTMAIL_NATIVE_RELAY_STARTTLS_REQUIRED`、`SMARTMAIL_NATIVE_RELAY_SSL` | 出站 Relay 配置；有凭据时默认要求 STARTTLS |
+| `SMARTMAIL_NATIVE_DELIVERY_MAX_ATTEMPTS`、`SMARTMAIL_NATIVE_DELIVERY_POLL_MS`、`SMARTMAIL_NATIVE_DELIVERY_LEASE_MS` | 临时失败重试次数、轮询间隔与投递租约 |
+| `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES`、`SMARTMAIL_NATIVE_MAX_ATTACHMENTS` | 邮件大小和附件数量上限 |
+| `SMARTMAIL_NATIVE_DELIVERY_RETRY_DELAY_MS`、`SMARTMAIL_NATIVE_CLEANUP_ORPHANS` | 临时失败退避间隔与启动孤儿目录清理开关（默认关闭） |
+
 ## 真实邮箱联调
 
 先准备一个可用于授权的 Gmail 测试账号和一个可开通 IMAP/SMTP 的 QQ 测试账号。Google Cloud 项目中启用 Gmail API，设置 OAuth 同意屏幕并加入测试用户，创建 Web OAuth 客户端。回调地址须与应用配置相同，本地联调可先登记回环地址。本地回调可登记为 `http://127.0.0.1:5173/api/v1/mail-accounts/gmail/callback`，并作为 `SMARTMAIL_GMAIL_CALLBACK` 配置到后端，同时设置 `SMARTMAIL_GMAIL_CLIENT_ID` 和 `SMARTMAIL_GMAIL_CLIENT_SECRET`。从与回调相同的地址打开工作台，以便浏览器保留授权会话。QQ 通过邮箱设置开通 IMAP/SMTP 并生成邮箱授权码。凭据只通过本机或服务器的受限配置提供。
 
-公网阶段准备团队控制的域名与 DNS 管理权限，并选定应用主机及邮件基础设施。应用主机承载 HTTPS 工作台、Spring Boot、Agent 和 MySQL。若自托管邮件服务，先向云商确认公网 IP、入站与出站 TCP 25 以及 PTR，按选定邮件服务配置 MX、SPF、DKIM、DMARC 和 TLS。若采用托管邮箱或出站 Relay，按其账号开通、认证和 DNS 要求配套配置。项目邮箱 Provider 使用 `SMARTMAIL_PROJECT_MAIL_DOMAIN`、`SMARTMAIL_PROJECT_IMAP_HOST`、`SMARTMAIL_PROJECT_IMAP_PORT`、`SMARTMAIL_PROJECT_SMTP_HOST`、`SMARTMAIL_PROJECT_SMTP_PORT`，由运维配置服务地址。当前联调先在真实邮件服务中预开通测试邮箱，再在 SMail 连接。原生邮箱自助开通和永久删除需要按开发计划实现后再验收。通用 IMAP/SMTP 实现后，另用一套非 QQ 的服务器配置验证。HTTPS 环境设置 `SMARTMAIL_SESSION_COOKIE_SECURE=true`。线上设置独立的 `SMARTMAIL_ENCRYPTION_SECRET`，并与数据库备份分别保管。验收在真实 Gmail、QQ 和项目邮箱之间执行，以收件方实际收到为准。
+公网阶段准备团队控制的域名与 DNS 管理权限，并选定应用主机及邮件基础设施。应用主机承载 HTTPS 工作台、Spring Boot、Agent、MySQL 和 SMail Server。若自托管邮件服务，先向云商确认公网 IP、入站与出站 TCP 25 以及 PTR，按选定邮件服务配置 MX、SPF、DKIM、DMARC 和 TLS。若采用托管邮箱或出站 Relay，按其账号开通、认证和 DNS 要求配套配置。项目邮箱 Provider 使用 `SMARTMAIL_PROJECT_MAIL_DOMAIN`、`SMARTMAIL_PROJECT_IMAP_HOST`、`SMARTMAIL_PROJECT_IMAP_PORT`、`SMARTMAIL_PROJECT_SMTP_HOST`、`SMARTMAIL_PROJECT_SMTP_PORT`，由运维配置服务地址。当前联调先在真实邮件服务中预开通测试邮箱，再在 SMail 连接。通用 IMAP/SMTP 实现后，另用一套非 QQ 的服务器配置验证。HTTPS 环境设置 `SMARTMAIL_SESSION_COOKIE_SECURE=true`。线上设置独立的 `SMARTMAIL_ENCRYPTION_SECRET`，并与数据库备份分别保管。验收在真实 Gmail、QQ 和项目邮箱之间执行，以收件方实际收到为准。
+
+### 原生邮箱公网验收
+
+原生邮箱不依赖预开通的 IMAP/SMTP 账号。按 [Server 上线检查](./server/README.md#7-上线检查) 配置域名 MX、A/AAAA、SPF、DKIM、DMARC、PTR 和 25 端口后：
+
+1. 由 Core 调用 Server 创建 `review@<项目域名>`，签发 Key。
+2. 从授权的 Gmail/QQ 地址发信，确认 Server 日志出现 `250 2.0.0 Ok`，并用 Core 读到原文与附件。
+3. 从 Server 提交回信，轮询 submission 到 `DELIVERED`，在对端实际收件箱确认。
+4. 删除邮箱并重新投递，确认 `RCPT TO` 返回 `550 5.1.1 User unknown`；同地址重建后确认新 ID、空邮箱、旧 ID `410`。
+5. 记录 Git 提交、脱敏地址、SMTP 响应、邮件头和收件方证据到[实施与验收记录](./docs/design/unified-inbox.md)。
+
+当前仓库环境没有项目域名、DNS、公网 25 端口和授权 Gmail/QQ 账号，真实公网互投尚需在部署环境复验；本地协议和生命周期测试见 [Server 说明](./server/README.md#6-测试)。
 
 ## 真实服务器上线准备
 
@@ -123,5 +164,6 @@ curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/1 \
 | 模块 | 命令 |
 | --- | --- |
 | 后端 | 在 `backend/` 运行 `mvn clean test`，打包用 `mvn package` |
+| 原生邮箱 Server | 在 `server/` 运行 `mvn test`，打包用 `mvn package` |
 | Agent | 在 `agent/` 的虚拟环境安装 `pytest`，执行 `python -m pytest -q` |
 | 前端 | 在 `frontend/` 执行 `npm ci` 后运行 `npm test` 和 `npm run build` |

@@ -6,4 +6,5 @@ SMail 是面向人类与 Agent 的邮件工作台和可编程邮件服务。V1 �
 - [项目上下文](CONTEXT.md) · 领域约定与 V1 验收标准
 - [开发计划](开发计划.md) · 工作包、依赖和交付顺序
 - [运行与部署指南](RUNNING_GUIDE.md) · 启动、测试和公网联调
+- [原生邮箱 Server](server/README.md) · 内部接口、SMTP 配置、测试与上线检查
 - [文档索引](docs/README.md) · API、组件指南和历史记录
