@@ -25,13 +25,25 @@ interface ChatMessage {
   model?: string | null
   fallbackReason?: string | null
   source?: string
-  matches?: Array<{ mailItemId?: number; subject?: string; senderEmail?: string; snippet?: string }>
+  retrievalMode?: string
+  matches?: Array<{
+    mailItemId?: number
+    subject?: string
+    senderEmail?: string
+    accountEmail?: string
+    folder?: string
+    score?: number
+    snippet?: string
+  }>
 }
+
+const selectedAccountId = ref<number | null>(null)
 
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
+      selectedAccountId.value = mailStore.activeAccountId
       void mailStore.refreshAgentHealth()
     }
   }
@@ -63,14 +75,19 @@ const sendQuestion = async (question?: string) => {
     const res = await apiClient.chatWithAgent({
       sessionId,
       scope: 'GLOBAL',
-      message: q
+      message: q,
+      context: selectedAccountId.value !== null ? { accountId: selectedAccountId.value } : undefined
     })
     const ragTool = (res.toolCalls || []).find((t: AgentToolCall) => t.tool === 'rag_tool')
     const rawRecords = (ragTool?.output?.records as Array<Record<string, unknown>> | undefined) || []
+    const retrievalMode = ragTool?.output?.retrievalMode ? String(ragTool.output.retrievalMode) : undefined
     const matches = rawRecords.map(r => ({
       mailItemId: typeof r.mailItemId === 'number' ? r.mailItemId : undefined,
       subject: String(r.subject || r.title || ''),
       senderEmail: r.senderEmail ? String(r.senderEmail) : undefined,
+      accountEmail: r.accountEmail ? String(r.accountEmail) : undefined,
+      folder: r.folder ? String(r.folder) : undefined,
+      score: typeof r.score === 'number' ? r.score : undefined,
       snippet: r.snippet ? String(r.snippet) : undefined
     }))
     messages.value.push({
@@ -80,6 +97,7 @@ const sendQuestion = async (question?: string) => {
       model: res.model,
       fallbackReason: res.fallbackReason,
       source: ragTool?.source || 'BACKEND',
+      retrievalMode,
       matches
     })
   } catch (err) {
@@ -124,6 +142,16 @@ const openMail = (mailItemId?: number) => {
           </button>
         </div>
 
+        <div v-if="mailStore.accounts.length > 0" class="scope-bar">
+          <span>检索范围：</span>
+          <select v-model="selectedAccountId" class="scope-select">
+            <option :value="null">全部已绑定邮箱</option>
+            <option v-for="acc in mailStore.accounts" :key="acc.id" :value="acc.id">
+              {{ acc.displayName ? `${acc.displayName} (${acc.emailAddress})` : acc.emailAddress }}
+            </option>
+          </select>
+        </div>
+
         <div class="quick-prompts">
           <button v-for="p in QUICK_PROMPTS" :key="p" type="button" @click="sendQuestion(p)">{{ p }}</button>
         </div>
@@ -134,6 +162,7 @@ const openMail = (mailItemId?: number) => {
               <p>{{ m.text }}</p>
               <div class="msg-meta">
                 <span v-if="m.source" class="source-tag">来源: {{ m.source }}</span>
+                <span v-if="m.retrievalMode" class="source-tag">{{ m.retrievalMode }}</span>
                 <span v-if="m.mode === 'llm'" class="source-tag ok">
                   <Bot :size="11" /> {{ m.model || 'LLM' }}
                 </span>
@@ -150,8 +179,15 @@ const openMail = (mailItemId?: number) => {
                   :disabled="!c.mailItemId"
                   @click="openMail(c.mailItemId)"
                 >
-                  <strong>{{ c.subject || '无主题' }}</strong>
-                  <small v-if="c.senderEmail">{{ c.senderEmail }}</small>
+                  <div class="citation-top">
+                    <strong>[#{{ ci + 1 }}] {{ c.subject || '无主题' }}</strong>
+                    <span v-if="c.score !== undefined" class="citation-score">相关度 {{ c.score.toFixed(2) }}</span>
+                  </div>
+                  <small>
+                    <template v-if="c.accountEmail">[{{ c.accountEmail }}] </template>
+                    <template v-if="c.folder">{{ c.folder }} · </template>
+                    {{ c.senderEmail || '' }}
+                  </small>
                   <span>{{ c.snippet }}</span>
                 </button>
               </div>
@@ -411,6 +447,42 @@ const openMail = (mailItemId?: number) => {
   border-radius: 8px;
   padding: 8px 16px;
   cursor: pointer;
+}
+
+.scope-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.scope-select {
+  flex: 1;
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.citation-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.citation-score {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  flex-shrink: 0;
 }
 
 .footer button:disabled {

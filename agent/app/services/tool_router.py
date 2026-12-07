@@ -46,8 +46,8 @@ class ToolRouter:
         rule_engine: RuleEngine | None = None,
     ) -> None:
         self.backend_tools = backend_tools or BackendToolClient()
-        self.rag_tool = rag_tool or RagTool(self.backend_tools)
         self.llm = llm or llm_provider
+        self.rag_tool = rag_tool or RagTool(self.backend_tools, self.llm)
         self.rule_engine = rule_engine or RuleEngine()
 
     def chat(self, request: PluginChatRequest) -> PluginChatResponse:
@@ -228,30 +228,36 @@ class ToolRouter:
                     tool_calls=[tc],
                 )
 
-        keywords = _extract_search_query(request.message)
-        records, tool_call, source = self.rag_tool.search(request.user_id, keywords, request.context)
+        records, tool_call, source = self.rag_tool.search(
+            request.user_id,
+            request.message,
+            request.context,
+            request.plugin_config,
+        )
 
         if source == "BACKEND":
             if not records:
                 return PluginChatResponse(
                     status="SUCCEEDED",
-                    answer=f"已检索你的邮箱，未找到与“{keywords or request.message}”直接匹配的邮件。你可以尝试换一个关键词（如发件人邮箱、主题词）。",
+                    answer=f"已检索你的全部已同步邮箱，未找到与“{request.message}”匹配的真实邮件。可以尝试更换关键词，或先同步对应外部邮箱。",
                     mode="rag-search",
                     provider="RULES",
-                    model="deterministic-rules-v2",
+                    model="hybrid-rrf-v1",
                     tool_calls=[tool_call],
                 )
             context_block = wrap_untrusted_email_content(
                 "\n".join(
-                    f"- 主题：{r.get('subject')} | 发件人：{r.get('senderEmail')} | 文件夹：{r.get('folder')} | 摘要：{r.get('snippet')}"
-                    for r in records
+                    f"[#{idx}] 主题：{r.get('subject')} | 所属账户：{r.get('accountEmail') or '默认邮箱'} | "
+                    f"发件人：{r.get('senderEmail')} | 文件夹：{r.get('folder')} | 时间：{r.get('receivedAt') or ''} | "
+                    f"片段：{r.get('snippet')}"
+                    for idx, r in enumerate(records, 1)
                 )
             )
             creds = self.llm.credentials(request.plugin_config)
             llm_answer = self.llm.answer(
                 system=(
-                    "你是 SmartMail 全局邮箱助手。请严格基于检索到的邮件片段回答用户问题，"
-                    "明确指出涉及的邮件主题与发件人，不要编造信息。\n"
+                    "你是 SmartMail 全局邮箱助手。请严格基于检索到的真实邮件片段回答用户问题，"
+                    "回答中可使用 [#1]、[#2] 等编号引用邮件来源，并明确说明所属账户与发件人，绝不编造邮件中没有的信息。\n"
                     + PROMPT_INJECTION_GUARD_INSTRUCTION
                 ),
                 question=request.message,
@@ -268,26 +274,33 @@ class ToolRouter:
                     fallbackReason=None,
                     tool_calls=[tool_call],
                 )
-            lines = [f"在你的邮箱中找到 {len(records)} 封相关邮件："]
+            retrieval_mode = (tool_call.output or {}).get("retrievalMode") or "HYBRID_RRF_LOCAL"
+            lines = [f"已通过 {retrieval_mode} 检索引擎在真实邮箱中找到 {len(records)} 封相关邮件："]
             for idx, r in enumerate(records, 1):
-                lines.append(f"{idx}. 【{r.get('subject')}】（来自 {r.get('senderEmail') or '未知发件人'}）：{r.get('snippet') or '无正文预览'}")
+                acc_tag = f"[{r.get('accountEmail')}] " if r.get("accountEmail") else ""
+                lines.append(
+                    f"[#{idx}] {acc_tag}【{r.get('subject')}】（发件人 {r.get('senderEmail') or '未知'}）：{r.get('snippet') or '无正文预览'}"
+                )
             fallback_reason = (self.llm.get_last_error() or "大模型调用失败") if creds is not None else "未配置 API Key"
             return PluginChatResponse(
                 status="SUCCEEDED",
                 answer="\n".join(lines),
                 mode="rules-fallback",
                 provider="RULES",
-                model="deterministic-rules-v2",
+                model="hybrid-rrf-v1",
                 fallbackReason=fallback_reason,
                 tool_calls=[tool_call],
             )
 
-        answer = (
-            "This answer is based on available/mock retrieval context. "
-            "Full mailbox retrieval is unavailable right now. "
-            f"Mock matches: {', '.join(record['title'] for record in records)}."
+        return PluginChatResponse(
+            status="PARTIAL",
+            answer="当前无法连接后端真实邮件检索引擎，为保障信息真实性与隐私安全，已停止生成回答。请检查后端服务状态后重试。",
+            mode="unavailable",
+            provider="BACKEND",
+            model="hybrid-rrf-v1",
+            fallbackReason=tool_call.error or "真实邮件检索服务不可达",
+            tool_calls=[tool_call],
         )
-        return PluginChatResponse(status="SUCCEEDED", answer=answer, tool_calls=[tool_call])
 
     def _answer_current_mail_with_llm(
         self,

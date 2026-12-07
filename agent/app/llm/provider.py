@@ -341,6 +341,35 @@ class LlmProvider:
             plugin_config,
         )
 
+    def embed_texts(
+        self,
+        texts: list[str],
+        plugin_config: Any | None = None,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> list[list[float]] | None:
+        if not texts:
+            return None
+        emb_model = _config_value(plugin_config, "embedding_model", "embeddingModel")
+        if not emb_model or not str(emb_model).strip():
+            return None
+        creds = self.credentials(plugin_config)
+        if creds is None:
+            return None
+        try:
+            response = httpx.post(
+                f"{creds.base_url}/embeddings",
+                headers={"Authorization": f"Bearer {creds.api_key}", "Content-Type": "application/json"},
+                json={"model": str(emb_model).strip(), "input": texts},
+                timeout=timeout_seconds or min(12.0, settings.llm_timeout_seconds),
+            )
+            response.raise_for_status()
+            rows = sorted(response.json().get("data") or [], key=lambda r: int(r.get("index", 0)))
+            vectors = [row["embedding"] for row in rows if isinstance(row.get("embedding"), list)]
+            return vectors if len(vectors) == len(texts) else None
+        except Exception:  # noqa: BLE001 - embedding fallback to local sparse cosine
+            return None
+
 
 def _is_local_ollama(provider: str, base_url: str) -> bool:
     if provider.upper() == "OLLAMA":

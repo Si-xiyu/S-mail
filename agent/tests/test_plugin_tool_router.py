@@ -29,26 +29,33 @@ class ToolRouterTest(unittest.TestCase):
         self.assertEqual(response.tool_calls, [])
         self.assertEqual(response.pending_actions, [])
 
-    def test_global_uses_backend_search_and_falls_back_to_mock(self) -> None:
-        with patch.object(
-            self.router.backend_tools,
-            "search_mails",
-            return_value=ToolResult(
-                ok=True,
-                data={
-                    "records": [
-                        {
-                            "mailItemId": 88,
-                            "mailId": 77,
-                            "folder": "INBOX",
-                            "senderEmail": "teacher@smartmail.local",
-                            "subject": "项目进度提醒",
-                            "snippet": "请提交本周项目进度",
-                            "score": 1.0,
-                            "source": "BACKEND",
-                        }
-                    ]
-                },
+    def test_global_uses_backend_search_and_reports_unavailable_without_mock(self) -> None:
+        with (
+            patch.object(
+                self.router.backend_tools,
+                "list_accounts",
+                return_value=ToolResult(ok=True, data={"records": []}),
+            ),
+            patch.object(
+                self.router.backend_tools,
+                "search_mails",
+                return_value=ToolResult(
+                    ok=True,
+                    data={
+                        "records": [
+                            {
+                                "mailItemId": 88,
+                                "mailId": 77,
+                                "folder": "INBOX",
+                                "senderEmail": "teacher@smartmail.local",
+                                "subject": "项目进度提醒",
+                                "snippet": "请提交本周项目进度",
+                                "score": 1.0,
+                                "source": "BACKEND",
+                            }
+                        ]
+                    },
+                ),
             ),
         ):
             backend_resp = self.router.chat(
@@ -63,7 +70,10 @@ class ToolRouterTest(unittest.TestCase):
         self.assertIn("项目进度提醒", backend_resp.answer)
         self.assertEqual(backend_resp.tool_calls[0].source, "BACKEND")
 
-        with patch.object(self.router.backend_tools, "search_mails", return_value=ToolResult(ok=False, error="down")):
+        with (
+            patch.object(self.router.backend_tools, "list_accounts", return_value=ToolResult(ok=False, error="down")),
+            patch.object(self.router.backend_tools, "search_mails", return_value=ToolResult(ok=False, error="down")),
+        ):
             response = self.router.chat(
                 PluginChatRequest(
                     sessionId="s1",
@@ -73,11 +83,11 @@ class ToolRouterTest(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(response.status, "SUCCEEDED")
-        self.assertIn("mock retrieval", response.answer)
+        self.assertEqual(response.status, "PARTIAL")
+        self.assertEqual(response.mode, "unavailable")
         self.assertEqual(response.tool_calls[0].tool, "rag_tool")
-        self.assertEqual(response.tool_calls[0].source, "MOCK")
-        self.assertEqual(response.tool_calls[0].output["records"][0]["source"], "MOCK")
+        self.assertEqual(response.tool_calls[0].source, "UNAVAILABLE")
+        self.assertEqual(response.tool_calls[0].output["records"], [])
 
     def test_current_mail_write_request_becomes_pending_action(self) -> None:
         response = self.router.chat(

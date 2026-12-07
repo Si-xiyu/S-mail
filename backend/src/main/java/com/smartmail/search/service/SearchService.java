@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -106,18 +107,37 @@ public class SearchService {
         }
 
         Map<Long, MailAccount> accountMap = loadAccountMap(userId);
+        List<MailSearchRanker.SearchCandidate> candidates = new ArrayList<>();
         List<SearchResultResponse> records = new ArrayList<>();
         for (Map<String, Object> row : rows) {
+            Long rowId = toLong(column(row, "ID"));
+            String subject = (String) column(row, "SUBJECT");
+            String senderEmail = (String) column(row, "SENDER_EMAIL");
+            String contentText = (String) column(row, "CONTENT_TEXT");
+            LocalDateTime receivedAt = toLocalDateTime(column(row, "RECEIVED_AT"));
+            candidates.add(new MailSearchRanker.SearchCandidate(rowId, subject, senderEmail, null, contentText, receivedAt));
+        }
+
+        Map<Long, MailSearchRanker.RankedScore> bm25Scores = !trimmedKeyword.isEmpty() && rows.size() > 1
+                ? MailSearchRanker.scoreCandidates(trimmedKeyword, candidates, 140)
+                : Map.of();
+
+        for (Map<String, Object> row : rows) {
+            Long rowId = toLong(column(row, "ID"));
             Long rowAccountId = toLong(column(row, "ACCOUNT_ID"));
             MailAccount acc = rowAccountId != null ? accountMap.get(rowAccountId) : null;
             String accountEmail = acc != null ? acc.getEmailAddress() : null;
             String providerType = acc != null ? acc.getProviderType() : (String) column(row, "PROVIDER_TYPE");
+            MailSearchRanker.RankedScore ranked = bm25Scores.get(rowId);
+            String bestSnippet = ranked != null && !ranked.snippet().isBlank()
+                    ? ranked.snippet()
+                    : snippet((String) column(row, "CONTENT_TEXT"), trimmedKeyword);
             records.add(new SearchResultResponse(
-                    toLong(column(row, "ID")),
+                    rowId,
                     toLong(column(row, "MAIL_ID")),
                     (String) column(row, "SENDER_EMAIL"),
                     (String) column(row, "SUBJECT"),
-                    snippet((String) column(row, "CONTENT_TEXT"), trimmedKeyword),
+                    bestSnippet,
                     (String) column(row, "FOLDER"),
                     toBoolean(column(row, "READ_FLAG")),
                     toBoolean(column(row, "STAR_FLAG")),
@@ -128,6 +148,13 @@ public class SearchService {
                     accountEmail,
                     providerType
             ));
+        }
+        if (!bm25Scores.isEmpty()) {
+            records.sort(Comparator.comparingDouble((SearchResultResponse r) -> {
+                        MailSearchRanker.RankedScore s = bm25Scores.get(r.itemId());
+                        return s != null ? s.score() : 0.0;
+                    }).reversed()
+                    .thenComparing(SearchResultResponse::receivedAt, Comparator.nullsLast(Comparator.reverseOrder())));
         }
         return new PageResponse<>(records, total, safePage, safeSize);
     }

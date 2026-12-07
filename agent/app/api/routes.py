@@ -55,7 +55,7 @@ def plugin_health() -> PluginHealthResponse:
             rules=True,
             llm=True,
             currentMailAgent=True,
-            ragTool="BACKEND_SEARCH",
+            ragTool="HYBRID_RRF_BACKEND",
         ),
         provider="USER_MANAGED",
         model="byok-openai-compatible",

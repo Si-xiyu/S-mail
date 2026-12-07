@@ -22,17 +22,21 @@ import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import com.smartmail.mailbox.service.MailboxService;
 import com.smartmail.provider.model.MessageUpdate;
+import com.smartmail.search.service.MailSearchRanker;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class InternalToolService {
@@ -232,19 +236,104 @@ public class InternalToolService {
     }
 
     public List<InternalMailSearchResponse> search(Long userId, String keyword, String folder, long limit) {
-        return search(userId, keyword, folder, null, limit);
+        return search(userId, keyword, folder, null, null, null, null, limit);
     }
 
     public List<InternalMailSearchResponse> search(Long userId, String keyword, String folder, Long accountId, long limit) {
+        return search(userId, keyword, folder, accountId, null, null, null, limit);
+    }
+
+    public List<InternalMailSearchResponse> search(
+            Long userId,
+            String keyword,
+            String folder,
+            Long accountId,
+            String sender,
+            LocalDate dateFrom,
+            LocalDate dateTo,
+            long limit
+    ) {
         String normalizedFolder = folder == null || folder.isBlank() ? null : folder.trim().toUpperCase(Locale.ROOT);
-        String needle = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
-        long safeLimit = Math.min(Math.max(limit, 1), 20);
-        return mailboxMapper.listVisibleByUser(userId).stream()
+        String trimmedKeyword = keyword == null ? "" : keyword.trim();
+        String senderFilter = sender == null || sender.isBlank() ? null : sender.trim().toLowerCase(Locale.ROOT);
+        LocalDateTime fromDt = dateFrom == null ? null : dateFrom.atStartOfDay();
+        LocalDateTime toDt = dateTo == null ? null : dateTo.plusDays(1).atStartOfDay();
+        long safeLimit = Math.min(Math.max(limit, 1), 30);
+
+        List<MailboxItem> visible = mailboxMapper.listVisibleByUser(userId).stream()
                 .filter(item -> accountId == null || accountId.equals(item.getAccountId()))
                 .filter(item -> normalizedFolder == null || normalizedFolder.equals(item.getFolder()))
-                .filter(item -> matchesKeyword(item, needle))
+                .filter(item -> fromDt == null || (item.getReceivedAt() != null && !item.getReceivedAt().isBefore(fromDt)))
+                .filter(item -> toDt == null || (item.getReceivedAt() != null && item.getReceivedAt().isBefore(toDt)))
+                .toList();
+        if (visible.isEmpty()) {
+            return List.of();
+        }
+
+        Set<Long> mailIds = visible.stream().map(MailboxItem::getMailId).collect(Collectors.toSet());
+        Map<Long, MailMessage> mailMap = new HashMap<>();
+        if (!mailIds.isEmpty()) {
+            List<MailMessage> batch = mailMapper.selectBatchIds(mailIds);
+            if (batch != null) {
+                for (MailMessage msg : batch) {
+                    mailMap.put(msg.getId(), msg);
+                }
+            }
+        }
+        Map<Long, MailAccount> accountMap = loadAccountMap(userId);
+
+        List<MailboxItem> filtered = new ArrayList<>();
+        List<MailSearchRanker.SearchCandidate> candidates = new ArrayList<>();
+        for (MailboxItem item : visible) {
+            MailMessage mail = mailMap.get(item.getMailId());
+            if (mail == null) {
+                continue;
+            }
+            if (senderFilter != null && !contains(mail.getSenderEmail(), senderFilter)) {
+                continue;
+            }
+            filtered.add(item);
+            candidates.add(new MailSearchRanker.SearchCandidate(
+                    item.getId(),
+                    mail.getSubject(),
+                    mail.getSenderEmail(),
+                    null,
+                    mail.getContentText(),
+                    item.getReceivedAt()
+            ));
+        }
+
+        if (filtered.isEmpty()) {
+            return List.of();
+        }
+
+        if (trimmedKeyword.isEmpty()) {
+            return filtered.stream()
+                    .limit(safeLimit)
+                    .map(item -> {
+                        MailMessage mail = mailMap.get(item.getMailId());
+                        MailAccount acc = item.getAccountId() != null ? accountMap.get(item.getAccountId()) : null;
+                        return toSearchResponse(item, mail, acc, 1.0, null, List.of());
+                    })
+                    .toList();
+        }
+
+        Map<Long, MailSearchRanker.RankedScore> scores = MailSearchRanker.scoreCandidates(trimmedKeyword, candidates, 180);
+        return filtered.stream()
+                .map(item -> new RankedPair(item, scores.get(item.getId())))
+                .filter(pair -> pair.ranked() != null && pair.ranked().score() > 0.0)
+                .sorted(Comparator.comparingDouble((RankedPair pair) -> pair.ranked().score()).reversed()
+                        .thenComparing(pair -> pair.item().getReceivedAt(), Comparator.nullsLast(Comparator.reverseOrder())))
                 .limit(safeLimit)
-                .map(this::toSearchResponse)
+                .map(pair -> {
+                    MailboxItem item = pair.item();
+                    MailMessage mail = mailMap.get(item.getMailId());
+                    MailAccount acc = item.getAccountId() != null ? accountMap.get(item.getAccountId()) : null;
+                    return toSearchResponse(item, mail, acc,
+                            Math.round(pair.ranked().score() * 1000.0) / 1000.0,
+                            pair.ranked().snippet(),
+                            pair.ranked().matchedTerms());
+                })
                 .toList();
     }
 
@@ -396,10 +485,44 @@ public class InternalToolService {
         return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
     }
 
+    private Map<Long, MailAccount> loadAccountMap(Long userId) {
+        if (mailAccountMapper == null) {
+            return Map.of();
+        }
+        List<MailAccount> accounts = mailAccountMapper.listByUser(userId);
+        if (accounts == null || accounts.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, MailAccount> map = new HashMap<>();
+        for (MailAccount acc : accounts) {
+            map.put(acc.getId(), acc);
+        }
+        return map;
+    }
+
     private InternalMailSearchResponse toSearchResponse(MailboxItem item) {
         MailMessage mail = mailMapper.selectById(item.getMailId());
+        MailAccount acc = (item.getAccountId() != null && mailAccountMapper != null)
+                ? mailAccountMapper.selectById(item.getAccountId())
+                : null;
+        return toSearchResponse(item, mail, acc, 1.0, null, List.of());
+    }
+
+    private InternalMailSearchResponse toSearchResponse(
+            MailboxItem item,
+            MailMessage mail,
+            MailAccount account,
+            double score,
+            String customSnippet,
+            List<String> matchedTerms
+    ) {
         String text = mail.getContentText() == null ? "" : mail.getContentText().replaceAll("\\s+", " ").trim();
-        String preview = text.length() > 120 ? text.substring(0, 120) : text;
+        String preview = customSnippet != null && !customSnippet.isBlank()
+                ? customSnippet
+                : (text.length() > 160 ? text.substring(0, 160) : text);
+        String excerpt = text.length() > 600 ? text.substring(0, 600) : text;
+        String accountEmail = account != null ? account.getEmailAddress() : null;
+        String providerType = account != null ? account.getProviderType() : mail.getProviderType();
         return new InternalMailSearchResponse(
                 item.getId(),
                 item.getId(),
@@ -409,13 +532,20 @@ public class InternalToolService {
                 mail.getSubject(),
                 preview,
                 preview,
-                1.0,
+                score,
                 "BACKEND",
                 item.getPriority(),
                 item.getReadFlag(),
                 item.getStarFlag(),
                 item.getReceivedAt(),
-                item.getAccountId()
+                item.getAccountId(),
+                accountEmail,
+                providerType,
+                excerpt,
+                matchedTerms != null ? matchedTerms : List.of()
         );
+    }
+
+    private record RankedPair(MailboxItem item, MailSearchRanker.RankedScore ranked) {
     }
 }
