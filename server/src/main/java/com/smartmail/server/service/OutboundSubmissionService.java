@@ -70,9 +70,8 @@ public class OutboundSubmissionService {
         List<String> to = recipients(request.to(), "to");
         List<String> cc = recipients(request.cc(), "cc");
         List<String> bcc = recipients(request.bcc(), "bcc");
-        List<String> all = new ArrayList<>(to);
-        all.addAll(cc);
-        all.addAll(bcc);
+        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(
+                java.util.stream.Stream.of(to, cc, bcc).flatMap(List::stream).toList()));
         if (to.isEmpty()) throw new ApiException(400, "INVALID_RECIPIENT", "at least one To recipient is required");
         if (all.size() > MAX_RECIPIENTS) {
             throw new ApiException(400, "INVALID_RECIPIENT", "too many recipients");
@@ -96,7 +95,23 @@ public class OutboundSubmissionService {
             Submission submission = new Submission(submissionId, mailbox.id(), key, messageId,
                     mailbox.address(), objectMapper.writeValueAsString(all), request.subject(),
                     rawPath, "QUEUED", 0, null, now, now, now, null);
-            transactions.executeWithoutResult(status -> repository.insertSubmission(submission));
+            Submission stored = transactions.execute(status -> {
+                var current = repository.lockMailbox(mailbox.id());
+                if (current.isEmpty() || !current.get().active()) {
+                    throw new ApiException(410, "MAILBOX_DELETED", "mailbox has been permanently deleted");
+                }
+                if (key != null) {
+                    var raced = repository.findSubmissionByKey(mailbox.id(), key);
+                    if (raced.isPresent()) return raced.get();
+                }
+                repository.insertSubmission(submission);
+                repository.insertSubmissionRecipients(submission.id(), all);
+                return submission;
+            });
+            if (stored != null && !stored.id().equals(submissionId)) {
+                cleanup(rawPath);
+                return response(stored);
+            }
             return response(submission);
         } catch (DataIntegrityViolationException duplicate) {
             if (rawPath != null) storage.delete(rawPath);
@@ -202,7 +217,18 @@ public class OutboundSubmissionService {
             }
 
             if (parts.isEmpty()) {
-                message.setContent(body.getContent(), body.getContentType());
+                if (request.html() == null || request.html().isBlank()) {
+                    message.setText(request.text() == null ? "" : request.text(), "UTF-8");
+                } else {
+                    MimeMultipart alternative = new MimeMultipart("alternative");
+                    MimeBodyPart textPart = new MimeBodyPart();
+                    textPart.setText(request.text() == null ? "" : request.text(), "UTF-8");
+                    alternative.addBodyPart(textPart);
+                    MimeBodyPart htmlPart = new MimeBodyPart();
+                    htmlPart.setContent(request.html(), "text/html; charset=UTF-8");
+                    alternative.addBodyPart(htmlPart);
+                    message.setContent(alternative);
+                }
             } else {
                 MimeMultipart mixed = new MimeMultipart("mixed");
                 mixed.addBodyPart(body);
@@ -210,6 +236,8 @@ public class OutboundSubmissionService {
                 message.setContent(mixed);
             }
             message.saveChanges();
+            // Keep the header identical to the value returned to Core and stored on the submission.
+            message.setHeader("Message-ID", messageId);
             // Bcc belongs in the envelope, never in the transmitted headers.
             message.removeHeader("Bcc");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -259,6 +287,10 @@ public class OutboundSubmissionService {
             try {
                 InternetAddress address = new InternetAddress(trimmed, true);
                 address.validate();
+                if (address.isGroup() || address.getAddress() == null
+                        || address.getAddress().contains(",")) {
+                    throw new IllegalArgumentException("group recipients are not supported");
+                }
                 result.add(address.getAddress());
             } catch (Exception ex) {
                 throw new ApiException(400, "INVALID_RECIPIENT", field + " contains an invalid address");
@@ -277,7 +309,11 @@ public class OutboundSubmissionService {
     }
 
     private SubmissionDtos.SubmissionResponse response(Submission submission) {
-        return SubmissionDtos.SubmissionResponse.from(submission, recipientList(submission.recipientsJson()));
+        List<SubmissionDtos.RecipientResult> results = repository.listSubmissionRecipients(submission.id())
+                .stream().map(row -> new SubmissionDtos.RecipientResult(row.address(), row.status(),
+                        row.lastError())).toList();
+        return SubmissionDtos.SubmissionResponse.from(submission, recipientList(submission.recipientsJson()),
+                results);
     }
 
     private List<String> recipientList(String json) {

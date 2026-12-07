@@ -233,6 +233,44 @@ class SmtpInboundTest {
                 .andExpect(jsonPath("$.total").value(1));
     }
 
+    @Test
+    void deletingOneOfSeveralAcceptedRecipientsReturnsTemporaryFailureWithoutPartialStore() throws Exception {
+        JsonNode first = create("multi-a-" + suffix());
+        JsonNode second = create("multi-b-" + suffix());
+        String firstAddress = first.get("address").asText();
+        String secondAddress = second.get("address").asText();
+        String raw = rawMessage(secondAddress, "multi", "body", "<" + UUID.randomUUID() + "@gmail.com>");
+        String reply;
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            client.envelope("alice@gmail.com", firstAddress, secondAddress);
+            mvc.perform(delete(BASE + "/" + first.get("id").asText())
+                            .header("X-SMail-Server-Token", TOKEN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"confirmAddress\":\"" + firstAddress + "\"}"))
+                    .andExpect(status().isOk());
+            reply = client.data(raw);
+        }
+        assertThat(reply).startsWith("451 4.3.0");
+        mvc.perform(get(BASE + "/" + second.get("id").asText() + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
+    @Test
+    void incompleteDataTerminatorDoesNotStoreMessage() throws Exception {
+        JsonNode mailbox = create("incomplete-" + suffix());
+        String address = mailbox.get("address").asText();
+        String raw = rawMessage(address, "incomplete", "body", "<" + UUID.randomUUID() + "@gmail.com>");
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            client.envelope("alice@gmail.com", address);
+            client.writeIncompleteData(raw);
+        }
+        Thread.sleep(200);
+        mvc.perform(get(BASE + "/" + mailbox.get("id").asText() + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
     private JsonNode create(String localPart) throws Exception {
         MvcResult result = mvc.perform(post(BASE).header("X-SMail-Server-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)

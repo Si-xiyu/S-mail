@@ -60,6 +60,14 @@ CREATE TABLE IF NOT EXISTS native_attachment (
 
 CREATE INDEX IF NOT EXISTS ix_native_attachment_message ON native_attachment (message_id);
 
+CREATE TABLE IF NOT EXISTS native_submission_recipient (
+    submission_id VARCHAR(36) NOT NULL,
+    address VARCHAR(512) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    last_error CLOB,
+    PRIMARY KEY (submission_id, address)
+);
+
 CREATE TABLE IF NOT EXISTS native_submission (
     id VARCHAR(36) PRIMARY KEY,
     mailbox_id VARCHAR(36) NOT NULL,

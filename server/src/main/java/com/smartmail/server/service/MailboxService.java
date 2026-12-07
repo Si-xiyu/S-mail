@@ -7,8 +7,6 @@ import com.smartmail.server.repository.NativeMailRepository;
 import com.smartmail.server.storage.MessageStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,13 +28,15 @@ public class MailboxService {
     private final NativeServerProperties properties;
     private final MessageStorage storage;
     private final TransactionTemplate transactions;
+    private final DeliveryGuard deliveryGuard;
 
     public MailboxService(NativeMailRepository repository, NativeServerProperties properties,
-                          MessageStorage storage, TransactionTemplate transactions) {
+                          MessageStorage storage, TransactionTemplate transactions, DeliveryGuard deliveryGuard) {
         this.repository = repository;
         this.properties = properties;
         this.storage = storage;
         this.transactions = transactions;
+        this.deliveryGuard = deliveryGuard;
     }
 
     public String domain() {
@@ -128,6 +128,11 @@ public class MailboxService {
             // claim removal, and never touches a newer mailbox that reused the same address.
             repository.deleteClaim(current.get().address(), mailbox.id());
         });
+        if (!deliveryGuard.awaitIdle(mailbox.id(), 5000)) {
+            throw new ApiException(503, "DELETE_RETRY_REQUIRED",
+                    "an outbound delivery is still in progress, retry with the same mailbox id",
+                    Map.of("mailboxId", mailbox.id()));
+        }
         try {
             purge(mailbox.id());
         } catch (RuntimeException ex) {
@@ -150,7 +155,6 @@ public class MailboxService {
         repository.markDeleted(mailboxId, System.currentTimeMillis());
     }
 
-    @EventListener(ApplicationReadyEvent.class)
     public void recoverAfterRestart() {
         repository.requeueDelivering();
         for (Mailbox mailbox : repository.findDeleting()) {

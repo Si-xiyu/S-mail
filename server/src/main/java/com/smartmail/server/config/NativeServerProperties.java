@@ -105,11 +105,14 @@ public class NativeServerProperties {
         private String mode = "direct";
         private long pollMs = 3000;
         private int maxAttempts = 5;
+        private long leaseMs = 1_800_000;
         private String relayHost = "";
         private int relayPort = 587;
         private String relayUsername = "";
         private String relayPassword = "";
         private boolean relayStarttls = true;
+        private boolean relayStarttlsRequired = true;
+        private boolean relaySsl = false;
         private int connectionTimeoutMs = 10_000;
         private int timeoutMs = 30_000;
 
@@ -119,6 +122,8 @@ public class NativeServerProperties {
         public void setPollMs(long pollMs) { this.pollMs = pollMs; }
         public int getMaxAttempts() { return maxAttempts; }
         public void setMaxAttempts(int maxAttempts) { this.maxAttempts = maxAttempts; }
+        public long getLeaseMs() { return leaseMs; }
+        public void setLeaseMs(long leaseMs) { this.leaseMs = leaseMs; }
         public String getRelayHost() { return relayHost; }
         public void setRelayHost(String relayHost) { this.relayHost = relayHost; }
         public int getRelayPort() { return relayPort; }
@@ -129,6 +134,10 @@ public class NativeServerProperties {
         public void setRelayPassword(String relayPassword) { this.relayPassword = relayPassword; }
         public boolean isRelayStarttls() { return relayStarttls; }
         public void setRelayStarttls(boolean relayStarttls) { this.relayStarttls = relayStarttls; }
+        public boolean isRelayStarttlsRequired() { return relayStarttlsRequired; }
+        public void setRelayStarttlsRequired(boolean relayStarttlsRequired) { this.relayStarttlsRequired = relayStarttlsRequired; }
+        public boolean isRelaySsl() { return relaySsl; }
+        public void setRelaySsl(boolean relaySsl) { this.relaySsl = relaySsl; }
         public int getConnectionTimeoutMs() { return connectionTimeoutMs; }
         public void setConnectionTimeoutMs(int connectionTimeoutMs) { this.connectionTimeoutMs = connectionTimeoutMs; }
         public int getTimeoutMs() { return timeoutMs; }

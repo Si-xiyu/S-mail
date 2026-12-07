@@ -64,7 +64,6 @@ public class MailParser {
     }
 
     private void collect(Part part, Collector collector) throws Exception {
-        if (collector.attachments.size() >= properties.getMaxAttachments()) return;
         String disposition = part.getDisposition();
         String filename = decodedFilename(part.getFileName());
         String contentType = cap(part.getContentType(), 255);
@@ -83,6 +82,11 @@ public class MailParser {
             }
             return;
         }
+        if (explicitlyAttached || namedNonText) {
+            addAttachment(collector, filename == null ? defaultName(contentType) : filename,
+                    contentType, read(part), false, contentId);
+            return;
+        }
         if (part.isMimeType("message/rfc822")) {
             Object content = part.getContent();
             if (content instanceof Part nested) {
@@ -91,11 +95,6 @@ public class MailParser {
                 addAttachment(collector, filename == null ? "forwarded.eml" : filename,
                         "message/rfc822", read(part), true, contentId);
             }
-            return;
-        }
-        if (explicitlyAttached || namedNonText) {
-            addAttachment(collector, filename == null ? defaultName(contentType) : filename,
-                    contentType, read(part), false, contentId);
             return;
         }
         if (isText) {

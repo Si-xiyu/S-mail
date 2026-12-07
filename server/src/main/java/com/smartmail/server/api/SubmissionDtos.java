@@ -28,14 +28,19 @@ public final class SubmissionDtos {
                                 List<String> references) {
     }
 
+    public record RecipientResult(String address, String status, String lastError) {
+    }
+
     public record SubmissionResponse(String submissionId, String mailboxId, String status,
-                                     List<String> recipients, int attempts, String lastError,
+                                     List<String> recipients, List<RecipientResult> recipientResults,
+                                     int attempts, String lastError,
                                      String rfcMessageId, String submittedAt, String updatedAt,
                                      String deliveredAt) {
-        public static SubmissionResponse from(Submission submission, List<String> recipients) {
+        public static SubmissionResponse from(Submission submission, List<String> recipients,
+                                              List<RecipientResult> recipientResults) {
             return new SubmissionResponse(submission.id(), submission.mailboxId(), submission.status(),
-                    recipients, submission.attempts(), submission.lastError(), submission.rfcMessageId(),
-                    iso(submission.createdAt()), iso(submission.updatedAt()),
+                    recipients, recipientResults, submission.attempts(), submission.lastError(),
+                    submission.rfcMessageId(), iso(submission.createdAt()), iso(submission.updatedAt()),
                     submission.deliveredAt() == null ? null : iso(submission.deliveredAt()));
         }
 

@@ -2,8 +2,8 @@
 -- The default H2 deployment uses src/main/resources/schema.sql.
 CREATE TABLE IF NOT EXISTS native_mailbox (
     id VARCHAR(36) PRIMARY KEY,
-    address VARCHAR(254) NOT NULL,
-    local_part VARCHAR(64) NOT NULL,
+    address VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    local_part VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     display_name VARCHAR(128),
     status VARCHAR(16) NOT NULL,
     generation INT NOT NULL,
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS native_mailbox (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS native_mailbox_claim (
-    address VARCHAR(254) PRIMARY KEY,
+    address VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
     mailbox_id VARCHAR(36) NOT NULL,
     generation INT NOT NULL,
     created_at BIGINT NOT NULL,
@@ -55,11 +55,19 @@ CREATE TABLE IF NOT EXISTS native_attachment (
     KEY ix_native_attachment_message (message_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS native_submission_recipient (
+    submission_id VARCHAR(36) NOT NULL,
+    address VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    last_error TEXT,
+    PRIMARY KEY (submission_id, address)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS native_submission (
     id VARCHAR(36) PRIMARY KEY,
     mailbox_id VARCHAR(36) NOT NULL,
-    idempotency_key VARCHAR(128),
-    rfc_message_id VARCHAR(998),
+    idempotency_key VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+    rfc_message_id VARCHAR(998) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
     envelope_from VARCHAR(254) NOT NULL,
     recipients_json TEXT NOT NULL,
     subject VARCHAR(998),

@@ -4,6 +4,7 @@ import com.smartmail.server.domain.Mailbox;
 import com.smartmail.server.domain.StoredAttachment;
 import com.smartmail.server.domain.StoredMessage;
 import com.smartmail.server.domain.Submission;
+import com.smartmail.server.domain.SubmissionRecipient;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -71,6 +72,10 @@ public class NativeMailRepository {
             rs.getLong("created_at"),
             rs.getLong("updated_at"),
             nullableLong(rs, "delivered_at"));
+
+    private static final RowMapper<SubmissionRecipient> SUBMISSION_RECIPIENT = (rs, i) ->
+            new SubmissionRecipient(rs.getString("submission_id"), rs.getString("address"),
+                    rs.getString("status"), rs.getString("last_error"));
 
     private final JdbcTemplate jdbc;
 
@@ -216,6 +221,8 @@ public class NativeMailRepository {
     public void deleteMailboxData(String mailboxId) {
         jdbc.update("DELETE FROM native_attachment WHERE mailbox_id = ?", mailboxId);
         jdbc.update("DELETE FROM native_message WHERE mailbox_id = ?", mailboxId);
+        jdbc.update("DELETE FROM native_submission_recipient WHERE submission_id IN "
+                + "(SELECT id FROM native_submission WHERE mailbox_id = ?)", mailboxId);
         jdbc.update("DELETE FROM native_submission WHERE mailbox_id = ?", mailboxId);
     }
 
@@ -233,6 +240,24 @@ public class NativeMailRepository {
                 submission.subject(), submission.rawPath(), submission.status(), submission.attempts(),
                 submission.lastError(), submission.nextAttemptAt(), submission.createdAt(),
                 submission.updatedAt(), submission.deliveredAt());
+    }
+
+    public void insertSubmissionRecipients(String submissionId, List<String> addresses) {
+        for (String address : addresses) {
+            jdbc.update("INSERT INTO native_submission_recipient "
+                    + "(submission_id, address, status, last_error) VALUES (?, ?, 'PENDING', NULL)",
+                    submissionId, address);
+        }
+    }
+
+    public List<SubmissionRecipient> listSubmissionRecipients(String submissionId) {
+        return jdbc.query("SELECT * FROM native_submission_recipient WHERE submission_id = ? ORDER BY address",
+                SUBMISSION_RECIPIENT, submissionId);
+    }
+
+    public int updateSubmissionRecipient(String submissionId, String address, String status, String lastError) {
+        return jdbc.update("UPDATE native_submission_recipient SET status = ?, last_error = ? "
+                + "WHERE submission_id = ? AND address = ?", status, lastError, submissionId, address);
     }
 
     public Optional<Submission> findSubmission(String id) {
@@ -271,12 +296,12 @@ public class NativeMailRepository {
                 + "WHERE id = ? AND status = 'QUEUED'", updatedAt, id);
     }
 
-    public void updateSubmission(Submission submission) {
-        jdbc.update("""
+    public int updateSubmissionIfDelivering(Submission submission) {
+        return jdbc.update("""
                 UPDATE native_submission
                 SET status = ?, attempts = ?, last_error = ?, next_attempt_at = ?,
                     updated_at = ?, delivered_at = ?
-                WHERE id = ?
+                WHERE id = ? AND status = 'DELIVERING'
                 """, submission.status(), submission.attempts(), submission.lastError(),
                 submission.nextAttemptAt(), submission.updatedAt(), submission.deliveredAt(),
                 submission.id());
@@ -285,6 +310,11 @@ public class NativeMailRepository {
     public void requeueDelivering() {
         jdbc.update("UPDATE native_submission SET status = 'QUEUED', next_attempt_at = ? WHERE status = 'DELIVERING'",
                 System.currentTimeMillis());
+    }
+
+    public int requeueStaleDelivering(long cutoff, long now) {
+        return jdbc.update("UPDATE native_submission SET status = 'QUEUED', next_attempt_at = ? "
+                + "WHERE status = 'DELIVERING' AND updated_at < ?", now, cutoff);
     }
 
     private <T> Optional<T> optional(String sql, RowMapper<T> mapper, Object... args) {

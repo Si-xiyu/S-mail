@@ -104,6 +104,42 @@ final class SmtpTestClient implements AutoCloseable {
         return command("RCPT TO:<" + to + ">");
     }
 
+    void envelope(String from, String... recipients) throws Exception {
+        if (!greeting().startsWith("220")) throw new IllegalStateException("no greeting");
+        if (!command("EHLO test.local").contains("250")) throw new IllegalStateException("EHLO failed");
+        if (!command("MAIL FROM:<" + from + ">").startsWith("250")) {
+            throw new IllegalStateException("MAIL failed");
+        }
+        for (String recipient : recipients) {
+            String reply = command("RCPT TO:<" + recipient + ">");
+            if (!reply.startsWith("250")) throw new IllegalStateException(reply);
+        }
+    }
+
+    String data(String raw) throws Exception {
+        String reply = command("DATA");
+        if (!reply.startsWith("354")) return reply;
+        for (String line : raw.split("\r\n", -1)) {
+            if (line.startsWith(".")) writer.write(".");
+            writer.write(line);
+            writer.write("\r\n");
+        }
+        writer.write(".\r\n");
+        writer.flush();
+        return readReply();
+    }
+
+    void writeIncompleteData(String raw) throws Exception {
+        String reply = command("DATA");
+        if (!reply.startsWith("354")) throw new IllegalStateException(reply);
+        for (String line : raw.split("\r\n", -1)) {
+            writer.write(line);
+            writer.write("\r\n");
+        }
+        writer.flush();
+        socket.close();
+    }
+
     private String readReply() throws Exception {
         String first = reader.readLine();
         if (first == null) throw new IllegalStateException("SMTP server closed the connection");

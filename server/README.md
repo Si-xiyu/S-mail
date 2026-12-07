@@ -47,6 +47,7 @@ java -cp "target/classes:$(cat target/cp.txt)" com.smartmail.server.NativeMailSe
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
+| `SMARTMAIL_SERVER_BIND` | `127.0.0.1` | 内部 HTTP 绑定地址；生产改为 Core 可达的受控网卡 |
 | `SMARTMAIL_SERVER_PORT` | `8090` | 内部 HTTP 端口 |
 | `SMARTMAIL_NATIVE_SERVER_TOKEN` | `smartmail-server-dev-token` | Core 调用令牌，生产必须替换 |
 | `SMARTMAIL_NATIVE_MAIL_DOMAIN` | `smail.local` | 原生邮箱域名 |
@@ -70,10 +71,13 @@ java -cp "target/classes:$(cat target/cp.txt)" com.smartmail.server.NativeMailSe
 | `SMARTMAIL_NATIVE_DELIVERY_MODE` | `direct` | `relay`、`direct` 或 `disabled` |
 | `SMARTMAIL_NATIVE_DELIVERY_POLL_MS` | `3000` | 投递轮询间隔 |
 | `SMARTMAIL_NATIVE_DELIVERY_MAX_ATTEMPTS` | `5` | 临时失败最大尝试次数 |
+| `SMARTMAIL_NATIVE_DELIVERY_LEASE_MS` | `1800000` | `DELIVERING` 租约，超时后重新排队 |
 | `SMARTMAIL_NATIVE_RELAY_HOST` | 空 | Relay 主机 |
 | `SMARTMAIL_NATIVE_RELAY_PORT` | `587` | Relay 端口 |
 | `SMARTMAIL_NATIVE_RELAY_USERNAME` / `_PASSWORD` | 空 | Relay 凭据 |
 | `SMARTMAIL_NATIVE_RELAY_STARTTLS` | `true` | Relay STARTTLS |
+| `SMARTMAIL_NATIVE_RELAY_STARTTLS_REQUIRED` | `true` | Relay 必须完成 STARTTLS 才认证/发信 |
+| `SMARTMAIL_NATIVE_RELAY_SSL` | `false` | Relay 隐式 TLS（如 465 端口） |
 | `SMARTMAIL_NATIVE_CONNECTION_TIMEOUT_MS` | `10000` | 出站连接超时 |
 | `SMARTMAIL_NATIVE_TIMEOUT_MS` | `30000` | 出站读写超时 |
 
@@ -169,26 +173,28 @@ with smtplib.SMTP('127.0.0.1', 2525, timeout=10) as s:
 - 未知、已删除、非本域地址统一在 `RCPT TO` 返回 `550 5.1.1 User unknown`。
 - 超过 `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES` 返回 `552 5.3.4`，存储失败返回 `451 4.3.0`。
 - 相同 `Message-ID` 在同一邮箱内去重；重复投递不会产生第二条消息。
-- 支持 UTF-8 主题/正文、普通附件、内联图片和 `message/rfc822` 转发邮件。
+- 支持 UTF-8 主题/正文、普通附件、内联图片和作为附件保存的 `message/rfc822` 邮件。
+- 多收件人逐个投递并记录 `recipientResults`；已送达的收件人不会因其他收件人临时失败而重复接收，整体状态可能是 `PARTIAL`。
+- 启动时先完成删除恢复和孤儿目录清理，再开放 SMTP/HTTP 流量；HTTP 默认只绑定 `127.0.0.1`，使用默认开发令牌时拒绝绑定非回环地址。
 
 ## 6. 测试
 
 ```bash
 cd server
-mvn -o test
+mvn test
 ```
 
-当前 16 个测试：
+当前 19 个测试：
 
 | 测试类 | 覆盖 |
 | --- | --- |
 | `MailboxLifecycleTest` | 创建、重复冲突、令牌拒绝、错误确认地址、删除、删除幂等、同地址重建、旧 ID 410 |
-| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复 |
+| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复、多收件人并发删除 451、DATA 未完整终止不落盘 |
 | `SmtpTlsTest` | STARTTLS 握手后投递 |
-| `OutboundSubmissionTest` | 提交/送达状态分离、Relay 回环、附件、Bcc、中文、幂等、删除后 submission 410 |
+| `OutboundSubmissionTest` | 提交/送达状态分离、Relay 回环、附件、Bcc、中文、幂等、删除后 submission 410、部分送达 `PARTIAL` |
 | `OutboundFailureTest` | 202 已接收但 Relay 不可达时最终 FAILED |
 
-最近一次本机结果：`tests=16 failures=0 errors=0 skipped=0`。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
+最近一次本机结果：`tests=19 failures=0 errors=0 skipped=0`。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
 
 ## 7. 上线检查
 
@@ -197,6 +203,7 @@ mvn -o test
 3. 配置 STARTTLS 证书，或在 Server 前放置 MTA 终止 TLS 和反垃圾。
 4. 替换 `SMARTMAIL_NATIVE_SERVER_TOKEN`，HTTP 只允许 Core 网段访问；SMTP 25 对公网开放。
 5. 使用 MySQL 时先执行建表脚本并设 `SMARTMAIL_SERVER_SQL_INIT=never`；持久化 `storage/native` 与数据库。
-6. 按[外测复验步骤](../docs/design/native-mail-server.md#5-外测复验步骤)完成真实 Gmail/QQ 双向投递和删除后 `550` 复核。
+6. 同一数据库/存储目录只运行一个 Server 实例；当前删除等待与投递守卫是进程内的，多实例需要外部租约或行锁扩展。
+7. 按[外测复验步骤](../docs/design/native-mail-server.md#5-外测复验步骤)完成真实 Gmail/QQ 双向投递和删除后 `550` 复核。
 
 当前仓库环境没有项目域名、DNS、公网 25 端口和授权 Gmail/QQ 账号，因此真实公网互投和真实删除后 `550` 仍需在上述环境复验；本机协议测试和 Server 生命周期已通过。

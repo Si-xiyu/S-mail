@@ -2,6 +2,7 @@ package com.smartmail.server.api;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -30,6 +31,14 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> unreadable(HttpMessageNotReadableException ex) {
+        Throwable cause = ex.getCause();
+        while (cause != null) {
+            if (cause instanceof StreamConstraintsException) {
+                return ResponseEntity.status(413).body(new ErrorResponse("MESSAGE_TOO_LARGE",
+                        "request body exceeds the configured message size", Map.of()));
+            }
+            cause = cause.getCause();
+        }
         return ResponseEntity.badRequest().body(new ErrorResponse("INVALID_JSON", "request body is not valid JSON", Map.of()));
     }
 

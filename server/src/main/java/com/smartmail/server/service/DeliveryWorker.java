@@ -25,7 +25,9 @@ public class DeliveryWorker {
     @Scheduled(fixedDelayString = "${smartmail.server.delivery.poll-ms:3000}")
     public void poll() {
         if ("disabled".equalsIgnoreCase(properties.getDelivery().getMode().trim())) return;
-        for (var submission : repository.listDue(System.currentTimeMillis(), 10)) {
+        long now = System.currentTimeMillis();
+        repository.requeueStaleDelivering(now - Math.max(1000, properties.getDelivery().getLeaseMs()), now);
+        for (var submission : repository.listDue(now, 10)) {
             try {
                 deliveryService.deliver(submission);
             } catch (RuntimeException ex) {

@@ -238,6 +238,9 @@ Idempotency-Key: <Core 生成的唯一键，建议 UUID>
   "submissionId": "d1e2...",
   "mailboxId": "6f1c...",
   "status": "QUEUED",
+  "recipientResults": [
+    {"address": "bob@gmail.com", "status": "PENDING", "lastError": null}
+  ],
   "rfcMessageId": "<...@smail.example>",
   "submittedAt": "2026-01-02T03:20:00Z"
 }
@@ -249,7 +252,8 @@ Idempotency-Key: <Core 生成的唯一键，建议 UUID>
 - 邮箱不存在/已删除/正在删除：`404`/`410`/`409`。
 - 收件人为空、地址非法、附件超限、正文超限：`400`，不会创建 submission。
 - 发件地址固定为该原生邮箱地址；Core 不能通过请求覆盖 `From`。
-- 附件以 base64 内联提交，单请求总大小受 `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES` 限制；超出返回 `413 {"code":"MESSAGE_TOO_LARGE"}`。
+- 附件以 base64 内联提交；请求体、构建后的 `.eml` 和附件总量都受 `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES` 约束，超出返回 `413 {"code":"MESSAGE_TOO_LARGE"}`。
+- 只接受单个 mailbox 地址；RFC 邮件组会被拒绝，避免绕过实际收件人数上限。
 - 同一 submission 的 SMTP 投递采用**至少一次**语义：连接在 DATA 后中断时可能重复投递。Core 不应在未查询状态前重新提交；重复投递由对端按 `Message-ID` 处理。
 
 ### 5.2 查询提交/送达状态
@@ -264,6 +268,9 @@ GET /internal/v1/native/mailboxes/{mailboxId}/submissions/{submissionId}
   "mailboxId": "6f1c...",
   "status": "DELIVERED",
   "recipients": ["bob@gmail.com"],
+  "recipientResults": [
+    {"address": "bob@gmail.com", "status": "DELIVERED", "lastError": null}
+  ],
   "attempts": 1,
   "lastError": null,
   "rfcMessageId": "<...@smail.example>",
@@ -278,11 +285,14 @@ GET /internal/v1/native/mailboxes/{mailboxId}/submissions/{submissionId}
 | 状态 | 含义 | Core 行为 |
 | --- | --- | --- |
 | `QUEUED` | 已接收，等待投递或等待重试 | 显示“发送中”，可轮询 |
-| `DELIVERING` | Worker 正在投递；进程中断后启动时会回到 `QUEUED` | 继续轮询，不要重复提交 |
-| `DELIVERED` | SMTP 对端已接受（2xx），不保证进入收件箱 | 显示“已提交/已送达 SMTP”，不要承诺已读 |
-| `FAILED` | 永久失败或重试耗尽 | 显示失败原因，允许用户重新审批/重新提交 |
+| `DELIVERING` | Worker 正在投递；进程中断或租约过期后会回到 `QUEUED` | 继续轮询，不要重复提交 |
+| `DELIVERED` | 全部收件人均被 SMTP 对端接受（2xx），不保证进入收件箱 | 显示“已提交/已送达 SMTP”，不要承诺已读 |
+| `PARTIAL` | 部分收件人 2xx、部分永久失败 | 按 `recipientResults` 展示成功/失败；不要自动整封重发 |
+| `FAILED` | 无收件人送达，永久失败或重试耗尽 | 显示失败原因，允许用户重新审批/重新提交 |
 
-- 永久失败（5xx）立即 `FAILED`；临时失败（4xx/网络）按配置重试，超过次数后 `FAILED`。
+- 永久失败（5xx）只把该收件人标为 `FAILED`，其他收件人继续尝试；临时失败（4xx/网络）按配置重试，已 `DELIVERED` 的收件人不会重复发送。
+- `recipientResults` 是 Server 对每个 envelope 收件人的最终/当前状态；整体状态由它汇总。
+- 永久失败、临时失败和租约恢复语义见 `SMARTMAIL_NATIVE_DELIVERY_*` 配置。
 - `503`/超时后重试查询时使用相同 `mailboxId + submissionId`；旧邮箱删除后查询返回 `410`。
 
 ### 5.3 列出 submissions
@@ -318,5 +328,7 @@ GET /internal/v1/native/mailboxes/{mailboxId}/submissions?limit=50&offset=0
 - SMTP 收件上限、附件数量/大小、`localPart` 规则均由配置控制。
 - 删除只按内部 ID + 确认地址执行；任何路径都不允许用地址直接删除。
 - 生产环境必须以 HTTPS 或受控内网传输 Core↔Server；SMTP 入站建议配置 STARTTLS（`SMARTMAIL_NATIVE_SMTP_TLS_*`）或前置 MTA。
+- Relay 配置账号密码时，`SMARTMAIL_NATIVE_RELAY_STARTTLS_REQUIRED=true`（默认）要求 STARTTLS 成功后才认证/发信；使用隐式 TLS 端口时设 `SMARTMAIL_NATIVE_RELAY_SSL=true`。
 - Server 默认只接受 `SMARTMAIL_NATIVE_MAIL_DOMAIN` 下的活动地址，不转发第三方邮件。
 - 审计日志、Key/审批的最终撤销由 Core 负责；Server 只记录邮箱生命周期和投递状态。
+- 当前删除等待与投递守卫是 Server 进程内的；同一数据库/存储目录应只运行一个 Server 实例。多实例部署需要外部租约或基于数据库行的互斥扩展。

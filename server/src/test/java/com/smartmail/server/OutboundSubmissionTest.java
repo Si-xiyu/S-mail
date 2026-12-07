@@ -80,6 +80,8 @@ class OutboundSubmissionTest {
         JsonNode delivered = awaitStatus(senderId, submissionId, "DELIVERED");
         assertThat(delivered.get("attempts").asInt()).isPositive();
         assertThat(delivered.get("rfcMessageId").asText()).contains("@smail.test");
+        assertThat(delivered.get("recipientResults").get(0).get("status").asText()).isEqualTo("DELIVERED");
+        String rfcMessageId = delivered.get("rfcMessageId").asText();
 
         mvc.perform(get(BASE + "/" + recipientId + "/messages").header("X-SMail-Server-Token", TOKEN))
                 .andExpect(status().isOk())
@@ -93,9 +95,15 @@ class OutboundSubmissionTest {
                 .andReturn();
         String messageId = json.readTree(list.getResponse().getContentAsString())
                 .get("items").get(0).get("id").asText();
+        MvcResult raw = mvc.perform(get(BASE + "/" + recipientId + "/messages/" + messageId + "/raw")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(new String(raw.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8))
+                .contains("Message-ID: " + rfcMessageId);
         MvcResult detail = mvc.perform(get(BASE + "/" + recipientId + "/messages/" + messageId)
                         .header("X-SMail-Server-Token", TOKEN))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rfcMessageId").value(rfcMessageId))
                 .andExpect(jsonPath("$.text").value(org.hamcrest.Matchers.containsString("hello from native server")))
                 .andExpect(jsonPath("$.attachments[0].filename").value("note.txt"))
                 .andReturn();
@@ -171,6 +179,12 @@ class OutboundSubmissionTest {
                                 + "\"attachments\":[{\"filename\":\"a.txt\",\"contentBase64\":\"%%%\"}]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mvc.perform(post(BASE + "/" + id + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to\":[\"friends: a@b.test, c@d.test;\"],\"subject\":\"x\",\"text\":\"y\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_RECIPIENT"));
     }
 
     @Test
@@ -193,10 +207,17 @@ class OutboundSubmissionTest {
         mvc.perform(get(BASE + "/" + bcc.get("id").asText() + "/messages")
                         .header("X-SMail-Server-Token", TOKEN))
                 .andExpect(jsonPath("$.total").value(1));
-        mvc.perform(get(BASE + "/" + to.get("id").asText() + "/messages")
+        MvcResult toList = mvc.perform(get(BASE + "/" + to.get("id").asText() + "/messages")
                         .header("X-SMail-Server-Token", TOKEN))
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].subject").value("中文主题 / native"));
+                .andExpect(jsonPath("$.items[0].subject").value("中文主题 / native"))
+                .andReturn();
+        String toMessageId = json.readTree(toList.getResponse().getContentAsString())
+                .get("items").get(0).get("id").asText();
+        mvc.perform(get(BASE + "/" + to.get("id").asText() + "/messages/" + toMessageId)
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value(org.hamcrest.Matchers.containsString("你好，这是原生邮箱")));
 
         MvcResult list = mvc.perform(get(BASE + "/" + to.get("id").asText() + "/messages")
                         .header("X-SMail-Server-Token", TOKEN))
@@ -208,6 +229,27 @@ class OutboundSubmissionTest {
                 .andExpect(status().isOk()).andReturn();
         String rawText = new String(raw.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
         assertThat(rawText).doesNotContainIgnoringCase("\nBcc:");
+    }
+
+    @Test
+    void partialDeliveryKeepsSuccessfulRecipientAndReportsFailure() throws Exception {
+        JsonNode sender = create("partial-sender-" + suffix());
+        JsonNode recipient = create("partial-recipient-" + suffix());
+        String senderId = sender.get("id").asText();
+        String body = "{\"to\":[\"" + recipient.get("address").asText()
+                + "\",\"unknown@example.invalid\"],\"subject\":\"partial\",\"text\":\"x\"}";
+        MvcResult submitted = mvc.perform(post(BASE + "/" + senderId + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isAccepted()).andReturn();
+        String submissionId = json.readTree(submitted.getResponse().getContentAsString())
+                .get("submissionId").asText();
+        JsonNode status = awaitStatus(senderId, submissionId, "PARTIAL");
+        assertThat(status.get("recipientResults").size()).isEqualTo(2);
+        assertThat(status.get("recipientResults").findValuesAsText("status")).contains("DELIVERED", "FAILED");
+        mvc.perform(get(BASE + "/" + recipient.get("id").asText() + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(jsonPath("$.total").value(1));
     }
 
     private JsonNode awaitStatus(String mailboxId, String submissionId, String expected) throws Exception {

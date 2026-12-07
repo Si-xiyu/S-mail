@@ -95,7 +95,11 @@ public class MessageStorage {
     public void deleteMailbox(String mailboxId) throws IOException {
         requireUuid(mailboxId);
         Path dir = root.resolve("mailboxes").resolve(mailboxId).normalize();
-        if (!dir.startsWith(root) || !Files.exists(dir)) return;
+        if (!dir.startsWith(root)) return;
+        if (Files.notExists(dir)) return;
+        if (!Files.exists(dir)) {
+            throw new IOException("cannot determine whether native mailbox storage exists");
+        }
         try (Stream<Path> walk = Files.walk(dir)) {
             for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);

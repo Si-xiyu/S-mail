@@ -175,6 +175,15 @@ final class SmtpSession {
     private void data() throws IOException {
         if (!hasMailFrom) throw new Reject(503, "5.5.1 Need MAIL command");
         if (recipients.isEmpty()) throw new Reject(503, "5.5.1 Need RCPT command");
+        // Re-check every accepted recipient before accepting DATA. If any mailbox was deleted
+        // between RCPT and DATA, ask the sender to retry instead of partially storing the message.
+        for (Mailbox mailbox : recipients) {
+            try {
+                mailboxes.requireActive(mailbox.id());
+            } catch (ApiException ex) {
+                throw new Reject(451, "4.3.0 Recipient no longer available");
+            }
+        }
         write("354 End data with <CR><LF>.<CR><LF>");
         byte[] raw;
         try {
@@ -199,7 +208,7 @@ final class SmtpSession {
             }
             write("250 2.0.0 Ok: queued as " + (firstId == null ? "unknown" : firstId));
         } catch (InboundMailService.InactiveMailbox inactive) {
-            write("550 5.1.1 User unknown");
+            write("451 4.3.0 Recipient no longer available");
         } catch (RuntimeException ex) {
             log.error("Inbound message storage failed from {} to {}", fromAddress,
                     recipients.stream().map(Mailbox::address).toList(), ex);
@@ -260,7 +269,8 @@ final class SmtpSession {
         while (true) {
             int value = input.read();
             if (value < 0) {
-                return buffer.size() == 0 ? null : stripCr(buffer.toByteArray());
+                if (buffer.size() == 0) return null;
+                throw new IncompleteLineException();
             }
             if (value == '\n') return stripCr(buffer.toByteArray());
             if (buffer.size() >= max) throw new TooLargeException();
@@ -287,5 +297,11 @@ final class SmtpSession {
     }
 
     private static final class TooLargeException extends RuntimeException {
+    }
+
+    private static final class IncompleteLineException extends IOException {
+        private IncompleteLineException() {
+            super("connection closed before a complete CRLF line");
+        }
     }
 }

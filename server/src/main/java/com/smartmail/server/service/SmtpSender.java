@@ -60,7 +60,9 @@ public class SmtpSender {
             String username = blankToNull(properties.getDelivery().getRelayUsername());
             String password = blankToNull(properties.getDelivery().getRelayPassword());
             sendVia(host, properties.getDelivery().getRelayPort(), username, password,
-                    properties.getDelivery().isRelayStarttls(), message, addresses);
+                    properties.getDelivery().isRelayStarttls(),
+                    properties.getDelivery().isRelayStarttlsRequired(),
+                    properties.getDelivery().isRelaySsl(), message, addresses);
         } catch (MessagingException ex) {
             throw classify(ex);
         }
@@ -76,7 +78,7 @@ public class SmtpSender {
             MessagingException last = null;
             for (String mx : mxHosts(entry.getKey())) {
                 try {
-                    sendVia(mx, 25, null, null, true, message(raw), addresses(entry.getValue()));
+                    sendVia(mx, 25, null, null, true, false, false, message(raw), addresses(entry.getValue()));
                     last = null;
                     break;
                 } catch (MessagingException ex) {
@@ -90,8 +92,10 @@ public class SmtpSender {
     }
 
     private void sendVia(String host, int port, String username, String password, boolean starttls,
-                         MimeMessage message, Address[] recipients) throws MessagingException {
-        Session session = Session.getInstance(smtpProperties(host, port, username, password, starttls));
+                         boolean starttlsRequired, boolean ssl, MimeMessage message, Address[] recipients)
+            throws MessagingException {
+        Session session = Session.getInstance(smtpProperties(host, port, username, password,
+                starttls, starttlsRequired, ssl));
         Transport transport = session.getTransport("smtp");
         try {
             transport.connect(host, port, username, password);
@@ -104,13 +108,15 @@ public class SmtpSender {
         }
     }
 
-    private Properties smtpProperties(String host, int port, String username, String password, boolean starttls) {
+    private Properties smtpProperties(String host, int port, String username, String password, boolean starttls,
+                                       boolean starttlsRequired, boolean ssl) {
         Properties props = new Properties();
         props.setProperty("mail.smtp.host", host);
         props.setProperty("mail.smtp.port", String.valueOf(port));
         props.setProperty("mail.smtp.auth", username != null ? "true" : "false");
         props.setProperty("mail.smtp.starttls.enable", String.valueOf(starttls));
-        props.setProperty("mail.smtp.starttls.required", "false");
+        props.setProperty("mail.smtp.starttls.required", String.valueOf(starttls && starttlsRequired));
+        props.setProperty("mail.smtp.ssl.enable", String.valueOf(ssl));
         props.setProperty("mail.smtp.ssl.checkserveridentity", "true");
         props.setProperty("mail.smtp.connectiontimeout",
                 String.valueOf(properties.getDelivery().getConnectionTimeoutMs()));
