@@ -62,19 +62,24 @@ class AccountRepository {
 
     @Transactional
     long bind(long user, String provider, String email, String secret) {
-        return bind(user, provider, email, secret, null);
+        return bind(user, provider, email, secret, null, false);
     }
 
     @Transactional
     long bind(long user, String provider, String email, String secret, ImapSmtpSettings settings) {
+        return bind(user, provider, email, secret, settings, false);
+    }
+
+    @Transactional
+    long bind(long user, String provider, String email, String secret, ImapSmtpSettings settings,
+              boolean resetCursor) {
         String encrypted = crypto.encryptExact(secret);
-        // Re-binding an IMAP account may point it at a different server, so its
-        // UID cursor is no longer meaningful. Gmail keeps its history cursor.
-        String resetCursor = settings == null ? "" : "sync_cursor = NULL, ";
+        // The caller resets the UID cursor only when the upstream server actually changed.
+        String reset = resetCursor ? "sync_cursor = NULL, " : "";
         jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
                         "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
                         "ON DUPLICATE KEY UPDATE credential = ?, preset = ?, imap_host = ?, imap_port = ?, " +
-                        "imap_security = ?, smtp_host = ?, smtp_port = ?, smtp_security = ?, " + resetCursor +
+                        "imap_security = ?, smtp_host = ?, smtp_port = ?, smtp_security = ?, " + reset +
                         "sync_error = NULL, revision = revision + 1",
                 user, provider, email, encrypted,
                 settings == null ? null : settings.preset(),
@@ -106,6 +111,14 @@ class AccountRepository {
     void progress(long id, String cursor) {
         jdbc.update("UPDATE mail_account SET sync_cursor=?, revision=revision+1, last_synced_at=CURRENT_TIMESTAMP, " +
                 "last_attempt_at=CURRENT_TIMESTAMP, sync_error=NULL WHERE id=?", cursor, id);
+    }
+
+    void pinSettings(long id, ImapSmtpSettings settings) {
+        if (settings == null) return;
+        jdbc.update("UPDATE mail_account SET preset=?, imap_host=?, imap_port=?, imap_security=?, smtp_host=?, " +
+                        "smtp_port=?, smtp_security=? WHERE id=?",
+                settings.preset(), settings.imapHost(), settings.imapPort(), settings.imapSecurity(),
+                settings.smtpHost(), settings.smtpPort(), settings.smtpSecurity(), id);
     }
 
     void bumpRevision(long id) {

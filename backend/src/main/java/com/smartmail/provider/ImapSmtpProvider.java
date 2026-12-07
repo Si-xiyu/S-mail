@@ -91,7 +91,7 @@ class ImapSmtpProvider implements MailProvider {
                 settings.smtpHost(), settings.smtpPort(), settings.smtpSecurity(), folders);
     }
 
-    public Batch sync(Account account, Set<String> newestCachedKeys) throws Exception {
+    public Batch sync(Account account, Set<String> newestCachedKeys, Set<String> retryKeys) throws Exception {
         ImapSmtpSettings settings = settings(account);
         try (Store store = connections.connectImap(settings, account.email(), account.secret())) {
             var folderNames = folders(store);
@@ -100,7 +100,7 @@ class ImapSmtpProvider implements MailProvider {
             for (var entry : folderNames.entrySet()) {
                 String group = entry.getKey();
                 String previous = previousCursor(account.cursor(), group);
-                next.put(group, syncFolder(entry.getValue(), group, previous, newestCachedKeys, changes));
+                next.put(group, syncFolder(entry.getValue(), group, previous, newestCachedKeys, retryKeys, changes));
             }
             return new Batch(next.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
                     .collect(Collectors.joining(",")), changes);
@@ -108,7 +108,7 @@ class ImapSmtpProvider implements MailProvider {
     }
 
     private String syncFolder(Folder folder, String group, String previous, Set<String> known,
-                              List<Change> changes) throws Exception {
+                              Set<String> retry, List<Change> changes) throws Exception {
         folder.open(Folder.READ_ONLY);
         try {
             UIDFolder uids = (UIDFolder) folder;
@@ -162,7 +162,9 @@ class ImapSmtpProvider implements MailProvider {
                 last = uid;
             }
 
-            if (resume && floor > 1) floor = backfill(uids, folder, group, prefix, floor, known, profile, changes);
+            if (resume && floor > 1) {
+                floor = backfill(uids, folder, group, prefix, floor, known, retry, profile, changes);
+            }
             var observed = known.stream().filter(key -> key.startsWith(group + "/")).toList();
             var current = observed.stream().filter(key -> key.startsWith(prefix)).toList();
             for (String key : observed) {
@@ -177,7 +179,7 @@ class ImapSmtpProvider implements MailProvider {
                     String key = current.get(i);
                     try {
                         changes.add(old == null || isExpunged(old) || old.isSet(Flags.Flag.DELETED)
-                                ? removed(key) : change(key, group, old, false));
+                                ? removed(key) : change(key, group, old, retry.contains(key)));
                     } catch (Exception ignored) {
                         // Keep the previous cached state when the remote flag lookup fails.
                     }
@@ -204,7 +206,7 @@ class ImapSmtpProvider implements MailProvider {
     }
 
     private long backfill(UIDFolder uids, Folder folder, String group, String prefix, long floor, Set<String> known,
-                          FetchProfile profile, List<Change> changes) throws Exception {
+                          Set<String> retry, FetchProfile profile, List<Change> changes) throws Exception {
         long lower = Math.max(1, floor - 1024);
         Message[] older = uids.getMessagesByUID(lower, floor - 1);
         var recent = Arrays.stream(older).filter(msg -> msg != null && !isExpunged(msg))
@@ -212,18 +214,20 @@ class ImapSmtpProvider implements MailProvider {
                 .limit(10).toArray(Message[]::new);
         folder.fetch(recent, profile);
         long next = recent.length == 10 ? floor : lower;
+        boolean failed = false;
         for (Message msg : recent) {
             try {
                 long uid = uids.getUID(msg);
                 if (uid < lower || uid >= floor) continue;
                 String key = prefix + uid;
-                changes.add(change(key, group, msg, !known.contains(key)));
+                changes.add(change(key, group, msg, !known.contains(key) || retry.contains(key)));
                 next = Math.min(next, uid);
             } catch (Exception ignored) {
-                // Continue backfilling the remaining messages.
+                // Keep the same floor so the failed message is retried instead of being skipped.
+                failed = true;
             }
         }
-        return next;
+        return failed ? floor : next;
     }
 
     private Change change(String key, String group, Message msg, boolean fetchBody) throws Exception {

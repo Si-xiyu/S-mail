@@ -92,10 +92,12 @@ public class ProviderMailService {
                     + test.imapMessage() + "；" + test.smtpMessage() + "）");
         }
         Long bound = tx.execute(status -> {
-            accounts.find(user, settings.preset(), email).ifPresent(existing -> {
-                if (upstreamChanged(existing, settings)) resetProviderCache(user, existing.id());
-            });
-            return accounts.bind(user, settings.preset(), email, credentials.secret(), settings);
+            boolean changed = accounts.find(user, settings.preset(), email).map(existing -> {
+                boolean upstreamChanged = upstreamChanged(existing, settings);
+                if (upstreamChanged) resetProviderCache(user, existing.id());
+                return upstreamChanged;
+            }).orElse(false);
+            return accounts.bind(user, settings.preset(), email, credentials.secret(), settings, changed);
         });
         return bound == null ? 0 : bound;
     }
@@ -168,12 +170,18 @@ public class ProviderMailService {
         if (snapshot.secret() == null) throw new BusinessException(400, "请先连接邮箱");
         if (!syncing.add(snapshot.id())) return 0;
         try {
-            var batch = provider(snapshot).sync(snapshot, links.newestCachedKeys(snapshot.id(), 90));
+            var batch = provider(snapshot).sync(snapshot, links.newestCachedKeys(snapshot.id(), 90),
+                    links.retryKeys(snapshot.id()));
             Integer count = tx.execute(status -> {
                 var current = accounts.require(snapshot.userId(), snapshot.id(), true);
                 if (current.revision() != snapshot.revision()) return 0;
                 int changed = 0;
                 for (var change : batch.changes()) changed += apply(snapshot, change);
+                if (snapshot.settings() == null && !"GMAIL".equals(snapshot.provider())) {
+                    // Pin legacy QQ/PROJECT rows to the endpoints used for this successful sync.
+                    try { accounts.pinSettings(snapshot.id(), imap.settings(snapshot)); }
+                    catch (RuntimeException ignored) { }
+                }
                 accounts.progress(snapshot.id(), batch.cursor());
                 return changed;
             });
@@ -208,18 +216,34 @@ public class ProviderMailService {
         boolean retryBody = change.retryBody() || parseFailed;
         if (cached != null) {
             updateItem(account, cached.getId(), change);
-            if (link.isEmpty() && !change.removed() && mime != null) {
+            if (change.removed()) {
+                links.bodyResolved(account.id(), change.key());
+                return 0;
+            }
+            if (link.isPresent()) {
+                if (mime != null && (link.get().needsBody() || retryBody)) {
+                    try {
+                        hydrate(account, cached, change, mime, when);
+                        links.bodyResolved(account.id(), change.key());
+                    } catch (Exception ignored) {
+                        // Keep needs_body set so the next sync fetches this message again.
+                    }
+                } else if (!retryBody && link.get().needsBody()) {
+                    links.bodyResolved(account.id(), change.key());
+                }
+                if (retryBody) links.bodyNeedsRetry(account.id(), change.key());
+                return 0;
+            }
+            if (mime != null) {
                 try {
                     hydrate(account, cached, change, mime, when);
+                    retryBody = false;
                 } catch (Exception ignored) {
-                    // Keep the placeholder and retry the body on a later sync.
                     retryBody = true;
                 }
             }
-            if (link.isEmpty() && !change.removed() && !retryBody) {
-                links.insert(account.id(), change.key(), cached.getId(),
-                        mime == null ? null : mime.messageId(), change.threadKey());
-            }
+            links.insert(account.id(), change.key(), cached.getId(),
+                    mime == null ? null : mime.messageId(), change.threadKey(), retryBody);
             return 0;
         }
         if (change.removed()) return 0;
@@ -248,9 +272,7 @@ public class ProviderMailService {
         }
         try {
             messages.insert(message);
-            if (!retryBody) {
-                links.insert(account.id(), change.key(), message.getId(), internetId, change.threadKey());
-            }
+            links.insert(account.id(), change.key(), message.getId(), internetId, change.threadKey(), retryBody);
             if (mime != null) {
                 saveRecipients(message.getId(), "TO", mime.message.getRecipients(Message.RecipientType.TO), "RECEIVED");
                 saveRecipients(message.getId(), "CC", mime.message.getRecipients(Message.RecipientType.CC), "RECEIVED");

@@ -22,7 +22,7 @@ class GmailProviderContractTest {
     private final GmailProvider provider = new GmailProvider("client", "secret", "http://localhost/callback", http.build());
 
     @Test
-    void startsBackfillAndContinuesAlongsideHistoryEvents() {
+    void startsBackfillAndContinuesAlongsideHistoryEvents() throws Exception {
         token();
         get("/profile", "{\"historyId\":\"100\"}");
         get("/messages?maxResults=10&includeSpamTrash=true",
@@ -69,7 +69,7 @@ class GmailProviderContractTest {
     }
 
     @Test
-    void restartsFromProfileWhenHistoryIsExpiredAndReconcilesCachedKeys() {
+    void restartsFromProfileWhenHistoryIsExpiredAndReconcilesCachedKeys() throws Exception {
         token();
         server.expect(requestTo(API + "/history?maxResults=10&startHistoryId=expired")).andRespond(withResourceNotFound());
         get("/profile", "{\"historyId\":\"200\"}");

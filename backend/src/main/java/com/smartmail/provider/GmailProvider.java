@@ -91,30 +91,33 @@ class GmailProvider implements MailProvider {
                 .body(form).retrieve().toBodilessEntity();
     }
 
-    public Batch sync(Account account, Set<String> newestCachedKeys) {
+    public Batch sync(Account account, Set<String> newestCachedKeys, Set<String> retryKeys) {
         String access = access(account);
-        if (account.cursor() == null) return initial(access, newestCachedKeys);
+        if (account.cursor() == null) return initial(access, newestCachedKeys, retryKeys);
         String[] checkpoint = account.cursor().split("\\|", 2);
-        return incremental(access, checkpoint[0], checkpoint.length == 2 ? checkpoint[1] : null, newestCachedKeys);
+        return incremental(access, checkpoint[0], checkpoint.length == 2 ? checkpoint[1] : null,
+                newestCachedKeys, retryKeys);
     }
 
-    private Batch initial(String access, Set<String> newestCachedKeys) {
+    private Batch initial(String access, Set<String> newestCachedKeys, Set<String> retryKeys) {
         // Capture the checkpoint first so mutations made while importing are included next time.
         String historyId = get(access, "/profile").path("historyId").asText();
         Set<String> ids = new LinkedHashSet<>();
         String backfill = addBackfillPage(access, null, ids);
         ids.addAll(newestCachedKeys);
-        return new Batch(cursor(historyId, backfill), messages(access, ids, newestCachedKeys));
+        ids.addAll(retryKeys);
+        return new Batch(cursor(historyId, backfill), messages(access, ids, newestCachedKeys, retryKeys));
     }
 
-    private Batch incremental(String access, String historyId, String backfill, Set<String> newestCachedKeys) {
+    private Batch incremental(String access, String historyId, String backfill, Set<String> newestCachedKeys,
+                              Set<String> retryKeys) {
         String uri = "/history?maxResults=10&startHistoryId=" + historyId;
         JsonNode page;
         try {
             page = get(access, uri);
         } catch (RestClientResponseException ex) {
             if (ex.getStatusCode().value() != 404) throw ex;
-            return initial(access, newestCachedKeys);
+            return initial(access, newestCachedKeys, retryKeys);
         }
         Set<String> ids = new LinkedHashSet<>();
         String lastEvent = historyId;
@@ -126,9 +129,10 @@ class GmailProvider implements MailProvider {
             }
             event.path("messages").forEach(message -> addId(ids, message));
         }
+        ids.addAll(retryKeys);
         String nextHistory = page.hasNonNull("nextPageToken") ? lastEvent : page.path("historyId").asText(historyId);
         String nextBackfill = backfill == null ? null : addBackfillPage(access, backfill, ids);
-        return new Batch(cursor(nextHistory, nextBackfill), messages(access, ids, newestCachedKeys));
+        return new Batch(cursor(nextHistory, nextBackfill), messages(access, ids, newestCachedKeys, retryKeys));
     }
 
     private String addBackfillPage(String access, String token, Set<String> ids) {
@@ -155,7 +159,8 @@ class GmailProvider implements MailProvider {
         if (!id.isBlank()) ids.add(id);
     }
 
-    private List<Change> messages(String access, Set<String> ids, Set<String> newestCachedKeys) {
+    private List<Change> messages(String access, Set<String> ids, Set<String> newestCachedKeys,
+                                 Set<String> retryKeys) {
         List<Change> changes = new ArrayList<>();
         for (String id : ids) {
             try {
@@ -165,7 +170,8 @@ class GmailProvider implements MailProvider {
                 String folder = labels.contains("TRASH") ? "TRASH" : labels.contains("SPAM") ? "JUNK"
                         : labels.contains("INBOX") ? "INBOX" : labels.contains("SENT") ? "SENT"
                         : labels.contains("DRAFT") ? "DRAFTS" : "ARCHIVE";
-                byte[] mime = newestCachedKeys.contains(id) || row.path("sizeEstimate").asLong() > 10_000_000 ? null :
+                boolean cachedAndComplete = newestCachedKeys.contains(id) && !retryKeys.contains(id);
+                byte[] mime = cachedAndComplete || row.path("sizeEstimate").asLong() > 10_000_000 ? null :
                         Base64.getUrlDecoder().decode(get(access, "/messages/" + id + "?format=raw").path("raw").asText());
                 changes.add(new Change(id, row.path("threadId").asText(null), folder,
                         !labels.contains("UNREAD"), labels.contains("STARRED"),

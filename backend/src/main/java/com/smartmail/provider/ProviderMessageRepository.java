@@ -8,7 +8,7 @@ import java.util.Set;
 
 @Repository
 class ProviderMessageRepository {
-    record Link(String remoteKey, long mailId, String internetMessageId, String threadKey) {}
+    record Link(String remoteKey, long mailId, String internetMessageId, String threadKey, boolean needsBody) {}
 
     private final JdbcTemplate jdbc;
 
@@ -42,9 +42,31 @@ class ProviderMessageRepository {
                         "ORDER BY mail_id DESC LIMIT ?", String.class, accountId, limit));
     }
 
+    Set<String> retryKeys(long accountId) {
+        return Set.copyOf(jdbc.queryForList(
+                "SELECT remote_key FROM mail_provider_message WHERE account_id=? AND needs_body=TRUE",
+                String.class, accountId));
+    }
+
     void insert(long accountId, String remoteKey, long mailId, String internetMessageId, String threadKey) {
-        jdbc.update("INSERT INTO mail_provider_message(account_id, remote_key, mail_id, internet_message_id, thread_key) " +
-                "VALUES(?, ?, ?, ?, ?)", accountId, remoteKey, mailId, internetMessageId, threadKey);
+        insert(accountId, remoteKey, mailId, internetMessageId, threadKey, false);
+    }
+
+    void insert(long accountId, String remoteKey, long mailId, String internetMessageId, String threadKey,
+                boolean needsBody) {
+        jdbc.update("INSERT INTO mail_provider_message(account_id, remote_key, mail_id, internet_message_id, " +
+                        "thread_key, needs_body) VALUES(?, ?, ?, ?, ?, ?)",
+                accountId, remoteKey, mailId, internetMessageId, threadKey, needsBody);
+    }
+
+    void bodyResolved(long accountId, String remoteKey) {
+        jdbc.update("UPDATE mail_provider_message SET needs_body=FALSE WHERE account_id=? AND remote_key=?",
+                accountId, remoteKey);
+    }
+
+    void bodyNeedsRetry(long accountId, String remoteKey) {
+        jdbc.update("UPDATE mail_provider_message SET needs_body=TRUE WHERE account_id=? AND remote_key=?",
+                accountId, remoteKey);
     }
 
     void reconcile(long accountId, String localKey, String remoteKey, String threadKey) {
@@ -58,9 +80,10 @@ class ProviderMessageRepository {
 
     private Optional<Link> find(String condition, long accountId, Object value) {
         if (value == null) return Optional.empty();
-        return jdbc.query("SELECT remote_key, mail_id, internet_message_id, thread_key FROM mail_provider_message " +
-                        "WHERE account_id=? AND " + condition + " ORDER BY mail_id LIMIT 1",
-                (rs, row) -> new Link(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getString(4)),
+        return jdbc.query("SELECT remote_key, mail_id, internet_message_id, thread_key, needs_body " +
+                        "FROM mail_provider_message WHERE account_id=? AND " + condition + " ORDER BY mail_id LIMIT 1",
+                (rs, row) -> new Link(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getString(4),
+                        rs.getBoolean(5)),
                 accountId, value).stream().findFirst();
     }
 }

@@ -47,6 +47,8 @@ class ImapSmtpPreset {
         if ("GMAIL".equals(provider)) {
             throw new BusinessException(400, "Gmail 请使用 OAuth 授权入口，不支持账号密码连接");
         }
+        requireKnownSecurity(request.imapSecurity(), "imapSecurity");
+        requireKnownSecurity(request.smtpSecurity(), "smtpSecurity");
         String preset = normalizePreset(request.preset(), provider, email);
         return switch (preset) {
             case QQ -> qq(email, request);
@@ -162,6 +164,15 @@ class ImapSmtpPreset {
         int port = value == null ? fallback : value;
         if (port < 1 || port > 65535) throw new BusinessException(400, "端口必须在 1-65535 之间");
         return port;
+    }
+
+    private static void requireKnownSecurity(String value, String field) {
+        if (isBlank(value)) return;
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        if (!"SSL".equals(normalized) && !"TLS".equals(normalized) && !"SSL_TLS".equals(normalized)
+                && !"STARTTLS".equals(normalized) && !"PLAIN".equals(normalized) && !"NONE".equals(normalized)) {
+            throw new BusinessException(400, field + " 必须是 SSL、STARTTLS 或 NONE");
+        }
     }
 
     private static String normalizeSecurity(String value, String fallback) {
