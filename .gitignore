@@ -39,3 +39,9 @@ storage/attachments/*
 
 # Native mail server runtime
 server/storage/
+
+# Browser regression artifacts
+frontend/e2e/.artifacts/
+
+# Local code-review notes
+.review/

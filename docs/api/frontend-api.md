@@ -63,16 +63,16 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 ## 邮箱账号与来源
 
-这里的邮箱账号指已连接的 Provider 账号。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。`CUSTOM` 可用自定义 IMAP/SMTP 主机、端口和 TLS。完整字段、迁移和样例见[第三方邮箱 Provider 契约](./mail-provider-contract.md)。
+这里的邮箱账号指 `mail_account` 中的邮箱身份。`provider` 取 `GMAIL`、`QQ`、`PROJECT`、`CUSTOM` 或 `NATIVE`。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。`QQ` 继续接受邮箱授权码并自动使用 QQ 预设服务器；`CUSTOM` 用于任意 IMAP/SMTP 配置，连接前可以单独测试收信和发信；`NATIVE` 由原生邮箱创建接口产生。完整字段、迁移和样例见[第三方邮箱 Provider 契约](./mail-provider-contract.md)。
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步、同步错误及非敏感连接配置 |
+| `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步、同步错误和非敏感连接配置 |
 | `POST /mail-accounts/test` | 绑定前测试 IMAP/SMTP 连接，返回两侧结果和发现的文件夹，不创建账号 |
-| `POST /mail-accounts` | 连接 `QQ`、`PROJECT` 或 `CUSTOM`，提交 `provider`、`email`、`secret`；后两者可带 `preset`、主机、端口和 TLS 字段 |
+| `POST /mail-accounts` | 连接 `QQ`、`PROJECT` 或 `CUSTOM`，成功返回 `{ "id": 42 }`；后两者可带 `preset`、主机、端口和 TLS 字段 |
 | `POST /mail-accounts/gmail/authorize` | 创建浏览器会话绑定的 OAuth 流程，返回跳转 URL |
 | `GET /mail-accounts/gmail/callback` | Google 回调，处理授权后进入邮箱工作台 |
-| `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号 |
+| `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号，返回 `{ "imported": n }` |
 | `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据。Gmail 连接还会尝试远端撤销授权 |
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表、邮箱搜索、邮件详情、会话、回复路径和附件下载支持传入 `accountId`，并拒绝该邮箱范围外的条目。不传 `accountId` 时保留用户级工作台读取；传入时附件与详情对不存在和无权访问统一返回 404。`/workspace/views` 的导航计数目前仍是用户级汇总，不等同于某个邮箱的计数。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
@@ -110,6 +110,141 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `POST /agent/approvals/{requestId}/cancel` | 关闭待审批或失败/未知请求，可传 `reason` |
 | `POST /agent/approvals/cancel-by-mailbox` | 按 `mailboxId` 取消未执行审批 |
 | `GET /agent/approvals/{requestId}/attachments/{attachmentId}` | 下载审批附件 |
+
+账号列表会包含 `provider=NATIVE` 的原生邮箱行。工作台的外部邮箱弹窗对这些行只展示状态并引导到「原生邮箱」页面，不提供同步、断开或重新连接，避免绕过完整地址确认和原生删除编排。
+
+## 邮箱级 API Key
+
+每把 Key 绑定一个邮箱内部 ID，读取权限和发信规则独立。同一邮箱可以签发多把 Key，撤销其中一把不影响其他 Key。外部邮箱与原生邮箱都使用 `mail_account.id`；当前工作台统一以 `mailboxType=ACCOUNT` 访问。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /mailboxes/{mailboxType}/{mailboxId}/agent-keys` | 列出该邮箱的 Key、状态、读取权限、发信规则和最近使用时间 |
+| `POST /mailboxes/{mailboxType}/{mailboxId}/agent-keys` | 签发 Key，提交 `name`、`readAllowed` 和 `sendPolicy` |
+| `DELETE /mailboxes/{mailboxType}/{mailboxId}/agent-keys/{keyId}` | 独立撤销一把 Key |
+| `POST /mailboxes/{mailboxType}/{mailboxId}/agent-keys/revoke-all` | 撤销该邮箱全部 Key，供删除邮箱等运维流程使用 |
+
+签发请求与响应示例：
+
+```json
+{
+  "name": "review-agent",
+  "readAllowed": true,
+  "sendPolicy": "APPROVAL_REQUIRED"
+}
+```
+
+```json
+{
+  "key": "smk_ab12_full_secret_value",
+  "agentKey": {
+    "keyId": 11,
+    "keyPrefix": "smk_ab12",
+    "name": "review-agent",
+    "mailbox": { "type": "ACCOUNT", "id": 3, "address": "agent@smail.example", "provider": "NATIVE" },
+    "permissions": {
+      "read": true,
+      "sendPolicy": "APPROVAL_REQUIRED",
+      "canSendDirectly": false,
+      "requiresApproval": true
+    },
+    "status": "ACTIVE",
+    "createdAt": "2026-12-07T08:00:00",
+    "lastUsedAt": null,
+    "revokedAt": null,
+    "revokedReason": null
+  }
+}
+```
+
+`sendPolicy` 取 `FORBIDDEN`（禁止发信）、`APPROVAL_REQUIRED`（逐封审批）或 `ALLOWED`（允许直接发信）。`key` 只在签发响应中出现一次，之后的列表只返回 `keyPrefix`；前端关闭提示、切换邮箱或退出后不再展示。撤销后 `status=REVOKED`，旧 Key 的请求必须被拒绝。
+
+## 发信审批
+
+审批绑定一封具体邮件、发起请求的 Key 和邮箱。列表返回摘要并分页，展开详情时再读取正文、附件和结果。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /agent/approvals?mailboxId=3&status=PENDING&page=1&pageSize=20` | 按邮箱和状态筛选，返回 `PageResponse<AgentApprovalSummary>`；省略 `status` 表示全部 |
+| `GET /agent/approvals/{requestId}` | 读取具体邮件正文、附件、拒绝原因和执行结果 |
+| `POST /agent/approvals/{requestId}/approve` | 批准并触发提交，返回详情 |
+| `POST /agent/approvals/{requestId}/reject` | 拒绝，可选 `{ "reason": "..." }`，返回详情 |
+| `POST /agent/approvals/{requestId}/retry` | 对 `FAILED`/`UNKNOWN` 重试，需 `{ "confirmResubmit": true }` |
+| `GET /agent/approvals/{requestId}/attachments/{attachmentId}` | 下载审批附件 |
+
+列表摘要示例：
+
+```json
+{
+  "requestId": "req-5",
+  "mailboxId": 3,
+  "mailboxEmail": "agent@smail.example",
+  "keyId": "11",
+  "subject": "季度复盘",
+  "recipients": { "to": ["alice@example.com"], "cc": [], "bcc": [] },
+  "status": "PENDING",
+  "attachmentCount": 1,
+  "attempts": 0,
+  "createdAt": "2026-12-07T09:00:00",
+  "updatedAt": "2026-12-07T09:00:00",
+  "submittedAt": null
+}
+```
+
+详情在此基础上增加 `mailboxKind`、`sendPolicy`、`contentText`、`contentHtml`、`attachments`、`result`、`errorMessage`、`rejectReason`、`cancelReason` 及各阶段时间。状态包括 `PENDING`、`APPROVED`、`SUBMITTING`、`SUBMITTED`、`FAILED`、`UNKNOWN`、`REJECTED`、`CANCELLED`。只有 `PENDING` 显示批准和拒绝操作；批准后的实际提交结果由 `status`、`result.status`、`result.mailId`、`errorMessage` 反馈。`SUBMITTING` 只是执行者已认领，不代表已经发送。
+
+## 原生邮箱管理
+
+原生邮箱由 SMail Server 分配地址并存储邮件，用户可以不绑定 Gmail 或 QQ 直接创建。Core 为每个原生邮箱在 `mail_account` 中建立 `provider=NATIVE` 的账号行；当前实现中 `id` 与 `accountId` 相同，直接用于上述 Key 和审批接口。删除仍只按原生邮箱内部 ID 定位，不能用地址替代。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /native-mailboxes` | 列出当前用户创建的原生邮箱、域名、状态和创建代数 |
+| `POST /native-mailboxes` | 用 `localPart` 和可选 `displayName` 创建地址；地址占用返回冲突错误 |
+| `DELETE /native-mailboxes/{id}` | 永久删除，请求体必须带用户重新输入的完整 `confirmAddress` |
+
+创建响应示例：
+
+```json
+{
+  "id": 12,
+  "accountId": 34,
+  "address": "review@smail.example",
+  "localPart": "review",
+  "displayName": "Review Agent",
+  "domain": "smail.example",
+  "status": "ACTIVE",
+  "generation": 1,
+  "createdAt": "2026-12-07T08:00:00Z",
+  "deletedAt": null
+}
+```
+
+删除请求与结果：
+
+```http
+DELETE /native-mailboxes/12
+Content-Type: application/json
+```
+
+```json
+{ "confirmAddress": "review@smail.example" }
+```
+
+```json
+{
+  "id": 12,
+  "address": "review@smail.example",
+  "status": "DELETED",
+  "alreadyDeleted": false,
+  "deletedAt": "2026-12-07T09:00:00Z",
+  "revokedKeyCount": 2,
+  "cancelledApprovalCount": 1,
+  "purgedMailCount": 7
+}
+```
+
+`confirmAddress` 与邮箱地址不一致时服务端拒绝且不改变邮箱。删除成功后前端展示状态、撤销的 Key 数、取消的待审批数和清除的邮件数；删除中断或刷新后行状态为 `DELETING` 时，前端继续显示“继续删除”，用同一内部 ID 重试。地址重新创建会得到新的 `id` 和 `accountId`，旧 Key 与旧审批继续失效。
 
 ## AI 设置与工作台
 

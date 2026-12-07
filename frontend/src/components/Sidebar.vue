@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { computed, ref } from 'vue'
+import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { SMART_VIEW_IDS, STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
 import type { Label } from '../types'
 
 const mailStore = useMailStore()
+const mailboxAdminStore = useMailboxAdminStore()
 
 const showAddTagInput = ref(false)
 const newTagName = ref('')
@@ -20,6 +22,8 @@ const emit = defineEmits<{
   composeClick: []
   draftClick: []
   accountsClick: []
+  nativeClick: []
+  accessClick: []
   settingsClick: []
   globalAgentClick: []
   helpClick: []
@@ -258,6 +262,13 @@ const handleDeleteLabel = async (label: Label) => {
       </button>
 
       <button class="add-tag-btn" type="button" @click="emit('accountsClick')">邮箱账号</button>
+      <button class="add-tag-btn" type="button" @click="emit('nativeClick')">原生邮箱</button>
+      <button class="add-tag-btn access-btn" type="button" @click="emit('accessClick')">
+        <span>Key 与发信审批</span>
+        <span v-if="mailboxAdminStore.pendingApprovalCount > 0" class="pending-badge">
+          {{ mailboxAdminStore.pendingApprovalCount }}
+        </span>
+      </button>
       <div class="footer-buttons">
         <button class="settings-btn" title="设置" @click="emit('settingsClick')">
           ⚙ 设置
@@ -491,6 +502,25 @@ const handleDeleteLabel = async (label: Label) => {
 .add-tag-btn:hover {
   background: #f5f3ff;
   border-color: #6366f1;
+}
+
+.access-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pending-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
 }
 
 .add-tag-input-container,

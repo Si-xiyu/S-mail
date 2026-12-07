@@ -3,24 +3,32 @@ import { ElMessage, ElNotification } from 'element-plus'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as apiClient from '../api/client'
+import AccessControlDialog from '../components/AccessControlDialog.vue'
 import ComposeDialog from '../components/ComposeDialog.vue'
 import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import HelpDialog from '../components/HelpDialog.vue'
 import MailAccountsDialog from '../components/MailAccountsDialog.vue'
 import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import MailList from '../components/MailList.vue'
+import NativeMailboxDialog from '../components/NativeMailboxDialog.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import Sidebar from '../components/Sidebar.vue'
 import TopBar from '../components/TopBar.vue'
+import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 
 const mailStore = useMailStore()
+const mailboxAdminStore = useMailboxAdminStore()
 const router = useRouter()
 const route = useRoute()
 const selectedItemId = ref<number | null>(null)
 const showCompose = ref(false)
 const showSettings = ref(false)
 const showMailAccounts = ref(false)
+const showAccessControl = ref(false)
+const showNativeMailboxes = ref(false)
+const accessInitialAccountId = ref<number | undefined>(undefined)
+const accessInitialTab = ref<'keys' | 'approvals'>('keys')
 const showGlobalAgent = ref(false)
 const showHelp = ref(false)
 const syncing = ref(false)
@@ -75,6 +83,9 @@ onMounted(() => {
   void mailStore.reloadMailAccounts().catch(() => {
     // The account dialog offers explicit retry without blocking inbox loading.
   })
+  void mailboxAdminStore.loadApprovals('PENDING').catch(() => {
+    // Pending approval badge is optional; the dialog offers an explicit retry.
+  })
   const { gmail, ...query } = route.query
   if (gmail === 'connected' || gmail === 'failed') {
     showMailAccounts.value = true
@@ -108,12 +119,44 @@ const handleDraftChanged = () => mailStore.refreshDraftCount()
 const handleSelectMail = (itemId: number) => {
   selectedItemId.value = itemId
 }
+
+const openAccessControl = (accountId?: number, tab: 'keys' | 'approvals' = 'keys') => {
+  accessInitialAccountId.value = accountId
+  accessInitialTab.value = tab
+  showAccessControl.value = true
+}
+
+const openNativeMailboxes = () => {
+  showMailAccounts.value = false
+  showNativeMailboxes.value = true
+}
+
+const reloadAccountsAfterNative = async () => {
+  await mailStore.reloadMailAccounts().catch(() => {
+    // Key entry reloads the account list again before opening.
+  })
+  mailStore.clearMailCaches()
+  try {
+    await mailStore.refreshCurrent()
+  } catch {
+    // A refresh failure must not undo a completed native mailbox action.
+  }
+}
+
+const manageNativeMailboxKeys = async (accountId: number) => {
+  showNativeMailboxes.value = false
+  await mailStore.reloadMailAccounts().catch(() => {
+    // Keep the requested account id; the dialog surfaces an empty account list.
+  })
+  openAccessControl(accountId, 'keys')
+}
 </script>
 
 <template>
   <div class="mail-app">
     <TopBar
       @global-agent-click="showGlobalAgent = true"
+      @access-click="openAccessControl()"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
     />
@@ -123,6 +166,8 @@ const handleSelectMail = (itemId: number) => {
         @compose-click="showCompose = true"
         @draft-click="showCompose = true"
         @accounts-click="showMailAccounts = true"
+        @native-click="openNativeMailboxes"
+        @access-click="openAccessControl()"
         @settings-click="showSettings = true"
         @global-agent-click="showGlobalAgent = true"
         @help-click="showHelp = true"
@@ -132,7 +177,17 @@ const handleSelectMail = (itemId: number) => {
     </div>
 
     <ComposeDialog v-model="showCompose" />
-    <MailAccountsDialog v-model="showMailAccounts" />
+    <MailAccountsDialog v-model="showMailAccounts" @native-click="openNativeMailboxes" />
+    <AccessControlDialog
+      v-model="showAccessControl"
+      :initial-account-id="accessInitialAccountId"
+      :initial-tab="accessInitialTab"
+    />
+    <NativeMailboxDialog
+      v-model="showNativeMailboxes"
+      @manage-keys="manageNativeMailboxKeys"
+      @accounts-changed="reloadAccountsAfterNative"
+    />
     <SettingsDialog
       v-model="showSettings"
       v-model:poll-interval="pollInterval"

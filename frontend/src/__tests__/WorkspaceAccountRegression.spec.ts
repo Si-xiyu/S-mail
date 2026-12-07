@@ -1,0 +1,135 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as apiClient from '../api/client'
+import MailDetailDrawer from '../components/MailDetailDrawer.vue'
+import MailList from '../components/MailList.vue'
+import { useMailStore } from '../stores/mailStore'
+import type { MailDetail, MailboxItem } from '../types/mail'
+
+vi.mock('../api/client', () => ({
+  listMailbox: vi.fn().mockResolvedValue({ records: [], total: 0, page: 1, pageSize: 20 }),
+  listWorkspaceMailItems: vi.fn().mockResolvedValue({ records: [], total: 0, page: 1, pageSize: 20 }),
+  getWorkspaceViews: vi.fn().mockResolvedValue({ views: [], folders: [], categories: [] }),
+  pollNotifications: vi.fn().mockResolvedValue({
+    unreadCount: 0,
+    newMailCount: 0,
+    inboxCount: 0,
+    junkCount: 0,
+    unreadByLabel: {},
+    cursor: 'cursor'
+  }),
+  aiPreSendCheck: vi.fn()
+}))
+
+const item = (overrides: Partial<MailboxItem> = {}): MailboxItem => ({
+  itemId: 21,
+  mailId: 101,
+  senderEmail: 'alice@example.com',
+  subject: '项目进度',
+  preview: '本周进度如下',
+  folder: 'INBOX',
+  read: true,
+  starred: false,
+  priority: 'NORMAL',
+  hasAttachment: true,
+  receivedAt: '2026-12-07T08:00:00',
+  accountId: 7,
+  accountEmail: 'writer@qq.com',
+  ...overrides
+})
+
+describe('workspace cross-account regression', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    const store = useMailStore()
+    store.user = { id: '7', email: 'owner@smartmail.local', name: 'Owner' }
+    store.mailAccounts = [{
+      id: 7,
+      provider: 'QQ',
+      email: 'writer@qq.com',
+      connected: true,
+      lastSyncedAt: '2026-12-07T08:00:00',
+      syncError: null
+    }]
+    store.currentLabel = 'INBOX'
+    store.inboxAccountId = 7
+    store.mailboxItems = [item()]
+    store.total = 45
+    store.page = 1
+    store.pageSize = 20
+  })
+
+  it('keeps the account source, attachment mark and account filter across pagination', async () => {
+    vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
+      records: [item({ itemId: 22, mailId: 102 })],
+      total: 45,
+      page: 2,
+      pageSize: 20
+    })
+
+    const wrapper = mount(MailList)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('writer@qq.com')
+    expect(wrapper.text()).toContain('📎')
+    expect((wrapper.find('select[aria-label="按邮箱账号筛选收件箱"]').element as HTMLSelectElement).value).toBe('7')
+
+    await wrapper.findAll('.header-right button').find(button => button.text() === '›')!.trigger('click')
+    await flushPromises()
+
+    expect(apiClient.listWorkspaceMailItems).toHaveBeenLastCalledWith(
+      'inbox', undefined, undefined, 2, 20, 7
+    )
+  })
+
+  it('replies with the account that received the original mail', async () => {
+    const store = useMailStore()
+    const detail: MailDetail = {
+      itemId: 21,
+      mailId: 101,
+      messageNo: 'msg-101',
+      senderEmail: 'alice@example.com',
+      replyTo: 'alice@example.com',
+      subject: '项目进度',
+      contentText: '本周进度如下',
+      contentHtml: null,
+      folder: 'INBOX',
+      read: true,
+      starred: false,
+      priority: 'NORMAL',
+      sentAt: '2026-12-07T08:00:00',
+      recipients: ['writer@qq.com'],
+      attachments: [],
+      aiResults: [],
+      accountId: 7,
+      accountEmail: 'writer@qq.com'
+    }
+    vi.spyOn(store, 'getMailDetailByItem').mockResolvedValue(detail)
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+    const sendMessage = vi.spyOn(store, 'sendMessage').mockResolvedValue({
+      mailId: 300,
+      messageNo: 'msg-300',
+      delivery: { delivered: ['alice@example.com'], failed: [], submitted: [] }
+    })
+    store.userSettings.preSendCheckEnabled = false
+
+    const wrapper = mount(MailDetailDrawer, { props: { itemId: 21 } })
+    await flushPromises()
+
+    await wrapper.findAll('.reply-actions button').find(button => button.text() === '回复')!.trigger('click')
+    await wrapper.find('input[placeholder="收件人，多个地址用逗号分隔"]').setValue('alice@example.com')
+    await wrapper.find('textarea[placeholder="撰写回复"]').setValue('收到，稍后回复。')
+    await wrapper.findAll('.reply-panel button').find(button => button.text() === '发送')!.trigger('click')
+    await flushPromises()
+
+    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      accountId: 7,
+      to: ['alice@example.com'],
+      contentText: '收到，稍后回复。',
+      parentMailId: 101
+    }))
+  })
+})
