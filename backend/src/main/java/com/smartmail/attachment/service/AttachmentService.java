@@ -16,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
@@ -23,6 +24,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -53,14 +55,7 @@ public class AttachmentService {
         if (file.getSize() > storageConfig.getMaxFileSizeBytes()) {
             throw new BusinessException(400, "附件大小超过限制");
         }
-        String rawName = file.getOriginalFilename();
-        if (rawName == null || rawName.isBlank()) {
-            throw new BusinessException(400, "文件名不能为空");
-        }
-        String originalName = Path.of(rawName.replace('\\', '/')).getFileName().toString();
-        if (originalName.isBlank()) {
-            throw new BusinessException(400, "文件名不能为空");
-        }
+        String originalName = safeFileName(file.getOriginalFilename());
 
         String ext = "";
         int dot = originalName.lastIndexOf('.');
@@ -99,6 +94,90 @@ public class AttachmentService {
                 entity.getFileSize(),
                 entity.getStatus()
         );
+    }
+
+    /**
+     * 供 Agent 发信接口使用：以显式用户身份保存附件，不依赖 Web 会话。
+     * 附件先保持 UPLOADED，批准并提交时再绑定到邮件；拒绝或取消时由调用方清理。
+     */
+    public PendingAttachment storeForUser(long userId, String rawName, String mimeType, byte[] content) {
+        if (content == null || content.length == 0) {
+            throw new BusinessException(400, "附件不能为空");
+        }
+        if (content.length > storageConfig.getMaxFileSizeBytes()) {
+            throw new BusinessException(400, "附件大小超过限制");
+        }
+        if (rawName == null || rawName.isBlank()) {
+            throw new BusinessException(400, "文件名不能为空");
+        }
+        String originalName = safeFileName(rawName);
+        String ext = "";
+        int dot = originalName.lastIndexOf('.');
+        if (dot >= 0) {
+            ext = originalName.substring(dot).replaceAll("[^a-zA-Z0-9._-]", "");
+        }
+        String storedName = UUID.randomUUID() + ext;
+        Path dest = storageConfig.getStoragePath().resolve(storedName).normalize();
+        if (!dest.startsWith(storageConfig.getStoragePath())) {
+            throw new BusinessException(400, "非法附件路径");
+        }
+        try {
+            Files.write(dest, content);
+        } catch (IOException e) {
+            throw new BusinessException(500, "附件保存失败: " + e.getMessage());
+        }
+        PendingAttachment entity = new PendingAttachment();
+        entity.setUploaderId(userId);
+        entity.setOriginalName(originalName);
+        entity.setStoragePath(dest.toString());
+        entity.setMimeType(mimeType);
+        entity.setFileSize((long) content.length);
+        entity.setSha256(computeSha256(dest));
+        entity.setStatus("UPLOADED");
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(entity.getCreatedAt());
+        pendingMapper.insert(entity);
+        return entity;
+    }
+
+    /**
+     * 校验待审批附件仍是创建时记录的文件：归属、文件名、大小和 SHA-256 都一致。
+     * 防止用户在批准前删除、替换或把附件绑定到其他邮件。
+     */
+    public boolean verifyPendingForUser(long pendingId, long userId, String expectedName,
+                                        long expectedSize, String expectedSha256, String expectedMimeType) {
+        PendingAttachment pending = pendingMapper.findOwnedPending(pendingId, userId);
+        if (pending == null
+                || !Objects.equals(pending.getOriginalName(), expectedName)
+                || !Objects.equals(pending.getFileSize(), expectedSize)
+                || !Objects.equals(pending.getSha256(), expectedSha256)
+                || !Objects.equals(pending.getMimeType(), expectedMimeType)) {
+            return false;
+        }
+        Path path = Path.of(pending.getStoragePath());
+        try {
+            return Files.exists(path)
+                    && Files.size(path) == expectedSize
+                    && Objects.equals(expectedSha256, computeSha256(path));
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    /** 拒绝或取消未执行的审批时清理尚未绑定的附件文件与记录。 */
+    public void discardPendingForUser(long pendingId, long userId) {
+        PendingAttachment pending = pendingMapper.selectById(pendingId);
+        if (pending == null || !Long.valueOf(userId).equals(pending.getUploaderId())) {
+            return;
+        }
+        if (!"UPLOADED".equals(pending.getStatus())) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(Path.of(pending.getStoragePath()));
+        } catch (IOException ignored) {
+        }
+        pendingMapper.deleteById(pendingId);
     }
 
     public void removePending(Long pendingId) {
@@ -231,6 +310,21 @@ public class AttachmentService {
             ));
         }
         return result;
+    }
+
+    private String safeFileName(String rawName) {
+        if (rawName == null || rawName.isBlank()) {
+            throw new BusinessException(400, "文件名不能为空");
+        }
+        try {
+            Path fileName = Path.of(rawName.replace('\\', '/')).getFileName();
+            if (fileName == null || fileName.toString().isBlank()) {
+                throw new BusinessException(400, "文件名不能为空");
+            }
+            return fileName.toString();
+        } catch (InvalidPathException ex) {
+            throw new BusinessException(400, "文件名无效");
+        }
     }
 
     private String computeSha256(Path filePath) {

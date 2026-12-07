@@ -113,6 +113,22 @@ public class AgentKeyService implements AgentKeyVerifier {
         if (key == null) {
             return AgentKeyVerification.invalid("KEY_NOT_FOUND", null);
         }
+        return verifyKey(key);
+    }
+
+    /** A04 审批执行前按内部 Key ID 重查，不依赖原始 Key。 */
+    public AgentKeyVerification verifyById(Long keyId) {
+        if (keyId == null) {
+            return AgentKeyVerification.invalid("KEY_NOT_FOUND", null);
+        }
+        AgentApiKey key = keyMapper.selectById(keyId);
+        if (key == null) {
+            return AgentKeyVerification.invalid("KEY_NOT_FOUND", null);
+        }
+        return verifyKey(key);
+    }
+
+    private AgentKeyVerification verifyKey(AgentApiKey key) {
         MailboxIdentity identity = mailboxDirectory.find(MailboxRef.of(key.getMailboxType(), key.getMailboxId()))
                 .orElse(null);
         AgentKeyContext context = toContext(key, identity);

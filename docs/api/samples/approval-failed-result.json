@@ -1,0 +1,16 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "requestId": "asr_8b7c4b9d6f1e4c0a9d3e2f5a7b1c8d4e",
+    "status": "FAILED",
+    "attempts": 1,
+    "result": {
+      "status": "FAILED",
+      "mailId": null,
+      "messageNo": null,
+      "submitted": [],
+      "error": "SMTP 拒绝连接"
+    }
+  }
+}

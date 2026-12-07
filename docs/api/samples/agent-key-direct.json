@@ -1,0 +1,19 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "keyId": "key_direct_01",
+    "userId": 1,
+    "mailbox": {
+      "kind": "CONNECTED",
+      "id": 21,
+      "email": "agent@example.net"
+    },
+    "sendPolicy": "DIRECT",
+    "permissions": {
+      "send": true,
+      "directSend": true,
+      "approvalRequired": false
+    }
+  }
+}

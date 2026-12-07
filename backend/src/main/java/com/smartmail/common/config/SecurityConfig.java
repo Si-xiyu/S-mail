@@ -2,6 +2,7 @@ package com.smartmail.common.config;
 
 import com.smartmail.agentkey.security.AgentKeyAuthFilter;
 import com.smartmail.common.security.AuthTokenFilter;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -18,14 +19,16 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenFilter authTokenFilter,
-                                              AgentKeyAuthFilter agentKeyAuthFilter) throws Exception {
-        return http
-                .csrf(AbstractHttpConfigurer::disable)
+                                              ObjectProvider<AgentKeyAuthFilter> agentKeyAuthFilter) throws Exception {
+        http.csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
-                .addFilterBefore(authTokenFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(agentKeyAuthFilter, AuthTokenFilter.class)
-                .build();
+                .addFilterBefore(authTokenFilter, UsernamePasswordAuthenticationFilter.class);
+        AgentKeyAuthFilter keyFilter = agentKeyAuthFilter.getIfAvailable();
+        if (keyFilter != null) {
+            http.addFilterAfter(keyFilter, AuthTokenFilter.class);
+        }
+        return http.build();
     }
 
     @Bean

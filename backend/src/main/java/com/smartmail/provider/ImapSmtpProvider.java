@@ -362,9 +362,20 @@ class ImapSmtpProvider implements MailProvider {
 
     public Submission send(Account account, MimeMessage message, String threadKey) throws Exception {
         ImapSmtpSettings settings = settings(account);
-        Transport transport = connections.connectSmtp(settings, account.email(), account.secret());
+        Transport transport;
         try {
-            transport.sendMessage(message, message.getAllRecipients());
+            transport = connections.connectSmtp(settings, account.email(), account.secret());
+        } catch (Exception ex) {
+            throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                    "SMTP 连接或认证失败，邮件未提交", ex);
+        }
+        try {
+            try {
+                transport.sendMessage(message, message.getAllRecipients());
+            } catch (Exception ex) {
+                throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                        "SMTP 提交失败或结果未知，请先检查发件箱", ex);
+            }
             return new Submission(null, null);
         } finally {
             // A failed QUIT after the server accepted the message must not turn a success into an unknown result.

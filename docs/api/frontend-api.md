@@ -96,6 +96,21 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 删除成功返回 `revokedKeyCount`、`cancelledApprovalCount`、`purgedMailCount` 和 `alreadyDeleted`。删除开始的邮箱对读取和发信失败关闭；同址重建会得到新的 `id/accountId`。`POST /mails` 和 `GET /workspace/mail-items?accountId=` 继续用于原生邮箱收发。
 
+## Agent 发信审批
+
+工作台通过下列接口查看和处置 Agent 的逐封发信请求。外部 Agent 的 Key 校验与发信接口见 [Agent 发信与审批 API](./agent-send-approval.md)。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /agent/approvals` | 审批列表，可传 `mailboxId`、`status`、`page`、`pageSize` |
+| `GET /agent/approvals/{requestId}` | 审批详情、收件人、正文与附件元数据 |
+| `POST /agent/approvals/{requestId}/approve` | 批准并提交服务端记录 |
+| `POST /agent/approvals/{requestId}/reject` | 拒绝，可传 `reason` |
+| `POST /agent/approvals/{requestId}/retry` | 失败重试，`UNKNOWN` 需传 `confirmResubmit=true` |
+| `POST /agent/approvals/{requestId}/cancel` | 关闭待审批或失败/未知请求，可传 `reason` |
+| `POST /agent/approvals/cancel-by-mailbox` | 按 `mailboxId` 取消未执行审批 |
+| `GET /agent/approvals/{requestId}/attachments/{attachmentId}` | 下载审批附件 |
+
 ## AI 设置与工作台
 
 | 方法与路径 | 用途 |

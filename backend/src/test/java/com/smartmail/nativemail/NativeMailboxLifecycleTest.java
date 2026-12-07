@@ -173,8 +173,10 @@ class NativeMailboxLifecycleTest {
                 .isGreaterThanOrEqualTo(0);
         jdbc.update("INSERT INTO agent_api_key(user_id, mailbox_type, mailbox_id, name, key_prefix, key_hash, status) " +
                 "VALUES(?, 'ACCOUNT', ?, 'e2e', 'smk_e2e', ?, 'ACTIVE')", userId, id, "hash-" + id);
-        jdbc.update("INSERT INTO agent_send_request(request_id, user_id, mailbox_id, status) " +
-                "VALUES(?,?,?,'PENDING')", "req-" + id, userId, id);
+        jdbc.update("INSERT INTO agent_send_request(request_id, user_id, mailbox_id, mailbox_kind, " +
+                        "mailbox_email, key_id, send_policy, payload_hash, recipients_json, subject, status) " +
+                        "VALUES(?, ?, ?, 'CONNECTED', ?, 'test-key', 'APPROVAL_REQUIRED', 'hash', '[]', 'e2e', 'PENDING')",
+                "req-" + id, userId, id, "review-b@smail.test");
 
         SERVER.failNextDeletes(1);
         http.perform(delete("/api/v1/native-mailboxes/" + id).header("Authorization", token)

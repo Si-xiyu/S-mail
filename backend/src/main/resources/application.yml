@@ -77,3 +77,12 @@ smartmail:
     max-raw-bytes: ${SMARTMAIL_NATIVE_MAX_RAW_BYTES:20971520}
     sync-page-size: ${SMARTMAIL_NATIVE_SYNC_PAGE_SIZE:100}
     sync-max-pages: ${SMARTMAIL_NATIVE_SYNC_MAX_PAGES:10}
+  agent-keys:
+    stub:
+      enabled: ${SMARTMAIL_AGENT_KEY_STUB_ENABLED:false}
+      keys: []
+  agent-approval:
+    submitting-timeout-seconds: ${SMARTMAIL_AGENT_SUBMITTING_TIMEOUT_SECONDS:600}
+    max-attachment-total-bytes: ${SMARTMAIL_AGENT_MAX_ATTACHMENT_TOTAL_BYTES:20971520}
+
+

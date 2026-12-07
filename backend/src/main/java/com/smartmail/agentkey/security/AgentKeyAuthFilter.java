@@ -12,6 +12,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -24,6 +25,7 @@ import java.io.IOException;
  * audited and rejected before any mailbox data is read.
  */
 @Component
+@ConditionalOnProperty(name = "smartmail.agentkey.filter.enabled", havingValue = "true", matchIfMissing = true)
 public class AgentKeyAuthFilter extends OncePerRequestFilter {
 
     private static final String AGENT_PATH_PREFIX = "/api/v1/agent";

@@ -24,7 +24,7 @@ smartmail:
   auth:
     token-secret: smartmail-dev-secret-change-me
     token-ttl-seconds: 86400
-  internal-token: smartmail-internal-dev-token
+  internal-token: ${SMARTMAIL_INTERNAL_TOKEN:smartmail-internal-dev-token}
   demo-seed:
     enabled: ${SMARTMAIL_DEMO_SEED:true}
   ai:
@@ -35,3 +35,7 @@ smartmail:
     timeout-seconds: 30
   storage:
     attachment-path: ./storage/attachments
+  agent-keys:
+    stub:
+      enabled: ${SMARTMAIL_AGENT_KEY_STUB_ENABLED:true}
+      keys: []
