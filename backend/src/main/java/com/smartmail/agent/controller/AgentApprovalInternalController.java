@@ -43,7 +43,7 @@ public class AgentApprovalInternalController {
 
     @PostMapping("/cancel-by-mailbox")
     public ApiResponse<Map<String, Integer>> cancelByMailbox(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @Valid @RequestBody InternalCancelByMailboxRequest request) {
         verify(token);
         int cancelled = approvals.cancelByMailbox(request.userId(), request.mailboxId(), request.reason());
@@ -52,7 +52,7 @@ public class AgentApprovalInternalController {
 
     @PostMapping("/cancel-by-key")
     public ApiResponse<Map<String, Integer>> cancelByKey(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @Valid @RequestBody CancelByKeyRequest request) {
         verify(token);
         return ApiResponse.ok(Map.of("cancelled", approvals.cancelByKey(request.keyId(), request.reason())));

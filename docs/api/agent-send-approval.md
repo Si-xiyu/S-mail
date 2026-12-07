@@ -42,7 +42,7 @@ public record AgentKeyPrincipal(
 ### Key 自检
 
 ```http
-GET /api/v1/agent/key
+GET /api/v1/agent/key/validate
 X-SMail-Key: smk_...
 ```
 

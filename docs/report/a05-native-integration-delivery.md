@@ -37,7 +37,7 @@
 5. `07_native_mail.sql`
 6. `08_provider_body_retry.sql`
 
-`07` 只新增 `native_mailbox`、`native_submission`，不改既有账号、邮件、映射和附件列。已有旧库升级后保留原邮箱连接、`enc:v1:` 凭据、邮件、条目、Provider 映射和附件记录。
+`07` 新增 `native_mailbox`、`native_submission`，并对已有库把 `mail_account.email` 从 128 放宽到 190（与 Server 地址上限对齐）；不触碰邮件、映射和附件内容。已有旧库升级后保留原邮箱连接、`enc:v1:` 凭据、邮件、条目、Provider 映射和附件记录，07 可对早期版本重复执行补齐列和唯一索引。
 
 ## 测试结果
 

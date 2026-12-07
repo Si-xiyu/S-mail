@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS native_mailbox (
     deleted_at TIMESTAMP NULL,
     UNIQUE KEY uk_native_active_address (active_address),
     INDEX idx_native_user (user_id, status),
-    INDEX idx_native_server (server_mailbox_id),
+    UNIQUE KEY uk_native_server (server_mailbox_id),
     CONSTRAINT fk_native_mailbox_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -238,7 +238,7 @@ CREATE TABLE IF NOT EXISTS native_submission (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_native_submission_idem (mailbox_id, idempotency_key),
     INDEX idx_native_submission_mail (mailbox_id, mail_id),
-    INDEX idx_native_submission_server (server_submission_id)
+    UNIQUE KEY uk_native_submission_server (server_submission_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 

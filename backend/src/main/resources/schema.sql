@@ -22,7 +22,7 @@ DROP TABLE IF EXISTS sys_user;
 
 CREATE TABLE sys_user (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    email VARCHAR(190) NOT NULL UNIQUE,
+    email VARCHAR(128) NOT NULL UNIQUE,
     username VARCHAR(64) NOT NULL,
     password_hash VARCHAR(128) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS mail_account (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT NOT NULL,
     provider VARCHAR(24) NOT NULL,
-    email VARCHAR(128) NOT NULL,
+    email VARCHAR(190) NOT NULL,
     credential VARCHAR(4096),
     revision BIGINT NOT NULL DEFAULT 0,
     sync_cursor VARCHAR(512),

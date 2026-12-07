@@ -99,7 +99,8 @@ public class NativeMailboxService {
             } catch (NativeMailboxRepository.NativeConflictException | org.springframework.dao.DuplicateKeyException ex) {
                 throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
             } catch (RuntimeException ex) {
-                throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
+                log.error("原生邮箱本地占位创建失败", ex);
+                throw new BusinessException(503, "原生邮箱创建未完成，请稍后重试");
             }
             row = mailboxes.findById(accountId).orElseThrow(() ->
                     new BusinessException(503, "原生邮箱创建未完成，请稍后重试"));

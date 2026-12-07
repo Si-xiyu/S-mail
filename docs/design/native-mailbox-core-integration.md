@@ -215,7 +215,7 @@ A03 当前表为 `agent_api_key`，以 `mailbox_type='ACCOUNT' + mailbox_id` 绑
 | `db/mysql/08_provider_body_retry.sql` | A01.3 占位正文补全标记 | 旧库一次 |
 | `schema.sql` | H2 开发库，自动初始化 | 开发启动 |
 
-升级脚本只新增表和索引，不改动 `mail_account`、`mail_message`、`mailbox_item`、`mail_attachment`、`mail_provider_message` 的既有列，已有邮箱连接、凭据密文、邮件映射和附件记录原样保留。MySQL 8 的 `ADD COLUMN` 不支持 `IF NOT EXISTS`，脚本按“旧库执行一次”管理；重复执行前先核对表结构。
+升级脚本新增表和索引；`07` 为对齐 Server 地址上限会把 `mail_account.email` 从 128 放宽到 190，但不改动邮件、邮箱条目、附件或 Provider 映射内容。已有邮箱连接、凭据密文、邮件映射和附件记录原样保留。MySQL 8 的 `ADD COLUMN` 不支持 `IF NOT EXISTS`，脚本按“旧库执行一次”管理；重复执行前先核对表结构。
 
 ## 6. 工作台接入样例（TypeScript）
 
