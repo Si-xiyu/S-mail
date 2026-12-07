@@ -32,7 +32,12 @@ interface MailProvider {
     }
 
     record Change(String key, String threadKey, String folder, boolean read, boolean starred, Instant receivedAt,
-                  byte[] mime, boolean removed) {}
+                  byte[] mime, boolean removed, boolean retryBody) {
+        Change(String key, String threadKey, String folder, boolean read, boolean starred, Instant receivedAt,
+               byte[] mime, boolean removed) {
+            this(key, threadKey, folder, read, starred, receivedAt, mime, removed, false);
+        }
+    }
 
     record Batch(String cursor, List<Change> changes) {}
 

@@ -36,6 +36,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 class ProviderFailureWorkflowTest {
+    private static final byte[] RECOVERED_MIME = """
+            From: author@example.net
+            To: first@qq.com
+            Subject: Recovered body
+            Message-ID: <recovered@example.net>
+            MIME-Version: 1.0
+            Content-Type: text/plain; charset=UTF-8
+
+            Recovered body.
+            """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
@@ -54,26 +65,31 @@ class ProviderFailureWorkflowTest {
     }
 
     @Test
-    void malformedMimeIsCachedAsPlaceholderAndRepeatedSyncIsIdempotent() throws Exception {
+    void malformedMimeIsCachedAsPlaceholderThenHydratedOnRetry() throws Exception {
         String owner = login("demo@smartmail.local");
         long account = bindQq(owner);
 
         var broken = new MailProvider.Change("broken-uid", "thread", "INBOX", false, false,
                 Instant.now(), MimeContentTest.INVALID_HEADER_MESSAGE, false);
-        when(imap.sync(any(), any())).thenReturn(new MailProvider.Batch("cursor-1", List.of(broken)));
+        var recovered = new MailProvider.Change("broken-uid", "thread", "INBOX", false, false,
+                Instant.now(), RECOVERED_MIME, false);
+        when(imap.sync(any(), any())).thenReturn(
+                new MailProvider.Batch("cursor-1", List.of(broken)),
+                new MailProvider.Batch("cursor-2", List.of(recovered)),
+                new MailProvider.Batch("cursor-2", List.of(recovered)));
 
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
 
+        // A body that could not be parsed stays visible but has no durable link yet, so it is retried.
         long mail = jdbc.queryForObject(
-                "SELECT mail_id FROM mail_provider_message WHERE account_id=? AND remote_key='broken-uid'",
-                Long.class, account);
+                "SELECT mail_id FROM mailbox_item WHERE account_id=? AND folder='INBOX'", Long.class, account);
         assertThat(jdbc.queryForObject("SELECT subject FROM mail_message WHERE id=?", String.class, mail))
                 .isEqualTo("(正文过大或邮件格式无法读取)");
         assertThat(jdbc.queryForObject("SELECT sender_email FROM mail_message WHERE id=?", String.class, mail))
                 .isEqualTo("(未知发件人)");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=? AND mail_id=?",
-                Integer.class, account, mail)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
+                Integer.class, account)).isZero();
 
         http.perform(get("/api/v1/mails/" + mail).header("Authorization", owner))
                 .andExpect(status().isOk())
@@ -81,25 +97,34 @@ class ProviderFailureWorkflowTest {
 
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=?", Integer.class, account))
-                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT subject FROM mail_message WHERE id=?", String.class, mail))
+                .isEqualTo("Recovered body");
+        assertThat(jdbc.queryForObject("SELECT content_text FROM mail_message WHERE id=?", String.class, mail))
+                .contains("Recovered body.");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
                 Integer.class, account)).isEqualTo(1);
+
+        http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=?", Integer.class, account))
+                .isEqualTo(1);
     }
 
     @Test
-    void missingBodyStreamAlsoKeepsTheMessageVisible() throws Exception {
+    void transientBodyFailureKeepsTheMessageVisibleAndRetryable() throws Exception {
         String owner = login("teacher@smartmail.local");
         long account = bindQq(owner, "second@qq.com");
 
         var unreadable = new MailProvider.Change("unreadable-uid", null, "INBOX", false, false,
-                Instant.now(), null, false);
+                Instant.now(), null, false, true);
         when(imap.sync(any(), any())).thenReturn(new MailProvider.Batch("cursor-2", List.of(unreadable)));
 
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=?",
                 Integer.class, account)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
+                Integer.class, account)).isZero();
     }
 
     private long bindQq(String owner) throws Exception {

@@ -61,6 +61,8 @@ smartmail:
   provider:
     connect-timeout-ms: ${SMARTMAIL_PROVIDER_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${SMARTMAIL_PROVIDER_READ_TIMEOUT_MS:10000}
+    allowed-hosts: ${SMARTMAIL_PROVIDER_ALLOWED_HOSTS:}
+    allow-private-networks: ${SMARTMAIL_PROVIDER_ALLOW_PRIVATE_NETWORKS:false}
   security:
     encryption-secret: ${SMARTMAIL_ENCRYPTION_SECRET:${smartmail.auth.token-secret}}
   storage:

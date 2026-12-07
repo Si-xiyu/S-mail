@@ -13,16 +13,20 @@ import java.util.Properties;
 class JakartaImapSmtpConnectionFactory implements ImapSmtpConnectionFactory {
     private final int connectTimeoutMs;
     private final int readTimeoutMs;
+    private final ProviderHostPolicy hostPolicy;
 
     JakartaImapSmtpConnectionFactory(
             @Value("${smartmail.provider.connect-timeout-ms:5000}") int connectTimeoutMs,
-            @Value("${smartmail.provider.read-timeout-ms:10000}") int readTimeoutMs) {
+            @Value("${smartmail.provider.read-timeout-ms:10000}") int readTimeoutMs,
+            ProviderHostPolicy hostPolicy) {
         this.connectTimeoutMs = Math.max(1000, connectTimeoutMs);
         this.readTimeoutMs = Math.max(1000, readTimeoutMs);
+        this.hostPolicy = hostPolicy;
     }
 
     @Override
     public Store connectImap(ImapSmtpSettings settings, String email, String secret) throws MessagingException {
+        hostPolicy.check(settings);
         String protocol = isSsl(settings.imapSecurity()) ? "imaps" : "imap";
         Store store = Session.getInstance(imapProperties(settings)).getStore(protocol);
         store.connect(settings.imapHost(), settings.imapPort(), email, secret);
@@ -31,6 +35,7 @@ class JakartaImapSmtpConnectionFactory implements ImapSmtpConnectionFactory {
 
     @Override
     public Transport connectSmtp(ImapSmtpSettings settings, String email, String secret) throws MessagingException {
+        hostPolicy.check(settings);
         String protocol = isSsl(settings.smtpSecurity()) ? "smtps" : "smtp";
         Transport transport = Session.getInstance(smtpProperties(settings)).getTransport(protocol);
         transport.connect(settings.smtpHost(), settings.smtpPort(), email, secret);

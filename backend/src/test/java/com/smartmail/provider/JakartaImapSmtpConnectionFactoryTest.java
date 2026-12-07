@@ -7,7 +7,7 @@ import java.util.Properties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class JakartaImapSmtpConnectionFactoryTest {
-    private final JakartaImapSmtpConnectionFactory factory = new JakartaImapSmtpConnectionFactory(5000, 10000);
+    private final JakartaImapSmtpConnectionFactory factory = new JakartaImapSmtpConnectionFactory(5000, 10000, new ProviderHostPolicy("", false));
 
     @Test
     void sslSettingsUseImplicitTlsProtocols() {

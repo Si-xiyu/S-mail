@@ -34,6 +34,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AccountProviderApiTest {
     private static final ImapSmtpSettings SETTINGS = new ImapSmtpSettings(
             "CUSTOM", "imap.example.net", 143, "STARTTLS", "smtp.example.net", 587, "STARTTLS");
+    private static final ImapSmtpSettings SETTINGS_V2 = new ImapSmtpSettings(
+            "CUSTOM", "imap.other.example", 993, "SSL", "smtp.other.example", 465, "SSL");
+    private static final byte[] VALID_MIME = """
+            From: sender@example.net
+            To: switch@example.net
+            Subject: Same remote key
+            Message-ID: <same@example.net>
+            MIME-Version: 1.0
+            Content-Type: text/plain; charset=UTF-8
+
+            Body.
+            """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
@@ -84,10 +96,14 @@ class AccountProviderApiTest {
 
         http.perform(get("/api/v1/mail-accounts").header("Authorization", owner))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].provider").value("CUSTOM"))
-                .andExpect(jsonPath("$.data[0].imapHost").value("imap.example.net"))
-                .andExpect(jsonPath("$.data[0].smtpSecurity").value("STARTTLS"))
-                .andExpect(jsonPath("$.data[0].credential").doesNotExist());
+                .andExpect(jsonPath("$.data[?(@.email=='me@example.net')].provider")
+                        .value(org.hamcrest.Matchers.hasItem("CUSTOM")))
+                .andExpect(jsonPath("$.data[?(@.email=='me@example.net')].imapHost")
+                        .value(org.hamcrest.Matchers.hasItem("imap.example.net")))
+                .andExpect(jsonPath("$.data[?(@.email=='me@example.net')].smtpSecurity")
+                        .value(org.hamcrest.Matchers.hasItem("STARTTLS")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("app-password"))));
 
         when(imap.sync(any(), any())).thenReturn(new MailProvider.Batch("INBOX=next", List.of()));
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
@@ -137,10 +153,59 @@ class AccountProviderApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"provider\":\"QQ\",\"email\":\"qq@qq.com\",\"secret\":\"auth-code\"}"))
                 .andExpect(status().isOk());
-        http.perform(get("/api/v1/mail-accounts").header("Authorization", owner))
-                .andExpect(jsonPath("$.data[0].provider").value("QQ"))
-                .andExpect(jsonPath("$.data[0].preset").value("QQ"))
-                .andExpect(jsonPath("$.data[0].imapHost").value("imap.qq.com"));
+        assertThat(jdbc.queryForObject("SELECT provider FROM mail_account WHERE email='qq@qq.com'", String.class))
+                .isEqualTo("QQ");
+        assertThat(jdbc.queryForObject("SELECT preset FROM mail_account WHERE email='qq@qq.com'", String.class))
+                .isEqualTo("QQ");
+        assertThat(jdbc.queryForObject("SELECT imap_host FROM mail_account WHERE email='qq@qq.com'", String.class))
+                .isEqualTo("imap.qq.com");
+    }
+
+    @Test
+    void switchingTheUpstreamServerDoesNotReuseTheOldUidNamespace() throws Exception {
+        String owner = login("alice@smartmail.local");
+        when(imap.resolve(any())).thenReturn(SETTINGS, SETTINGS_V2);
+        when(imap.test(any(), any(), any())).thenReturn(new ProviderConnectionTest(
+                true, true, "IMAP 连接成功", true, "SMTP 连接成功",
+                "CUSTOM", "imap.example.net", 143, "STARTTLS", "smtp.example.net", 587, "STARTTLS", List.of()));
+        var first = customCredentials("switch@example.net", "old-secret");
+        var bind = http.perform(post("/api/v1/mail-accounts").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(first)))
+                .andExpect(status().isOk()).andReturn();
+        long account = json.readTree(bind.getResponse().getContentAsString()).path("data").path("id").asLong();
+
+        var change = new MailProvider.Change("INBOX/old-server:1", "thread", "INBOX", false, false,
+                java.time.Instant.now(), VALID_MIME, false);
+        when(imap.sync(any(), any())).thenReturn(new MailProvider.Batch("old-cursor", List.of(change)));
+        http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
+        long oldMail = jdbc.queryForObject(
+                "SELECT mail_id FROM mail_provider_message WHERE account_id=? AND remote_key=?",
+                Long.class, account, "INBOX/old-server:1");
+
+        // The same provider/email now points at a different server.
+        var second = new AccountCredentials("CUSTOM", "switch@example.net", "new-secret", null,
+                "imap.other.example", 993, "SSL", "smtp.other.example", 465, "SSL");
+        http.perform(post("/api/v1/mail-accounts").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(second)))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT imap_host FROM mail_account WHERE id=?", String.class, account))
+                .isEqualTo("imap.other.example");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
+                Integer.class, account)).isZero();
+        assertThat(jdbc.queryForObject("SELECT deleted_flag FROM mailbox_item WHERE account_id=? AND mail_id=?",
+                Boolean.class, account, oldMail)).isTrue();
+
+        http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
+        long newMail = jdbc.queryForObject(
+                "SELECT mail_id FROM mail_provider_message WHERE account_id=? AND remote_key=?",
+                Long.class, account, "INBOX/old-server:1");
+        assertThat(newMail).isNotEqualTo(oldMail);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_message WHERE id IN (?, ?)",
+                Integer.class, oldMail, newMail)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=? AND deleted_flag=FALSE",
+                Integer.class, account)).isEqualTo(1);
     }
 
     @Test

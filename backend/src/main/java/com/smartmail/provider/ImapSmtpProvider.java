@@ -11,6 +11,7 @@ import jakarta.mail.Transport;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.MimeMessage;
 import org.eclipse.angus.mail.imap.IMAPFolder;
+import org.eclipse.angus.mail.smtp.SMTPTransport;
 import org.eclipse.angus.mail.imap.IMAPMessage;
 import org.springframework.stereotype.Component;
 
@@ -66,13 +67,23 @@ class ImapSmtpProvider implements MailProvider {
 
         boolean smtpOk = false;
         String smtpMessage;
-        try (Transport transport = connections.connectSmtp(settings, email, secret)) {
-            smtpOk = transport.isConnected();
-            smtpMessage = smtpOk ? "SMTP 连接成功" : "SMTP 未建立连接";
+        Transport transport = null;
+        try {
+            transport = connections.connectSmtp(settings, email, secret);
+            boolean authRequired = !"PROJECT".equals(settings.preset());
+            if (authRequired && transport instanceof SMTPTransport smtp && !smtp.supportsExtension("AUTH")) {
+                // Connecting to an inbound-only SMTP endpoint does not prove the credentials can submit mail.
+                smtpMessage = "SMTP 服务器未提供 AUTH 认证，无法验证发信授权码";
+            } else {
+                smtpOk = transport.isConnected();
+                smtpMessage = smtpOk ? "SMTP 连接成功" : "SMTP 未建立连接";
+            }
         } catch (AuthenticationFailedException ex) {
             smtpMessage = "SMTP 认证失败，请检查邮箱地址与授权码";
         } catch (Exception ex) {
             smtpMessage = "SMTP 连接失败: " + safeMessage(ex);
+        } finally {
+            closeQuietly(transport);
         }
 
         return new ProviderConnectionTest(imapOk && smtpOk, imapOk, imapMessage, smtpOk, smtpMessage,
@@ -132,16 +143,23 @@ class ImapSmtpProvider implements MailProvider {
             var profile = profile();
             folder.fetch(selected, profile);
             for (Message msg : selected) {
+                long uid;
                 try {
-                    long uid = uids.getUID(msg);
-                    if (uid <= last) continue;
-                    String key = prefix + uid;
-                    changes.add(change(key, group, msg, !known.contains(key)));
-                    if (!resume && floor == 0) floor = uid;
-                    last = uid;
-                } catch (Exception ignored) {
-                    // A message without a stable UID cannot be keyed; continue with the rest of the batch.
+                    uid = uids.getUID(msg);
+                } catch (Exception ex) {
+                    // Stop advancing the forward cursor so this UID is retried on the next sync.
+                    break;
                 }
+                if (uid <= last) continue;
+                String key = prefix + uid;
+                try {
+                    changes.add(change(key, group, msg, !known.contains(key)));
+                } catch (Exception ex) {
+                    // Envelope/flag failures still produce a retryable placeholder entry.
+                    changes.add(placeholder(key, group));
+                }
+                if (!resume && floor == 0) floor = uid;
+                last = uid;
             }
 
             if (resume && floor > 1) floor = backfill(uids, folder, group, prefix, floor, known, profile, changes);
@@ -193,7 +211,7 @@ class ImapSmtpProvider implements MailProvider {
                 .sorted(java.util.Comparator.comparingInt(Message::getMessageNumber).reversed())
                 .limit(10).toArray(Message[]::new);
         folder.fetch(recent, profile);
-        long next = lower;
+        long next = recent.length == 10 ? floor : lower;
         for (Message msg : recent) {
             try {
                 long uid = uids.getUID(msg);
@@ -202,36 +220,36 @@ class ImapSmtpProvider implements MailProvider {
                 changes.add(change(key, group, msg, !known.contains(key)));
                 next = Math.min(next, uid);
             } catch (Exception ignored) {
-                // Continue backfilling the remaining messages; the lower bound still advances.
+                // Continue backfilling the remaining messages.
             }
         }
         return next;
     }
 
-    private Change change(String key, String group, Message msg, boolean fetchBody) {
-        try {
-            if (msg.isSet(Flags.Flag.DELETED)) return removed(key);
-            var received = msg.getReceivedDate();
-            byte[] raw = null;
-            if (fetchBody) {
-                try {
-                    if (msg.getSize() <= MAX_BODY_BYTES) {
-                        try (var input = ((IMAPMessage) msg).getMimeStream()) {
-                            raw = input.readNBytes(MAX_BODY_BYTES + 1);
-                            if (raw.length > MAX_BODY_BYTES) raw = null;
-                        }
+    private Change change(String key, String group, Message msg, boolean fetchBody) throws Exception {
+        if (msg.isSet(Flags.Flag.DELETED)) return removed(key);
+        var received = msg.getReceivedDate();
+        byte[] raw = null;
+        boolean retryBody = false;
+        if (fetchBody) {
+            try {
+                if (msg.getSize() <= MAX_BODY_BYTES) {
+                    try (var input = ((IMAPMessage) msg).getMimeStream()) {
+                        raw = input.readNBytes(MAX_BODY_BYTES + 1);
+                        if (raw.length > MAX_BODY_BYTES) raw = null;
                     }
-                } catch (Exception ignored) {
-                    // Keep a visible item even when the body stream cannot be read.
-                    raw = null;
                 }
+            } catch (Exception ignored) {
+                // A transient body failure is retried on the next sync instead of being treated as complete.
+                retryBody = true;
             }
-            return new Change(key, null, group, msg.isSet(Flags.Flag.SEEN), msg.isSet(Flags.Flag.FLAGGED),
-                    received == null ? Instant.now() : received.toInstant(), raw, false);
-        } catch (Exception ignored) {
-            // Envelope/flag failures must not drop the mail; cache a placeholder that can be retried later.
-            return new Change(key, null, group, false, false, Instant.now(), null, false);
         }
+        return new Change(key, null, group, msg.isSet(Flags.Flag.SEEN), msg.isSet(Flags.Flag.FLAGGED),
+                received == null ? Instant.now() : received.toInstant(), raw, false, retryBody);
+    }
+
+    private Change placeholder(String key, String group) {
+        return new Change(key, null, group, false, false, Instant.now(), null, false, true);
     }
 
     private static boolean isExpunged(Message msg) {
@@ -344,9 +362,22 @@ class ImapSmtpProvider implements MailProvider {
 
     public Submission send(Account account, MimeMessage message, String threadKey) throws Exception {
         ImapSmtpSettings settings = settings(account);
-        try (Transport transport = connections.connectSmtp(settings, account.email(), account.secret())) {
+        Transport transport = connections.connectSmtp(settings, account.email(), account.secret());
+        try {
             transport.sendMessage(message, message.getAllRecipients());
             return new Submission(null, null);
+        } finally {
+            // A failed QUIT after the server accepted the message must not turn a success into an unknown result.
+            closeQuietly(transport);
+        }
+    }
+
+    private static void closeQuietly(Transport transport) {
+        if (transport == null) return;
+        try {
+            transport.close();
+        } catch (Exception ignored) {
+            // Teardown errors are reported by the caller only when the operation itself failed.
         }
     }
 

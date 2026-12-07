@@ -46,6 +46,11 @@ class AccountRepository {
                 }, user);
     }
 
+    java.util.Optional<MailProvider.Account> find(long user, String provider, String email) {
+        return accounts("WHERE user_id = ? AND provider = ? AND email = ?", user, provider, email)
+                .stream().findFirst();
+    }
+
     MailProvider.Account require(long user, long id, boolean lock) {
         return accounts("WHERE id = ? AND user_id = ?" + (lock ? " FOR UPDATE" : ""), id, user)
                 .stream().findFirst().orElseThrow(() -> new BusinessException(404, "邮箱账号不存在"));
