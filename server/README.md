@@ -196,18 +196,20 @@ cd server
 mvn test
 ```
 
-当前 22 个测试：
+当前 29 个测试：
 
 | 测试类 | 覆盖 |
 | --- | --- |
-| `MailboxLifecycleTest` | 创建、重复冲突、令牌拒绝、错误确认地址、删除、删除幂等、同地址重建、旧 ID 410、框架参数/方法/路径 4xx |
-| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复、多收件人并发删除 451、DATA 354 后删除收件人的原子回滚、DATA 未完整终止不落盘 |
+| `MailboxLifecycleTest` | 创建、重复冲突、令牌拒绝、错误确认地址、删除、删除幂等、DELETING 重试、同地址重建、旧 ID 410、框架参数/方法/路径 4xx、非法 localPart 查询 |
+| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复、多收件人并发删除 451、DATA 354 后删除收件人的原子回滚、DATA 未完整终止不落盘、无 Message-ID 去重、命名 text 附件、附件超限 552 |
 | `SmtpTlsTest` | STARTTLS 握手后投递 |
 | `OutboundSubmissionTest` | 提交/送达状态分离、Relay 回环、附件、Bcc、中文、幂等、删除后 submission 410、部分送达 `PARTIAL`、长主题校验 |
 | `OutboundRetryTest` | 第一个收件人 4xx、第二个收件人成功时不饿死后者，逐收件人重试/终止 |
+| `OutboundRawFailureTest` | raw 文件缺失时按收件人重试耗尽进入 FAILED；lease 过期旧 Worker 不能覆盖新结果 |
+| `SmtpLimitTest` | 超过邮件大小上限返回 552 且不落盘 |
 | `OutboundFailureTest` | 202 已接收但 Relay 不可达时最终 FAILED |
 
-最近一次本机结果：`tests=22 failures=0 errors=0 skipped=0`。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
+最近一次本机结果：`tests=29 failures=0 errors=0 skipped=0`。手工启动（H2 新库、`smail.test`）还验证了创建 → SMTP 投递 → 列表读取 → 原文含 `Received`/`Return-Path` → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 同地址重建新 ID → 旧 ID `GET 410` → 旧 ID 删除重试 `alreadyDeleted=true` 且新邮箱仍 `200`；非法地址查询 `400`、chunked `413`。
 
 ## 7. 上线检查
 

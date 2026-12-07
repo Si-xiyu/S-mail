@@ -18,7 +18,7 @@
 
 多账号统一收件箱的阶段记录中，Spring Boot 测试 45 项、前端测试 12 项、Agent 测试 45 项，且前端生产构建通过。回环 GreenMail 联调覆盖 SMTPS 提交、IMAPS 接收、中文正文与附件、重复同步去重、账号和附件隔离、远端已读更新。Gmail 接入有本地合约测试。以上是已有阶段记录，真实 Gmail OAuth、QQ 授权、公网双向收发和 MySQL 真机迁移仍需单独留证。
 
-原生邮箱 Server 本轮记录：`server/` 的 22 个测试全部通过（`tests=22 failures=0 errors=0 skipped=0`）。测试覆盖创建、重复冲突、错误地址确认、删除幂等、删除中断恢复、claim 残留恢复、孤儿 claim 自愈、同地址重建、旧内部 ID `410`、入站 SMTP 投递、未知/删除后 `RCPT TO` `550 5.1.1 User unknown`、附件下载、Message-ID 去重、STARTTLS、Relay 回环送达、Bcc 不泄漏、UTF-8、部分送达 `PARTIAL`、多收件人并发删除 `451`、DATA 终止校验和投递失败状态。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
+原生邮箱 Server 本轮记录：`server/` 的 29 个测试全部通过（`tests=29 failures=0 errors=0 skipped=0`）。测试覆盖创建、重复冲突、错误地址确认、删除幂等、删除中断恢复、claim 残留恢复、孤儿 claim 自愈、同地址重建、旧内部 ID `410`、入站 SMTP 投递、未知/删除后 `RCPT TO` `550 5.1.1 User unknown`、附件下载、Message-ID 去重、STARTTLS、Relay 回环送达、Bcc 不泄漏、UTF-8、部分送达 `PARTIAL`、多收件人并发删除 `451`、DATA 终止校验和投递失败状态。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
 
 ## 真实联调记录
 
@@ -103,3 +103,30 @@
   - 增加 `lease_token` 防止过期 Worker 覆盖；终态清理出站 raw；入站附件超限 552；`Received`/`Return-Path`；MIME 深度与字段级容错；孤儿清理改为 `SMARTMAIL_NATIVE_CLEANUP_ORPHANS` 显式开关；附件 mailbox 索引与 MySQL JSON 列类型补齐。
 - **复测证据**：`cd server && mvn test` → `tests=22 failures=0 errors=0 skipped=0`。手工启动（H2 新库、`smail.test`、HTTP 18090、SMTP 12525）验证：创建 → SMTP 投递 → 列表读取 → 原文含 `Received`/`Return-Path` → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 同地址重建新 ID → 旧 ID `GET 410` → 旧 ID 删除重试 `alreadyDeleted=true` 且新邮箱仍 `200`；长主题 `400`、缺参 `400`、未知路径 `404`、chunked `413`。
 - **仍未覆盖**：真实 Gmail/QQ 双向投递、真实域名/DNS/TLS/PTR、MySQL 真机、公网 25 端口；P2-7 的资源上限仍是“有界线程池 + 单连接超时”，未做流式落盘/按 IP 限流；MIME 已在字段级容错并限制深度，但单个损坏 part 仍可能跳过其兄弟 part；Core 旧 Key/旧审批失效仍属联合验收项。
+### 第 2 轮 · 2026-12-07（最终交付前）
+
+- **覆盖提交**：`f872e8d..3a17df1`（首轮修复 + 第二轮修复），并在完整 `dev/main..3a17df1` 上回归。
+- **执行方式**：DSH `subagent` 工具启动 `codex-reviewer-2`，保持 provider `openai`、model `gpt-6.2-sol`、`-s read-only`。
+- **Codex 结果**：Codex 进程退出码 **1**，`/tmp/codex-review-round2.txt` 0 字节；stderr 为 `responses_websocket failed to connect`、`failed to refresh available models` 和 `You’ve hit your usage limit ... try again at Dec 8th, 2026 2:21 AM`。**没有 Codex 报告**，未伪称成功；以下为 reviewer 人工只读核对与实测。
+- **审查发现**：1 个 P1、11 个 P2；无 P0。
+  - F1（P1，新增回归）：raw 文件读取 `IOException` 时 pending 收件人 attempts 不增长，submission 可永久 `QUEUED`。
+  - F2：lease_token 只保护 submission 行，过期 Worker 仍可覆盖 recipient 状态。
+  - F3：无 Message-ID 时 raw 含随机 `Received` UUID，去重失效。
+  - F4：envelope 头把大小推过上限时返回 451 而非 552。
+  - F5：旧 MySQL 库 `TEXT→LONGTEXT` 与新列/索引缺升级脚本。
+  - F6：`attachments:[null]` 返回 500。
+  - F7：按地址查询非法 localPart 返回 404 而非 400。
+  - F8：chunked/552/lease/终端 raw/无 Message-ID 等缺自动化或归档证据。
+  - F9：入站仍全量内存缓冲，未流式落盘/按 IP 限流。
+  - F10：并发 DELETE 可能返回 `alreadyDeleted=false`。
+  - F11：终态 raw 清理有崩溃窗口。
+  - F12：`text/plain; name=` 无 disposition 被并入正文。
+- **修复提交**：`3a17df1`。
+  - raw 读取失败时递增所有 pending 收件人 attempts，按 `max-attempts` 进入 FAILED。
+  - recipient 更新加入 `lease_token` 条件；新增 lease 过期旧 Worker 不得覆盖的测试。
+  - 去重键使用添加 `Received` 前的原始消息字节；新增无 Message-ID 重投测试。
+  - 入站 envelope 头导致超限映射 552；新增大小 552、附件数 552、chunked 413 测试。
+  - 新增 `02_native_mail_upgrade.sql`（lease_token、attempts、LONGTEXT、附件索引）；README 列出升级命令。
+  - null 附件、非法 localPart 查询、并发 DELETE alreadyDeleted、终端 raw 启动清理、命名 text 附件分类修复。
+- **复测证据**：`cd server && mvn test` → `tests=29 failures=0 errors=0 skipped=0`。新增测试：`OutboundRawFailureTest`（raw 缺失终态、lease 过期保护）、`SmtpLimitTest`（552）、`SmtpInboundTest`（无 Message-ID、命名 text 附件、附件 552）、`MailboxLifecycleTest`（DELETING 重试、非法 localPart）、`OutboundSubmissionTest`（chunked 413、null 附件）。手工启动最终版本再次验证：创建 → SMTP 投递 → 原文含 `Received`/`Return-Path` → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 同地址重建 → 旧 ID `410` → 旧 ID 删除重试 `alreadyDeleted=true` 且新邮箱 `200`；非法地址查询 `400`、chunked `413`。
+- **仍未覆盖**：F9 资源上限仍为“有界线程池 + 单连接超时”，未流式落盘/按 IP 限流；F8 的 lease 并发压测、真实进程崩溃恢复仍以单元/顺序测试为主；MySQL 真机迁移未执行；真实 Gmail/QQ/公网 DNS/25 端口/Core 旧 Key 与审批失效仍属外测/联合验收。
