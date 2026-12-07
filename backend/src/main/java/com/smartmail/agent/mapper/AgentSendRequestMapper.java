@@ -96,7 +96,8 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
             SET status = #{status}, result_json = #{resultJson}, error_message = #{errorMessage},
                 submitted_at = #{submittedAt}, completed_at = #{now}, updated_at = #{now},
                 version = version + 1
-            WHERE request_id = #{requestId} AND user_id = #{userId} AND status = 'SUBMITTING'
+            WHERE request_id = #{requestId} AND user_id = #{userId}
+              AND status = 'SUBMITTING' AND version = #{expectedVersion}
             """)
     int completeSubmission(@Param("requestId") String requestId,
                            @Param("userId") long userId,
@@ -104,6 +105,7 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
                            @Param("resultJson") String resultJson,
                            @Param("errorMessage") String errorMessage,
                            @Param("submittedAt") LocalDateTime submittedAt,
+                           @Param("expectedVersion") long expectedVersion,
                            @Param("now") LocalDateTime now);
 
     @Update("""

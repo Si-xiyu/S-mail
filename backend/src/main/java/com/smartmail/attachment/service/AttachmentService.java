@@ -154,12 +154,13 @@ public class AttachmentService {
      * 防止用户在批准前删除、替换或把附件绑定到其他邮件。
      */
     public boolean verifyPendingForUser(long pendingId, long userId, String expectedName,
-                                        long expectedSize, String expectedSha256) {
+                                        long expectedSize, String expectedSha256, String expectedMimeType) {
         PendingAttachment pending = pendingMapper.findOwnedPending(pendingId, userId);
         if (pending == null
                 || !Objects.equals(pending.getOriginalName(), expectedName)
                 || !Objects.equals(pending.getFileSize(), expectedSize)
-                || !Objects.equals(pending.getSha256(), expectedSha256)) {
+                || !Objects.equals(pending.getSha256(), expectedSha256)
+                || !Objects.equals(pending.getMimeType(), expectedMimeType)) {
             return false;
         }
         Path path = Path.of(pending.getStoragePath());

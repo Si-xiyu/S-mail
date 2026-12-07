@@ -111,7 +111,15 @@ public class AgentSendService {
             AgentSendRequest existing = hasText(request.clientRequestId())
                     ? requests.findByKeyAndClientRequestId(principal.keyId(), request.clientRequestId().trim())
                     : null;
-            if (existing != null && payloadHash.equals(existing.getPayloadHash())) {
+            if (existing != null) {
+                if (!payloadHash.equals(existing.getPayloadHash())) {
+                    throw new BusinessException(409, "clientRequestId 已用于不同的发信内容");
+                }
+                if (principal.sendPolicy() == SendPolicy.DIRECT
+                        && (ApprovalStatus.APPROVED.equals(existing.getStatus())
+                        || ApprovalStatus.FAILED.equals(existing.getStatus()))) {
+                    return executeDirect(principal, existing);
+                }
                 return responseFor(existing, "并发请求已存在，返回当前状态");
             }
             throw ex;
@@ -139,8 +147,9 @@ public class AgentSendService {
             AgentSendRequest current = requests.findByRequestIdAndUser(row.getRequestId(), row.getUserId());
             return responseFor(current, "请求已被其他执行者处理，返回当前状态");
         }
-        AgentOutgoingMessage message = outgoing(row, attachmentRows.listByRequestId(row.getRequestId()));
-        AgentSubmission result = submitAndRecord(principal, row, message);
+        AgentSendRequest claimedRow = requests.findByRequestIdAndUser(row.getRequestId(), row.getUserId());
+        AgentOutgoingMessage message = outgoing(claimedRow, attachmentRows.listByRequestId(row.getRequestId()));
+        AgentSubmission result = submitAndRecord(principal, claimedRow, message);
         return new AgentSendAcceptResponse(row.getRequestId(), result.status(), principal.sendPolicy().name(),
                 row.getMailboxEmail(), result, directMessage(result));
     }
@@ -178,8 +187,11 @@ public class AgentSendService {
             resultJson = null;
         }
         LocalDateTime submittedAt = ApprovalStatus.SUBMITTED.equals(result.status()) ? now : null;
-        requests.completeSubmission(row.getRequestId(), row.getUserId(), result.status(), resultJson,
-                result.error(), submittedAt, now);
+        int updated = requests.completeSubmission(row.getRequestId(), row.getUserId(), result.status(), resultJson,
+                result.error(), submittedAt, row.getVersion() == null ? 0L : row.getVersion(), now);
+        if (updated == 0) {
+            return AgentSubmission.unknown("提交结果未能写入本地记录，请检查发件箱确认是否已发送");
+        }
         return result;
     }
 
@@ -193,7 +205,7 @@ public class AgentSendService {
             if (snapshot.getPendingAttachmentId() == null
                     || !attachmentService.verifyPendingForUser(snapshot.getPendingAttachmentId(), row.getUserId(),
                     snapshot.getOriginalName(), snapshot.getFileSize() == null ? 0 : snapshot.getFileSize(),
-                    snapshot.getSha256())) {
+                    snapshot.getSha256(), snapshot.getMimeType())) {
                 return "审批附件已被移除或修改，邮件未提交";
             }
         }
