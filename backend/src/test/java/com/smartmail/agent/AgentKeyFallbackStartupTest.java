@@ -28,7 +28,7 @@ class AgentKeyFallbackStartupTest {
     void startsWithoutAuthorizerAndDeniesAgentKeys() throws Exception {
         http.perform(get("/actuator/health"))
                 .andExpect(status().isOk());
-        http.perform(get("/api/v1/agent/key").header("X-SMail-Key", "smk_unknown"))
+        http.perform(get("/api/v1/agent/key/validate").header("X-SMail-Key", "smk_unknown"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(401));
     }

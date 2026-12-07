@@ -257,6 +257,7 @@ CREATE TABLE IF NOT EXISTS agent_api_key (
     revoked_at TIMESTAMP NULL,
     revoked_reason VARCHAR(255),
     INDEX idx_agent_key_mailbox (user_id, mailbox_type, mailbox_id, status),
+    INDEX idx_agent_key_mailbox_id (mailbox_type, mailbox_id, status),
     INDEX idx_agent_key_status (status),
     CONSTRAINT fk_agent_key_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

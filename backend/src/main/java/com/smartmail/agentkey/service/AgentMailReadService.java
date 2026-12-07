@@ -1,6 +1,7 @@
 package com.smartmail.agentkey.service;
 
 import com.smartmail.agentkey.dto.AgentKeyResponse;
+import com.smartmail.attachment.dto.AttachmentResponse;
 import com.smartmail.attachment.service.AttachmentService;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.response.PageResponse;
@@ -15,6 +16,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -77,8 +79,40 @@ public class AgentMailReadService {
     public MailItemDetailResponse detail(AgentKeyContext key, MailboxRef target, Long itemId,
                                          HttpServletRequest request) {
         String resource = "mailbox:" + target.resource() + "/item:" + itemId;
-        return execute(key, target, "READ_DETAIL", resource, request,
-                () -> workspaceService.getMailItemDetail(itemId, target.id()));
+        return execute(key, target, "READ_DETAIL", resource, request, () -> {
+            MailItemDetailResponse detail = workspaceService.getMailItemDetail(itemId, target.id());
+            List<AttachmentResponse> attachments = detail.attachments() == null
+                    ? List.of()
+                    : detail.attachments().stream()
+                            .map(a -> new AttachmentResponse(
+                                    a.id(),
+                                    a.fileName(),
+                                    a.mimeType(),
+                                    a.fileSize(),
+                                    "/api/v1/agent-api/mailboxes/" + target.type() + "/" + target.id()
+                                            + "/attachments/" + a.id()))
+                            .toList();
+            return new MailItemDetailResponse(
+                    detail.itemId(),
+                    detail.mailId(),
+                    detail.folder(),
+                    detail.senderEmail(),
+                    detail.recipients(),
+                    detail.subject(),
+                    detail.contentText(),
+                    detail.contentHtml(),
+                    detail.read(),
+                    detail.starred(),
+                    detail.priority(),
+                    detail.analysis(),
+                    attachments,
+                    detail.agent(),
+                    detail.sentAt(),
+                    detail.accountId(),
+                    detail.accountEmail(),
+                    detail.replyTo()
+            );
+        });
     }
 
     public Resource attachment(AgentKeyContext key, MailboxRef target, Long attachmentId,

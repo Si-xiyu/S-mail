@@ -6,8 +6,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -29,7 +27,6 @@ public class AgentAccessAuditService {
         this.mapper = mapper;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(Long keyId,
                        Long userId,
                        String mailboxType,

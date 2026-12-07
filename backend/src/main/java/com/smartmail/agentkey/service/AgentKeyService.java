@@ -73,6 +73,7 @@ public class AgentKeyService implements AgentKeyVerifier {
 
     @Transactional
     public void revoke(Long userId, MailboxRef mailbox, Long keyId, String reason) {
+        requireOwnedMailbox(userId, mailbox);
         AgentApiKey key = keyMapper.selectById(keyId);
         if (key == null
                 || !userId.equals(key.getUserId())
@@ -80,7 +81,16 @@ public class AgentKeyService implements AgentKeyVerifier {
                 || !mailbox.id().equals(key.getMailboxId())) {
             throw new BusinessException(404, "Key 不存在或不属于该邮箱");
         }
-        revokeEntity(key, reason == null || reason.isBlank() ? "owner revoked" : reason.trim());
+        // Conditional update preserves a concurrent revokeAll reason/timestamp and
+        // makes repeated revokes idempotent.
+        keyMapper.revokeOne(
+                key.getId(),
+                userId,
+                mailbox.type(),
+                mailbox.id(),
+                LocalDateTime.now(),
+                reason == null || reason.isBlank() ? "owner revoked" : reason.trim()
+        );
     }
 
     @Transactional
@@ -155,10 +165,23 @@ public class AgentKeyService implements AgentKeyVerifier {
         if (rawKey == null || rawKey.isBlank()) {
             return null;
         }
-        return rawKey.substring(0, Math.min(PREFIX_LENGTH, rawKey.length()));
+        // Never echo a short/malformed candidate in full into audit or logs.
+        if (!rawKey.startsWith(RAW_PREFIX) || rawKey.length() < PREFIX_LENGTH) {
+            return "invalid";
+        }
+        return rawKey.substring(0, PREFIX_LENGTH);
     }
 
     public AgentKeyResponse describe(AgentKeyContext context) {
+        return describe(context, context.active());
+    }
+
+    /**
+     * Approval-facing view. Invalid verification states must not advertise derived
+     * send/read capabilities even when the stored permission columns are permissive.
+     */
+    public AgentKeyResponse describe(AgentKeyContext context, boolean valid) {
+        boolean allowed = valid && context.active();
         return new AgentKeyResponse(
                 context.keyId(),
                 context.keyPrefix(),
@@ -170,10 +193,10 @@ public class AgentKeyService implements AgentKeyVerifier {
                         context.mailboxProvider()
                 ),
                 new AgentKeyPermissionsView(
-                        context.readAllowed(),
+                        allowed && context.readAllowed(),
                         context.sendPolicy().name(),
-                        context.canSendDirectly(),
-                        context.requiresApproval()
+                        allowed && context.canSendDirectly(),
+                        allowed && context.requiresApproval()
                 ),
                 context.status(),
                 context.createdAt(),
@@ -181,16 +204,6 @@ public class AgentKeyService implements AgentKeyVerifier {
                 context.revokedAt(),
                 context.revokedReason()
         );
-    }
-
-    private void revokeEntity(AgentApiKey key, String reason) {
-        if (!"ACTIVE".equals(key.getStatus())) {
-            return;
-        }
-        key.setStatus("REVOKED");
-        key.setRevokedAt(LocalDateTime.now());
-        key.setRevokedReason(reason);
-        keyMapper.updateById(key);
     }
 
     private MailboxIdentity requireOwnedMailbox(Long userId, MailboxRef mailbox) {

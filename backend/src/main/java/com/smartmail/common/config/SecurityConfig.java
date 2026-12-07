@@ -3,6 +3,7 @@ package com.smartmail.common.config;
 import com.smartmail.agentkey.security.AgentKeyAuthFilter;
 import com.smartmail.common.security.AuthTokenFilter;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -29,6 +30,20 @@ public class SecurityConfig {
             http.addFilterAfter(keyFilter, AuthTokenFilter.class);
         }
         return http.build();
+    }
+
+    /**
+     * The filter is used explicitly in the security chain. Disable the servlet-container
+     * auto-registration so its ordering has a single, explicit source.
+     */
+    @Bean
+    FilterRegistrationBean<AgentKeyAuthFilter> agentKeyAuthFilterRegistration(
+            ObjectProvider<AgentKeyAuthFilter> keyFilter) {
+        AgentKeyAuthFilter filter = keyFilter.getIfAvailable();
+        FilterRegistrationBean<AgentKeyAuthFilter> registration = filter == null
+                ? new FilterRegistrationBean<>() : new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
     }
 
     @Bean

@@ -20,7 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 /**
- * Authenticates external Agent calls under /api/v1/agent with a mailbox-scoped Key.
+ * Authenticates external Agent calls under /api/v1/agent-api with a mailbox-scoped Key.
  * Accepts X-SMail-Key or Authorization: Bearer smk_... . Invalid and revoked Keys are
  * audited and rejected before any mailbox data is read.
  */
@@ -28,7 +28,7 @@ import java.io.IOException;
 @ConditionalOnProperty(name = "smartmail.agentkey.filter.enabled", havingValue = "true", matchIfMissing = true)
 public class AgentKeyAuthFilter extends OncePerRequestFilter {
 
-    private static final String AGENT_PATH_PREFIX = "/api/v1/agent";
+    private static final String AGENT_PATH_PREFIX = "/api/v1/agent-api";
     private static final String KEY_PREFIX = "smk_";
 
     private final AgentKeyService keyService;
@@ -45,13 +45,13 @@ public class AgentKeyAuthFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
-        String path = request.getRequestURI();
-        if (path == null || !(path.equals(AGENT_PATH_PREFIX) || path.startsWith(AGENT_PATH_PREFIX + "/"))) {
-            return true;
+        // Use the decoded servlet path so encoded variants cannot skip authentication.
+        String path = request.getServletPath();
+        if (path == null || path.isBlank()) {
+            path = request.getRequestURI();
         }
-        // A04 的审批管理由工作台登录态操作，不使用 Agent Key；只对其余 /agent/** 做 Key 校验。
-        return path.equals(AGENT_PATH_PREFIX + "/approvals")
-                || path.startsWith(AGENT_PATH_PREFIX + "/approvals/");
+        return path == null || !(path.equals(AGENT_PATH_PREFIX) || path.startsWith(AGENT_PATH_PREFIX + "/"));
+
     }
 
     @Override

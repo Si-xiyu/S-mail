@@ -39,6 +39,24 @@ public interface AgentApiKeyMapper extends BaseMapper<AgentApiKey> {
             SET status = 'REVOKED',
                 revoked_at = #{revokedAt},
                 revoked_reason = #{reason}
+            WHERE id = #{id}
+              AND user_id = #{userId}
+              AND mailbox_type = #{mailboxType}
+              AND mailbox_id = #{mailboxId}
+              AND status = 'ACTIVE'
+            """)
+    int revokeOne(@Param("id") Long id,
+                  @Param("userId") Long userId,
+                  @Param("mailboxType") String mailboxType,
+                  @Param("mailboxId") Long mailboxId,
+                  @Param("revokedAt") LocalDateTime revokedAt,
+                  @Param("reason") String reason);
+
+    @Update("""
+            UPDATE agent_api_key
+            SET status = 'REVOKED',
+                revoked_at = #{revokedAt},
+                revoked_reason = #{reason}
             WHERE mailbox_type = #{mailboxType}
               AND mailbox_id = #{mailboxId}
               AND status = 'ACTIVE'

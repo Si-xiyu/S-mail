@@ -310,9 +310,12 @@ public class MailService {
             if (current.getParentMailId() == null) {
                 break;
             }
-            // Stop at the mailbox boundary instead of following a parent that belongs
-            // to another mailbox, so a scoped path never leaks a sibling message.
-            current = visibleMessageOrNull(current.getParentMailId(), userId, accountId);
+            // A scoped path stops at the mailbox boundary instead of following a
+            // parent in another mailbox. Unscoped workspace reads keep the old strict
+            // visibility check.
+            current = accountId == null
+                    ? requireVisibleMessage(current.getParentMailId(), userId)
+                    : visibleMessageOrNull(current.getParentMailId(), userId, accountId);
         }
 
         Collections.reverse(path);

@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -36,7 +38,7 @@ public class InternalToolController {
 
     @GetMapping("/mails/{mailId}")
     public ApiResponse<InternalMailResponse> getMail(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @PathVariable Long mailId,
             @RequestParam Long userId
     ) {
@@ -46,7 +48,7 @@ public class InternalToolController {
 
     @GetMapping("/mail-items/{itemId}/context")
     public ApiResponse<InternalMailResponse> getMailContext(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @PathVariable Long itemId,
             @RequestParam Long userId
     ) {
@@ -56,7 +58,7 @@ public class InternalToolController {
 
     @GetMapping("/mail-search")
     public ApiResponse<List<InternalMailSearchResponse>> search(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @RequestParam Long userId,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String folder,
@@ -72,7 +74,7 @@ public class InternalToolController {
 
     @PostMapping("/mails/{mailId}/priority")
     public ApiResponse<Void> setPriority(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @PathVariable Long mailId,
             @Valid @RequestBody SetPriorityRequest request
     ) {
@@ -83,7 +85,7 @@ public class InternalToolController {
 
     @PostMapping("/ai-results")
     public ApiResponse<Void> saveAiResult(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @Valid @RequestBody SaveAiResultRequest request
     ) {
         verify(token);
@@ -93,7 +95,7 @@ public class InternalToolController {
 
     @PostMapping("/analysis-results")
     public ApiResponse<Void> saveAnalysisResult(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @Valid @RequestBody SaveAiResultRequest request
     ) {
         verify(token);
@@ -103,7 +105,7 @@ public class InternalToolController {
 
     @PostMapping("/mail-actions")
     public ApiResponse<Void> mailAction(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @Valid @RequestBody InternalMailActionRequest request
     ) {
         verify(token);
@@ -113,7 +115,7 @@ public class InternalToolController {
 
     @PostMapping("/mail-actions/execute")
     public ApiResponse<Void> executeMailAction(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @Valid @RequestBody InternalMailActionRequest request
     ) {
         verify(token);
@@ -122,7 +124,10 @@ public class InternalToolController {
     }
 
     private void verify(String token) {
-        if (!internalToken.equals(token)) {
+        if (internalToken == null || internalToken.isBlank() || token == null || token.isBlank()
+                || !MessageDigest.isEqual(
+                internalToken.getBytes(StandardCharsets.UTF_8),
+                token.getBytes(StandardCharsets.UTF_8))) {
             throw new BusinessException(403, "无效 internal token");
         }
     }
