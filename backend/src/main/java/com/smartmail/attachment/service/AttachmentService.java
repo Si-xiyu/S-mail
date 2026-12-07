@@ -16,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
@@ -54,14 +55,7 @@ public class AttachmentService {
         if (file.getSize() > storageConfig.getMaxFileSizeBytes()) {
             throw new BusinessException(400, "附件大小超过限制");
         }
-        String rawName = file.getOriginalFilename();
-        if (rawName == null || rawName.isBlank()) {
-            throw new BusinessException(400, "文件名不能为空");
-        }
-        String originalName = Path.of(rawName.replace('\\', '/')).getFileName().toString();
-        if (originalName.isBlank()) {
-            throw new BusinessException(400, "文件名不能为空");
-        }
+        String originalName = safeFileName(file.getOriginalFilename());
 
         String ext = "";
         int dot = originalName.lastIndexOf('.');
@@ -116,10 +110,7 @@ public class AttachmentService {
         if (rawName == null || rawName.isBlank()) {
             throw new BusinessException(400, "文件名不能为空");
         }
-        String originalName = Path.of(rawName.replace('\\', '/')).getFileName().toString();
-        if (originalName.isBlank()) {
-            throw new BusinessException(400, "文件名不能为空");
-        }
+        String originalName = safeFileName(rawName);
         String ext = "";
         int dot = originalName.lastIndexOf('.');
         if (dot >= 0) {
@@ -299,6 +290,21 @@ public class AttachmentService {
             ));
         }
         return result;
+    }
+
+    private String safeFileName(String rawName) {
+        if (rawName == null || rawName.isBlank()) {
+            throw new BusinessException(400, "文件名不能为空");
+        }
+        try {
+            Path fileName = Path.of(rawName.replace('\\', '/')).getFileName();
+            if (fileName == null || fileName.toString().isBlank()) {
+                throw new BusinessException(400, "文件名不能为空");
+            }
+            return fileName.toString();
+        } catch (InvalidPathException ex) {
+            throw new BusinessException(400, "文件名无效");
+        }
     }
 
     private String computeSha256(Path filePath) {

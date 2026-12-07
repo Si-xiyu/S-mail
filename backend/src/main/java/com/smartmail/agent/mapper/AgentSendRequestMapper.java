@@ -29,10 +29,11 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
 
     @Select("""
             SELECT * FROM agent_send_request
-            WHERE key_id = #{keyId} AND client_request_id = #{clientRequestId}
+            WHERE key_id = #{keyId} AND user_id = #{userId} AND client_request_id = #{clientRequestId}
             LIMIT 1
             """)
     AgentSendRequest findByKeyAndClientRequestId(@Param("keyId") String keyId,
+                                                 @Param("userId") long userId,
                                                  @Param("clientRequestId") String clientRequestId);
 
     @Select("""
@@ -80,7 +81,8 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
     @Update("""
             UPDATE agent_send_request
             SET status = 'SUBMITTING', submitting_at = #{now}, updated_at = #{now},
-                attempts = attempts + 1, version = version + 1, error_message = NULL
+                attempts = attempts + 1, version = version + 1,
+                error_message = NULL, result_json = NULL, submitted_at = NULL, completed_at = NULL
             WHERE request_id = #{requestId} AND user_id = #{userId}
               AND status = #{expectedStatus} AND version = #{expectedVersion}
             """)
@@ -122,7 +124,7 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
     @Update("""
             UPDATE agent_send_request
             SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
-                updated_at = #{now}, version = version + 1
+                completed_at = #{now}, updated_at = #{now}, version = version + 1
             WHERE request_id = #{requestId} AND user_id = #{userId}
               AND status IN ('PENDING', 'APPROVED')
             """)
@@ -149,7 +151,7 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
     @Update("""
             UPDATE agent_send_request
             SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
-                updated_at = #{now}, version = version + 1
+                completed_at = #{now}, updated_at = #{now}, version = version + 1
             WHERE request_id = #{requestId} AND user_id = #{userId}
               AND status IN ('FAILED', 'UNKNOWN')
             """)
@@ -172,7 +174,7 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
     @Update("""
             UPDATE agent_send_request
             SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
-                updated_at = #{now}, version = version + 1
+                completed_at = #{now}, updated_at = #{now}, version = version + 1
             WHERE user_id = #{userId} AND mailbox_id = #{mailboxId}
               AND status IN ('PENDING', 'APPROVED')
             """)
@@ -192,7 +194,7 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
     @Update("""
             UPDATE agent_send_request
             SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
-                updated_at = #{now}, version = version + 1
+                completed_at = #{now}, updated_at = #{now}, version = version + 1
             WHERE key_id = #{keyId} AND status IN ('PENDING', 'APPROVED')
             """)
     int cancelByKey(@Param("keyId") String keyId,

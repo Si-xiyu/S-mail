@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS agent_send_request (
     submitted_at TIMESTAMP NULL,
     completed_at TIMESTAMP NULL
 );
-CREATE UNIQUE INDEX uq_agent_send_request_client ON agent_send_request(key_id, client_request_id);
+CREATE UNIQUE INDEX uq_agent_send_request_client ON agent_send_request(user_id, key_id, client_request_id);
 CREATE INDEX idx_agent_send_request_user_status ON agent_send_request(user_id, status, created_at);
 CREATE INDEX idx_agent_send_request_mailbox ON agent_send_request(user_id, mailbox_id, status);
 

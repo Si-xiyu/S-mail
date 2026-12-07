@@ -74,6 +74,14 @@ public class AgentApprovalController {
                 request != null && request.confirmed()));
     }
 
+    @PostMapping("/{requestId}/cancel")
+    public ApiResponse<AgentApprovalDetail> cancel(
+            @PathVariable String requestId,
+            @Valid @RequestBody(required = false) RejectApprovalRequest request) {
+        return ApiResponse.ok(approvals.cancel(UserContext.requireUserId(), requestId,
+                request == null ? null : request.reason()));
+    }
+
     /** 邮箱删除/停用时取消该邮箱下所有 PENDING / APPROVED 审批。 */
     @PostMapping("/cancel-by-mailbox")
     public ApiResponse<Map<String, Integer>> cancelByMailbox(@Valid @RequestBody CancelByMailboxRequest request) {
@@ -86,8 +94,14 @@ public class AgentApprovalController {
                                                        @PathVariable Long attachmentId) {
         AgentApprovalService.AttachmentDownload download = approvals.downloadAttachment(
                 UserContext.requireUserId(), requestId, attachmentId);
+        MediaType mediaType;
+        try {
+            mediaType = MediaType.parseMediaType(download.mimeType());
+        } catch (RuntimeException ex) {
+            mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        }
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(download.mimeType()))
+                .contentType(mediaType)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(download.filename(), StandardCharsets.UTF_8).build().toString())
                 .body(download.resource());

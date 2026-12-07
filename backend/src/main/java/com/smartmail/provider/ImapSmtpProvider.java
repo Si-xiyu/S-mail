@@ -245,7 +245,13 @@ class ImapSmtpProvider implements MailProvider {
     }
 
     public Submission send(Account account, MimeMessage message, String threadKey) throws Exception {
-        var transport = session("smtps").getTransport("smtps");
+        jakarta.mail.Transport transport;
+        try {
+            transport = session("smtps").getTransport("smtps");
+        } catch (Exception ex) {
+            throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                    "SMTP 传输初始化失败，邮件未提交", ex);
+        }
         try {
             try {
                 transport.connect(smtp(account), smtpPort(account), account.email(), account.secret());

@@ -74,11 +74,13 @@ public class ConnectedAgentMailboxGateway implements AgentMailboxGateway {
             return AgentSubmission.unknown(reason + "，请先检查发件箱再决定是否重试");
         } catch (BusinessException ex) {
             String reason = ex.getMessage() == null ? "邮件提交失败" : ex.getMessage();
-            // 兼容尚未改为类型化异常的 Provider 路径。
-            if (reason.contains("结果未知")) {
-                return AgentSubmission.unknown("邮件已发起提交但结果未知，请先检查发件箱再决定是否重试");
+            // 只有明确属于参数/账号/附件预检的普通业务异常才能判定为未提交；
+            // 来源不明的异常一律按结果未知处理，避免自动重试造成重复投递。
+            if (reason.contains("已断开") || reason.contains("不存在") || reason.contains("无权")
+                    || reason.contains("无效") || reason.contains("参数")) {
+                return AgentSubmission.failed(reason);
             }
-            return AgentSubmission.failed(reason);
+            return AgentSubmission.unknown("邮件提交结果未知，请先检查发件箱再决定是否重试");
         } catch (RuntimeException ex) {
             return AgentSubmission.unknown("邮件已发起提交但结果未知，请先检查发件箱再决定是否重试");
         }

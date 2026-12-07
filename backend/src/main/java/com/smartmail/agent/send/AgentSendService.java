@@ -12,12 +12,15 @@ import com.smartmail.agent.key.AgentKeyService;
 import com.smartmail.agent.key.SendPolicy;
 import com.smartmail.agent.mapper.AgentSendAttachmentMapper;
 import com.smartmail.agent.mapper.AgentSendRequestMapper;
+import com.smartmail.attachment.config.AttachmentStorageConfig;
 import com.smartmail.attachment.entity.PendingAttachment;
 import com.smartmail.attachment.service.AttachmentService;
 import com.smartmail.common.exception.BusinessException;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -48,10 +51,18 @@ public class AgentSendService {
     private final AttachmentService attachmentService;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
+    private final AttachmentStorageConfig storage;
+    private final long submittingTimeoutSeconds;
+    private final long maxAttachmentTotalBytes;
 
     public AgentSendService(AgentKeyService keys, AgentMailboxGateway gateway,
                             AgentSendRequestMapper requests, AgentSendAttachmentMapper attachmentRows,
-                            AttachmentService attachmentService, ObjectMapper json, TransactionTemplate tx) {
+                            AttachmentService attachmentService, ObjectMapper json, TransactionTemplate tx,
+                            AttachmentStorageConfig storage,
+                            @Value("${smartmail.agent-approval.submitting-timeout-seconds:600}")
+                            long submittingTimeoutSeconds,
+                            @Value("${smartmail.agent-approval.max-attachment-total-bytes:20971520}")
+                            long maxAttachmentTotalBytes) {
         this.keys = keys;
         this.gateway = gateway;
         this.requests = requests;
@@ -59,6 +70,9 @@ public class AgentSendService {
         this.attachmentService = attachmentService;
         this.json = json;
         this.tx = tx;
+        this.storage = storage;
+        this.submittingTimeoutSeconds = submittingTimeoutSeconds;
+        this.maxAttachmentTotalBytes = maxAttachmentTotalBytes;
     }
 
     public AgentSendAcceptResponse send(String rawKey, AgentSendMailRequest request) {
@@ -77,7 +91,7 @@ public class AgentSendService {
 
         if (hasText(request.clientRequestId())) {
             AgentSendRequest existing = requests.findByKeyAndClientRequestId(
-                    principal.keyId(), request.clientRequestId().trim());
+                    principal.keyId(), principal.userId(), request.clientRequestId().trim());
             if (existing != null) {
                 if (!payloadHash.equals(existing.getPayloadHash())) {
                     throw new BusinessException(409, "clientRequestId 已用于不同的发信内容");
@@ -109,7 +123,7 @@ public class AgentSendService {
                 attachmentService.discardPendingForUser(pending.getId(), principal.userId());
             }
             AgentSendRequest existing = hasText(request.clientRequestId())
-                    ? requests.findByKeyAndClientRequestId(principal.keyId(), request.clientRequestId().trim())
+                    ? requests.findByKeyAndClientRequestId(principal.keyId(), principal.userId(), request.clientRequestId().trim())
                     : null;
             if (existing != null) {
                 if (!payloadHash.equals(existing.getPayloadHash())) {
@@ -137,10 +151,80 @@ public class AgentSendService {
         return executeDirect(principal, row);
     }
 
+    /** Agent 查询自己发起的直发/审批请求状态。 */
+    public AgentSendAcceptResponse status(String rawKey, String requestId) {
+        AgentKeyPrincipal principal = keys.authenticate(rawKey);
+        AgentSendRequest row = requireOwnedByKey(principal, requestId);
+        return responseFor(row, "当前请求状态");
+    }
+
+    /**
+     * Agent 侧直发失败恢复。只有 DIRECT 请求可用；审批请求必须由工作台处理。
+     * UNKNOWN 必须显式确认，避免 Agent 在不确定是否已投递时自动重发。
+     */
+    public AgentSendAcceptResponse retry(String rawKey, String requestId, boolean confirmResubmit) {
+        AgentKeyPrincipal principal = keys.authenticate(rawKey);
+        if (principal.sendPolicy() == SendPolicy.FORBIDDEN) {
+            throw new BusinessException(403, "该 Agent Key 禁止发信");
+        }
+        AgentSendRequest row = requireOwnedByKey(principal, requestId);
+        if (!SendPolicy.DIRECT.name().equals(row.getSendPolicy())) {
+            throw new BusinessException(409, "审批请求请在工作台批准或重试");
+        }
+        if (principal.sendPolicy() != SendPolicy.DIRECT) {
+            throw new BusinessException(409, "该 Key 当前不是直发规则，请在发放审批后处理");
+        }
+        if (ApprovalStatus.SUBMITTED.equals(row.getStatus())) {
+            return responseFor(row, "邮件已提交，无需重试");
+        }
+        if (ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
+            if (!recoverStaleSubmitting(row)) {
+                throw new BusinessException(409, "邮件正在提交中，请稍后查询状态");
+            }
+            row = requireOwnedByKey(principal, requestId);
+            if (ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
+                throw new BusinessException(409, "邮件正在提交中，请稍后查询状态");
+            }
+        }
+        if (ApprovalStatus.UNKNOWN.equals(row.getStatus()) && !confirmResubmit) {
+            throw new BusinessException(409, "上次提交结果未知，确认检查发件箱且不再重复投递后再重试");
+        }
+        if (!ApprovalStatus.APPROVED.equals(row.getStatus())
+                && !ApprovalStatus.FAILED.equals(row.getStatus())
+                && !ApprovalStatus.UNKNOWN.equals(row.getStatus())) {
+            throw new BusinessException(409, "当前状态不允许重试");
+        }
+        return executeDirect(principal, row);
+    }
+
+    private AgentSendRequest requireOwnedByKey(AgentKeyPrincipal principal, String requestId) {
+        AgentSendRequest row = requests.findByRequestIdAndUser(requestId, principal.userId());
+        if (row == null || !principal.keyId().equals(row.getKeyId())) {
+            throw new BusinessException(404, "发信请求不存在");
+        }
+        return row;
+    }
+
+    private boolean recoverStaleSubmitting(AgentSendRequest row) {
+        if (row.getSubmittingAt() == null || submittingTimeoutSeconds <= 0) {
+            return false;
+        }
+        LocalDateTime cutoff = LocalDateTime.now().minusSeconds(submittingTimeoutSeconds);
+        if (!row.getSubmittingAt().isBefore(cutoff)) {
+            return false;
+        }
+        return requests.markStaleSubmittingUnknown(row.getRequestId(), row.getUserId(),
+                "提交过程超时，结果未知，请检查发件箱后再决定是否重试",
+                cutoff, LocalDateTime.now()) > 0;
+    }
+
     private AgentSendAcceptResponse executeDirect(AgentKeyPrincipal principal, AgentSendRequest row) {
         LocalDateTime now = LocalDateTime.now();
-        String expected = ApprovalStatus.FAILED.equals(row.getStatus())
-                ? ApprovalStatus.FAILED : ApprovalStatus.APPROVED;
+        String expected = switch (row.getStatus()) {
+            case ApprovalStatus.FAILED -> ApprovalStatus.FAILED;
+            case ApprovalStatus.UNKNOWN -> ApprovalStatus.UNKNOWN;
+            default -> ApprovalStatus.APPROVED;
+        };
         long version = row.getVersion() == null ? 0L : row.getVersion();
         int claimed = requests.claimForSubmission(row.getRequestId(), row.getUserId(), expected, version, now);
         if (claimed == 0) {
@@ -267,18 +351,25 @@ public class AgentSendService {
             throw new BusinessException(404, "发信请求不存在");
         }
         AgentSubmission result = null;
-        if (hasText(existing.getResultJson())) {
+        if (hasText(existing.getResultJson()) && isResultStatus(existing.getStatus())) {
             try {
                 result = json.readValue(existing.getResultJson(), AgentSubmission.class);
             } catch (Exception ignored) {
                 result = AgentSubmission.statusOnly(existing.getStatus(), existing.getErrorMessage());
             }
         } else if (!ApprovalStatus.PENDING.equals(existing.getStatus())
-                && !ApprovalStatus.APPROVED.equals(existing.getStatus())) {
+                && !ApprovalStatus.APPROVED.equals(existing.getStatus())
+                && !ApprovalStatus.SUBMITTING.equals(existing.getStatus())) {
             result = AgentSubmission.statusOnly(existing.getStatus(), existing.getErrorMessage());
         }
         return new AgentSendAcceptResponse(existing.getRequestId(), existing.getStatus(), existing.getSendPolicy(),
                 existing.getMailboxEmail(), result, message);
+    }
+
+    private boolean isResultStatus(String status) {
+        return ApprovalStatus.SUBMITTED.equals(status) || ApprovalStatus.FAILED.equals(status)
+                || ApprovalStatus.UNKNOWN.equals(status) || ApprovalStatus.REJECTED.equals(status)
+                || ApprovalStatus.CANCELLED.equals(status);
     }
 
     private String directMessage(AgentSubmission result) {
@@ -342,10 +433,20 @@ public class AgentSendService {
         if (attachments == null || attachments.isEmpty()) {
             return List.of();
         }
+        long totalEncoded = 0;
+        long maxEncoded = Math.max(1, maxAttachmentTotalBytes) * 4 / 3 + 16;
+        long maxSingleEncoded = storage.getMaxFileSizeBytes() * 4 / 3 + 16;
         List<DecodedAttachment> decoded = new ArrayList<>();
         for (AgentSendMailRequest.Attachment attachment : attachments) {
             byte[] content;
             String base64 = attachment.contentBase64() == null ? "" : attachment.contentBase64().trim();
+            if (base64.length() > maxSingleEncoded) {
+                throw new BusinessException(400, "单个附件大小超过限制");
+            }
+            totalEncoded += base64.length();
+            if (totalEncoded > maxEncoded) {
+                throw new BusinessException(400, "附件总大小超过限制");
+            }
             try {
                 content = Base64.getDecoder().decode(base64);
             } catch (IllegalArgumentException ex) {
@@ -358,9 +459,20 @@ public class AgentSendService {
             if (content.length == 0) {
                 throw new BusinessException(400, "附件不能为空");
             }
-            decoded.add(new DecodedAttachment(attachment.name(), attachment.mimeType(), content));
+            decoded.add(new DecodedAttachment(attachment.name(), normalizeMimeType(attachment.mimeType()), content));
         }
         return decoded;
+    }
+
+    private String normalizeMimeType(String value) {
+        if (value == null || value.isBlank()) {
+            return "application/octet-stream";
+        }
+        try {
+            return MediaType.parseMediaType(value.trim()).toString();
+        } catch (RuntimeException ex) {
+            throw new BusinessException(400, "附件 MIME 类型无效");
+        }
     }
 
     private String payloadHash(Normalized normalized, List<DecodedAttachment> attachments, AgentKeyPrincipal principal) {
@@ -368,7 +480,6 @@ public class AgentSendService {
         canonical.put("keyId", principal.keyId());
         canonical.put("mailboxKind", principal.mailboxKind().name());
         canonical.put("mailboxId", principal.mailboxId());
-        canonical.put("sendPolicy", principal.sendPolicy().name());
         canonical.put("to", normalized.to());
         canonical.put("cc", normalized.cc());
         canonical.put("bcc", normalized.bcc());

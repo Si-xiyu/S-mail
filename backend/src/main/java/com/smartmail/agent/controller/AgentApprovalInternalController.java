@@ -59,7 +59,11 @@ public class AgentApprovalInternalController {
     }
 
     private void verify(String token) {
-        if (token == null || !MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
+        if (internalToken == null || internalToken.isBlank()) {
+            throw new BusinessException(403, "内部令牌未配置");
+        }
+        if (token == null || token.isBlank()
+                || !MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
                 internalToken.getBytes(StandardCharsets.UTF_8))) {
             throw new BusinessException(403, "内部令牌无效");
         }

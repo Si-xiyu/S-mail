@@ -196,6 +196,38 @@ public class AgentApprovalService {
     }
 
     /**
+     * 用户主动关闭一条审批。PENDING/APPROVED 以及 FAILED/UNKNOWN 都可取消；
+     * SUBMITTING 只有在超时后才能转为 UNKNOWN 再取消，已提交请求不可取消。
+     */
+    public AgentApprovalDetail cancel(long userId, String requestId, String reason) {
+        AgentSendRequest row = requireOwned(userId, requestId);
+        if (ApprovalStatus.CANCELLED.equals(row.getStatus())) {
+            return detail(row);
+        }
+        if (ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
+            if (!recoverStaleSubmitting(row)) {
+                throw new BusinessException(409, "请求正在提交中，不能取消");
+            }
+            row = requireOwned(userId, requestId);
+        }
+        String stored = hasText(reason) ? reason.trim() : "用户取消";
+        LocalDateTime now = LocalDateTime.now();
+        int changed = switch (row.getStatus()) {
+            case ApprovalStatus.PENDING, ApprovalStatus.APPROVED ->
+                    requests.cancelIfUnexecuted(requestId, userId, stored, now);
+            case ApprovalStatus.FAILED, ApprovalStatus.UNKNOWN ->
+                    requests.cancelIfRetryable(requestId, userId, stored, now);
+            default -> 0;
+        };
+        if (changed == 0) {
+            throw new BusinessException(409, "当前状态不能取消");
+        }
+        AgentSendRequest cancelled = requireOwned(userId, requestId);
+        discardAttachments(cancelled);
+        return detail(cancelled);
+    }
+
+    /**
      * 删除邮箱或撤销 Key 时取消未执行审批（PENDING / APPROVED），返回实际取消数量。
      * SUBMITTING 及更晚状态不会被误取消。
      */
@@ -378,7 +410,7 @@ public class AgentApprovalService {
     }
 
     private AgentSubmission result(AgentSendRequest row) {
-        if (hasText(row.getResultJson())) {
+        if (hasText(row.getResultJson()) && isResultStatus(row.getStatus())) {
             try {
                 return json.readValue(row.getResultJson(), AgentSubmission.class);
             } catch (Exception ignored) {
@@ -389,6 +421,12 @@ public class AgentApprovalService {
             return null;
         }
         return AgentSubmission.statusOnly(row.getStatus(), row.getErrorMessage());
+    }
+
+    private boolean isResultStatus(String status) {
+        return ApprovalStatus.SUBMITTED.equals(status) || ApprovalStatus.FAILED.equals(status)
+                || ApprovalStatus.UNKNOWN.equals(status) || ApprovalStatus.REJECTED.equals(status)
+                || ApprovalStatus.CANCELLED.equals(status);
     }
 
     private static boolean hasText(String value) {

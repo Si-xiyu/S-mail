@@ -87,6 +87,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `POST /agent/approvals/{requestId}/approve` | 批准并提交服务端记录 |
 | `POST /agent/approvals/{requestId}/reject` | 拒绝，可传 `reason` |
 | `POST /agent/approvals/{requestId}/retry` | 失败重试，`UNKNOWN` 需传 `confirmResubmit=true` |
+| `POST /agent/approvals/{requestId}/cancel` | 关闭待审批或失败/未知请求，可传 `reason` |
 | `POST /agent/approvals/cancel-by-mailbox` | 按 `mailboxId` 取消未执行审批 |
 | `GET /agent/approvals/{requestId}/attachments/{attachmentId}` | 下载审批附件 |
 

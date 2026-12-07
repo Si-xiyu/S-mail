@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS agent_send_request (
     send_policy VARCHAR(24) NOT NULL,
     client_request_id VARCHAR(128) NULL,
     payload_hash VARCHAR(64) NOT NULL,
-    recipients_json TEXT NOT NULL,
+    recipients_json MEDIUMTEXT NOT NULL,
     subject VARCHAR(255) NOT NULL,
     content_text MEDIUMTEXT NULL,
     content_html MEDIUMTEXT NULL,
@@ -220,7 +220,7 @@ CREATE TABLE IF NOT EXISTS agent_send_request (
     submitting_at TIMESTAMP NULL,
     submitted_at TIMESTAMP NULL,
     completed_at TIMESTAMP NULL,
-    UNIQUE KEY uq_agent_send_request_client (key_id, client_request_id),
+    UNIQUE KEY uq_agent_send_request_client (user_id, key_id, client_request_id),
     INDEX idx_agent_send_request_user_status (user_id, status, created_at),
     INDEX idx_agent_send_request_mailbox (user_id, mailbox_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

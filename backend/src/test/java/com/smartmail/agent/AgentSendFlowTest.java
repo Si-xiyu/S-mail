@@ -2,7 +2,9 @@ package com.smartmail.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartmail.agent.key.AgentKeyAuthorizer;
 import com.smartmail.agent.key.AgentKeyPrincipal;
+import com.smartmail.agent.key.StubAgentKeyAuthorizer;
 import com.smartmail.agent.send.AgentMailboxGateway;
 import com.smartmail.agent.send.AgentSubmission;
 import com.smartmail.mail.dto.MailSendResponse;
@@ -29,6 +31,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -55,7 +58,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "smartmail.agent-keys.stub.keys[2].user-id=1",
         "smartmail.agent-keys.stub.keys[2].mailbox-id=23",
         "smartmail.agent-keys.stub.keys[2].mailbox-email=forbidden@example.net",
-        "smartmail.agent-keys.stub.keys[2].send-policy=FORBIDDEN"
+        "smartmail.agent-keys.stub.keys[2].send-policy=FORBIDDEN",
+        "smartmail.agent-keys.stub.keys[3].raw-key=smk_pair_direct",
+        "smartmail.agent-keys.stub.keys[3].key-id=key_pair_direct",
+        "smartmail.agent-keys.stub.keys[3].user-id=1",
+        "smartmail.agent-keys.stub.keys[3].mailbox-id=31",
+        "smartmail.agent-keys.stub.keys[3].mailbox-email=pair@example.net",
+        "smartmail.agent-keys.stub.keys[3].send-policy=DIRECT",
+        "smartmail.agent-keys.stub.keys[4].raw-key=smk_pair_approval",
+        "smartmail.agent-keys.stub.keys[4].key-id=key_pair_approval",
+        "smartmail.agent-keys.stub.keys[4].user-id=1",
+        "smartmail.agent-keys.stub.keys[4].mailbox-id=31",
+        "smartmail.agent-keys.stub.keys[4].mailbox-email=pair@example.net",
+        "smartmail.agent-keys.stub.keys[4].send-policy=APPROVAL_REQUIRED",
+        "smartmail.agent-approval.max-attachment-total-bytes=10"
 })
 @AutoConfigureMockMvc
 class AgentSendFlowTest {
@@ -63,6 +79,7 @@ class AgentSendFlowTest {
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AgentKeyAuthorizer authorizer;
     @MockBean AgentMailboxGateway gateway;
 
     @BeforeEach
@@ -187,6 +204,86 @@ class AgentSendFlowTest {
         assertThat(retried.path("data").path("requestId").asText()).isEqualTo(requestId);
         assertThat(retried.path("data").path("status").asText()).isEqualTo("SUBMITTED");
         verify(gateway, org.mockito.Mockito.times(2)).submit(any(AgentKeyPrincipal.class), anyString(), any());
+    }
+
+    @Test
+    void agentCanQueryAndRetryUnknownDirectRequestWithConfirmation() throws Exception {
+        when(gateway.submit(any(AgentKeyPrincipal.class), anyString(), any()))
+                .thenReturn(AgentSubmission.unknown("提交结果未知"))
+                .thenReturn(AgentSubmission.submitted(new MailSendResponse(
+                        99L, "SM-agent-99", List.of(), List.of(), List.of("alice@example.com"))));
+
+        JsonNode first = send("smk_direct", request("direct-unknown", "未知后确认", null));
+        assertThat(first.path("data").path("status").asText()).isEqualTo("UNKNOWN");
+        String requestId = first.path("data").path("requestId").asText();
+
+        http.perform(get("/api/v1/agent/mail/requests/" + requestId).header("X-SMail-Key", "smk_direct"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("UNKNOWN"));
+        http.perform(post("/api/v1/agent/mail/requests/" + requestId + "/retry")
+                        .header("X-SMail-Key", "smk_direct").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmResubmit\":false}"))
+                .andExpect(status().isConflict());
+        http.perform(post("/api/v1/agent/mail/requests/" + requestId + "/retry")
+                        .header("X-SMail-Key", "smk_direct").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmResubmit\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUBMITTED"));
+        verify(gateway, org.mockito.Mockito.times(2))
+                .submit(any(AgentKeyPrincipal.class), anyString(), any());
+    }
+
+    @Test
+    void agentRequestStatusIsScopedToItsKey() throws Exception {
+        JsonNode approval = send("smk_approval", request("scope-1", "范围", null));
+        String requestId = approval.path("data").path("requestId").asText();
+        http.perform(get("/api/v1/agent/mail/requests/" + requestId).header("X-SMail-Key", "smk_direct"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rejectsNullAttachmentAndInvalidFileName() throws Exception {
+        var nullAttachment = request("null-attachment", "空附件", null);
+        nullAttachment.put("attachments", java.util.Arrays.asList((Object) null));
+        http.perform(post("/api/v1/agent/mail/send")
+                        .header("X-SMail-Key", "smk_approval")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(nullAttachment)))
+                .andExpect(status().isBadRequest());
+
+        var invalidName = request("invalid-name", "非法文件名", "aGVsbG8=");
+        invalidName.put("attachments", List.of(Map.of(
+                "name", "/", "mimeType", "text/plain", "contentBase64", "aGVsbG8=")));
+        http.perform(post("/api/v1/agent/mail/send")
+                        .header("X-SMail-Key", "smk_approval")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(invalidName)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void twoKeysForSameMailboxKeepIndependentRevocation() throws Exception {
+        send("smk_pair_approval", request("pair-approval-1", "同邮箱审批", null));
+        ((StubAgentKeyAuthorizer) authorizer).revoke("key_pair_approval");
+        JsonNode direct = send("smk_pair_direct", request("pair-direct-1", "同邮箱直发", null));
+        assertThat(direct.path("data").path("status").asText()).isEqualTo("SUBMITTED");
+        assertThat(direct.path("data").path("mailboxEmail").asText()).isEqualTo("PAIR@EXAMPLE.NET");
+    }
+
+    @Test
+    void rejectsAttachmentTotalOverLimit() throws Exception {
+        String encoded = java.util.Base64.getEncoder()
+                .encodeToString("0123456789abcdef0123456789abcdef".getBytes());
+        var request = request("too-big", "附件过大", null);
+        request.put("attachments", List.of(
+                Map.of("name", "a.txt", "mimeType", "text/plain", "contentBase64", encoded),
+                Map.of("name", "b.txt", "mimeType", "text/plain", "contentBase64", encoded)));
+        http.perform(post("/api/v1/agent/mail/send")
+                        .header("X-SMail-Key", "smk_approval")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("附件总大小")));
     }
 
     @Test

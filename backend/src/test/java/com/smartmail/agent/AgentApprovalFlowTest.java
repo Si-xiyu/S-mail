@@ -390,12 +390,18 @@ class AgentApprovalFlowTest {
     @Test
     void conditionalClaimRejectsAReplayedVersionToken() {
         String requestId = createPendingWithoutException("smk_approval", "version-1");
-        jdbc.update("UPDATE agent_send_request SET status='FAILED', version=7, submitting_at=NULL WHERE request_id=?",
-                requestId);
+        jdbc.update("UPDATE agent_send_request SET status='FAILED', version=7, submitting_at=NULL, "
+                        + "completed_at=?, result_json='{\"status\":\"FAILED\"}' WHERE request_id=?",
+                LocalDateTime.now(), requestId);
         LocalDateTime now = LocalDateTime.now();
         assertThat(requestMapper.claimForSubmission(requestId, 1L, "FAILED", 6L, now)).isZero();
         assertThat(requestMapper.claimForSubmission(requestId, 1L, "FAILED", 7L, now)).isEqualTo(1);
         assertThat(requestMapper.claimForSubmission(requestId, 1L, "FAILED", 7L, now)).isZero();
+        Map<String, Object> claimed = jdbc.queryForMap(
+                "SELECT status, result_json, completed_at FROM agent_send_request WHERE request_id=?", requestId);
+        assertThat(claimed.get("status")).isEqualTo("SUBMITTING");
+        assertThat(claimed.get("result_json")).isNull();
+        assertThat(claimed.get("completed_at")).isNull();
     }
 
     @Test
@@ -403,7 +409,7 @@ class AgentApprovalFlowTest {
         String requestId = createPending("smk_approval", "tamper-1", "aGVsbG8=");
         String storagePath = jdbc.queryForObject(
                 "SELECT storage_path FROM agent_send_attachment WHERE request_id=?", String.class, requestId);
-        java.nio.file.Files.writeString(java.nio.file.Path.of(storagePath), "tampered");
+        java.nio.file.Files.writeString(java.nio.file.Path.of(storagePath), "jello");
         String token = login("demo@smartmail.local");
 
         http.perform(post("/api/v1/agent/approvals/" + requestId + "/approve")
@@ -413,6 +419,39 @@ class AgentApprovalFlowTest {
                 .andExpect(jsonPath("$.data.result.error")
                         .value(org.hamcrest.Matchers.containsString("附件")));
         verify(gateway, never()).submit(any(), anyString(), any());
+    }
+
+    @Test
+    void anotherUserCannotDownloadTheApprovalAttachment() throws Exception {
+        String requestId = createPending("smk_approval", "attachment-owner-1", "aGVsbG8=");
+        long attachmentId = jdbc.queryForObject(
+                "SELECT id FROM agent_send_attachment WHERE request_id=?", Long.class, requestId);
+        String other = login("teacher@smartmail.local");
+        http.perform(get("/api/v1/agent/approvals/" + requestId + "/attachments/" + attachmentId)
+                        .header("Authorization", other))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void failedApprovalCanBeClosedAndItsAttachmentCleaned() throws Exception {
+        String requestId = createPending("smk_approval", "close-failed-1", "aGVsbG8=");
+        String storagePath = jdbc.queryForObject(
+                "SELECT storage_path FROM agent_send_attachment WHERE request_id=?", String.class, requestId);
+        String token = login("demo@smartmail.local");
+        when(gateway.submit(any(), anyString(), any())).thenReturn(AgentSubmission.failed("SMTP 拒绝连接"));
+
+        http.perform(post("/api/v1/agent/approvals/" + requestId + "/approve")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"));
+
+        http.perform(post("/api/v1/agent/approvals/" + requestId + "/cancel")
+                        .header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"不再重试\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.data.completedAt").isNotEmpty());
+        assertThat(java.nio.file.Files.exists(java.nio.file.Path.of(storagePath))).isFalse();
     }
 
     @Test
