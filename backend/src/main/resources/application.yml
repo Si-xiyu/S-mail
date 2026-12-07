@@ -54,8 +54,15 @@ smartmail:
     domain: ${SMARTMAIL_PROJECT_MAIL_DOMAIN:}
     imap-host: ${SMARTMAIL_PROJECT_IMAP_HOST:}
     imap-port: ${SMARTMAIL_PROJECT_IMAP_PORT:993}
+    imap-security: ${SMARTMAIL_PROJECT_IMAP_SECURITY:SSL}
     smtp-host: ${SMARTMAIL_PROJECT_SMTP_HOST:}
     smtp-port: ${SMARTMAIL_PROJECT_SMTP_PORT:465}
+    smtp-security: ${SMARTMAIL_PROJECT_SMTP_SECURITY:SSL}
+  provider:
+    connect-timeout-ms: ${SMARTMAIL_PROVIDER_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${SMARTMAIL_PROVIDER_READ_TIMEOUT_MS:10000}
+    allowed-hosts: ${SMARTMAIL_PROVIDER_ALLOWED_HOSTS:}
+    allow-private-networks: ${SMARTMAIL_PROVIDER_ALLOW_PRIVATE_NETWORKS:false}
   security:
     encryption-secret: ${SMARTMAIL_ENCRYPTION_SECRET:${smartmail.auth.token-secret}}
   storage:

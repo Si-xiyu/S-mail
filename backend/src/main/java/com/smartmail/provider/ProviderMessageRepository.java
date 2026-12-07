@@ -59,6 +59,10 @@ class ProviderMessageRepository {
                 remoteKey, threadKey, accountId, localKey);
     }
 
+    void deleteForAccount(long accountId) {
+        jdbc.update("DELETE FROM mail_provider_message WHERE account_id=?", accountId);
+    }
+
     private Optional<Link> find(String condition, long accountId, Object value) {
         if (value == null) return Optional.empty();
         return jdbc.query("SELECT remote_key, mail_id, internet_message_id, thread_key FROM mail_provider_message " +

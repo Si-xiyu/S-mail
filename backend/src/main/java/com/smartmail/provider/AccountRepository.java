@@ -6,12 +6,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 
 @Repository
 class AccountRepository {
-    private static final String COLUMNS = "id, user_id, provider, email, credential, sync_cursor, revision";
+    private static final String COLUMNS = "id, user_id, provider, email, credential, sync_cursor, revision, " +
+            "preset, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security";
     private final JdbcTemplate jdbc;
     private final ApiKeyCryptoService crypto;
 
@@ -22,7 +25,8 @@ class AccountRepository {
 
     List<Map<String, Object>> list(long user) {
         return jdbc.query("SELECT id, provider, email, last_synced_at, sync_error, " +
-                        "(credential IS NOT NULL OR provider = 'NATIVE') AS connected " +
+                        "(credential IS NOT NULL OR provider = 'NATIVE') AS connected, " +
+                        "preset, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security " +
                         "FROM mail_account WHERE user_id = ? ORDER BY id",
                 (rs, row) -> {
                     var item = new java.util.LinkedHashMap<String, Object>();
@@ -32,8 +36,20 @@ class AccountRepository {
                     item.put("lastSyncedAt", rs.getObject("last_synced_at", java.time.LocalDateTime.class));
                     item.put("connected", rs.getBoolean("connected"));
                     item.put("syncError", rs.getString("sync_error"));
+                    item.put("preset", rs.getString("preset"));
+                    item.put("imapHost", rs.getString("imap_host"));
+                    item.put("imapPort", (Integer) rs.getObject("imap_port"));
+                    item.put("imapSecurity", rs.getString("imap_security"));
+                    item.put("smtpHost", rs.getString("smtp_host"));
+                    item.put("smtpPort", (Integer) rs.getObject("smtp_port"));
+                    item.put("smtpSecurity", rs.getString("smtp_security"));
                     return item;
                 }, user);
+    }
+
+    java.util.Optional<MailProvider.Account> find(long user, String provider, String email) {
+        return accounts("WHERE user_id = ? AND provider = ? AND email = ?", user, provider, email)
+                .stream().findFirst();
     }
 
     MailProvider.Account require(long user, long id, boolean lock) {
@@ -50,10 +66,36 @@ class AccountRepository {
 
     @Transactional
     long bind(long user, String provider, String email, String secret) {
+        return bind(user, provider, email, secret, null);
+    }
+
+    @Transactional
+    long bind(long user, String provider, String email, String secret, ImapSmtpSettings settings) {
         String encrypted = crypto.encryptExact(secret);
-        jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential) VALUES(?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE credential = ?, sync_error = NULL, revision = revision + 1",
-                user, provider, email, encrypted, encrypted);
+        // Re-binding an IMAP account may point it at a different server, so its
+        // UID cursor is no longer meaningful. Gmail keeps its history cursor.
+        String resetCursor = settings == null ? "" : "sync_cursor = NULL, ";
+        jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
+                        "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                        "ON DUPLICATE KEY UPDATE credential = ?, preset = ?, imap_host = ?, imap_port = ?, " +
+                        "imap_security = ?, smtp_host = ?, smtp_port = ?, smtp_security = ?, " + resetCursor +
+                        "sync_error = NULL, revision = revision + 1",
+                user, provider, email, encrypted,
+                settings == null ? null : settings.preset(),
+                settings == null ? null : settings.imapHost(),
+                settings == null ? null : settings.imapPort(),
+                settings == null ? null : settings.imapSecurity(),
+                settings == null ? null : settings.smtpHost(),
+                settings == null ? null : settings.smtpPort(),
+                settings == null ? null : settings.smtpSecurity(),
+                encrypted,
+                settings == null ? null : settings.preset(),
+                settings == null ? null : settings.imapHost(),
+                settings == null ? null : settings.imapPort(),
+                settings == null ? null : settings.imapSecurity(),
+                settings == null ? null : settings.smtpHost(),
+                settings == null ? null : settings.smtpPort(),
+                settings == null ? null : settings.smtpSecurity());
         return jdbc.queryForObject("SELECT id FROM mail_account WHERE user_id=? AND provider=? AND email=?",
                 Long.class, user, provider, email);
     }
@@ -82,6 +124,20 @@ class AccountRepository {
         return jdbc.query("SELECT " + COLUMNS + " FROM mail_account " + where,
                 (rs, row) -> new MailProvider.Account(rs.getLong("id"), rs.getLong("user_id"),
                         rs.getString("provider"), rs.getString("email"), crypto.decrypt(rs.getString("credential")),
-                        rs.getString("sync_cursor"), rs.getLong("revision")), args);
+                        rs.getString("sync_cursor"), rs.getLong("revision"), settings(rs)), args);
+    }
+
+    private static ImapSmtpSettings settings(ResultSet rs) throws SQLException {
+        String imapHost = rs.getString("imap_host");
+        String smtpHost = rs.getString("smtp_host");
+        if (imapHost == null || smtpHost == null) return null;
+        return new ImapSmtpSettings(
+                rs.getString("preset"),
+                imapHost,
+                rs.getInt("imap_port"),
+                rs.getString("imap_security"),
+                smtpHost,
+                rs.getInt("smtp_port"),
+                rs.getString("smtp_security"));
     }
 }

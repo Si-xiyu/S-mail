@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS mail_account (
     last_attempt_at TIMESTAMP NULL,
     last_synced_at TIMESTAMP NULL,
     sync_error VARCHAR(255),
+    preset VARCHAR(24),
+    imap_host VARCHAR(255),
+    imap_port INT,
+    imap_security VARCHAR(16),
+    smtp_host VARCHAR(255),
+    smtp_port INT,
+    smtp_security VARCHAR(16),
     UNIQUE (user_id, provider, email),
     FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );

@@ -52,7 +52,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`。当前工作分支只包含 03 与 07；04／05／06 随 A04、A01.3、A03 的稳定提交在集成分支合入后补齐。每个增量脚本只执行一次，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库先备份，再按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`。每个增量脚本只执行一次，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
 ```bash
 cd backend
@@ -73,6 +73,10 @@ java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=m
 | `SMARTMAIL_NATIVE_MAIL_DOMAIN` | 原生邮箱域名，例如 `smail.example` |
 | `SMARTMAIL_NATIVE_CONNECT_TIMEOUT_MS`、`SMARTMAIL_NATIVE_READ_TIMEOUT_MS` | Core→Server HTTP 连接／读取超时 |
 | `SMARTMAIL_NATIVE_MAX_RAW_BYTES` | 直接读取原文的上限，超过时改用详情与附件接口拼装 |
+| `SMARTMAIL_PROVIDER_ALLOWED_HOSTS` | 允许用户连接的非公网邮件服务器主机名，逗号分隔；项目邮箱不受此限制 |
+| `SMARTMAIL_PROVIDER_ALLOW_PRIVATE_NETWORKS` | 开发/受控内网可设为 `true`；生产默认 `false`，阻止回环、私网、链路本地和 CGNAT 目标 |
+| `SMARTMAIL_PROVIDER_CONNECT_TIMEOUT_MS`、`SMARTMAIL_PROVIDER_READ_TIMEOUT_MS` | IMAP/SMTP 连接与读取超时 |
+| `SMARTMAIL_PROJECT_IMAP_SECURITY`、`SMARTMAIL_PROJECT_SMTP_SECURITY` | 项目邮箱 TLS 方式，取 `SSL`、`STARTTLS` 或 `NONE`，默认 `SSL` |
 
 ## 原生邮箱（Core + SMail Server）
 
@@ -137,7 +141,7 @@ curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/1 \
 
 ## 真实邮箱联调
 
-先准备一个可用于授权的 Gmail 测试账号和一个可开通 IMAP/SMTP 的 QQ 测试账号。Google Cloud 项目中启用 Gmail API，设置 OAuth 同意屏幕并加入测试用户，创建 Web OAuth 客户端。回调地址须与应用配置相同，本地联调可先登记回环地址。本地回调可登记为 `http://127.0.0.1:5173/api/v1/mail-accounts/gmail/callback`，并作为 `SMARTMAIL_GMAIL_CALLBACK` 配置到后端，同时设置 `SMARTMAIL_GMAIL_CLIENT_ID` 和 `SMARTMAIL_GMAIL_CLIENT_SECRET`。从与回调相同的地址打开工作台，以便浏览器保留授权会话。QQ 通过邮箱设置开通 IMAP/SMTP 并生成邮箱授权码。凭据只通过本机或服务器的受限配置提供。
+先准备一个可用于授权的 Gmail 测试账号和一个可开通 IMAP/SMTP 的 QQ 测试账号。Google Cloud 项目中启用 Gmail API，设置 OAuth 同意屏幕并加入测试用户，创建 Web OAuth 客户端。回调地址须与应用配置相同，本地联调可先登记回环地址。本地回调可登记为 `http://127.0.0.1:5173/api/v1/mail-accounts/gmail/callback`，并作为 `SMARTMAIL_GMAIL_CALLBACK` 配置到后端，同时设置 `SMARTMAIL_GMAIL_CLIENT_ID` 和 `SMARTMAIL_GMAIL_CLIENT_SECRET`。从与回调相同的地址打开工作台，以便浏览器保留授权会话。QQ 通过邮箱设置开通 IMAP/SMTP 并生成邮箱授权码。通用连接可填写另一套 IMAP/SMTP 服务器的主机、端口和 TLS 方式，先调用连接测试再绑定。QQ 与通用连接会校验 SMTP 是否提供 `AUTH`，项目邮箱按部署配置处理。用户自填主机默认只能访问公网地址；内网邮件服务需要加入 `SMARTMAIL_PROVIDER_ALLOWED_HOSTS`，或在受控开发环境显式开启私网访问。凭据只通过本机或服务器的受限配置提供。
 
 公网阶段准备团队控制的域名与 DNS 管理权限，并选定应用主机及邮件基础设施。应用主机承载 HTTPS 工作台、Spring Boot、Agent、MySQL 和 SMail Server。若自托管邮件服务，先向云商确认公网 IP、入站与出站 TCP 25 以及 PTR，按选定邮件服务配置 MX、SPF、DKIM、DMARC 和 TLS。若采用托管邮箱或出站 Relay，按其账号开通、认证和 DNS 要求配套配置。项目邮箱 Provider 使用 `SMARTMAIL_PROJECT_MAIL_DOMAIN`、`SMARTMAIL_PROJECT_IMAP_HOST`、`SMARTMAIL_PROJECT_IMAP_PORT`、`SMARTMAIL_PROJECT_SMTP_HOST`、`SMARTMAIL_PROJECT_SMTP_PORT`，由运维配置服务地址。当前联调先在真实邮件服务中预开通测试邮箱，再在 SMail 连接。通用 IMAP/SMTP 实现后，另用一套非 QQ 的服务器配置验证。HTTPS 环境设置 `SMARTMAIL_SESSION_COOKIE_SECURE=true`。线上设置独立的 `SMARTMAIL_ENCRYPTION_SECRET`，并与数据库备份分别保管。验收在真实 Gmail、QQ 和项目邮箱之间执行，以收件方实际收到为准。
 

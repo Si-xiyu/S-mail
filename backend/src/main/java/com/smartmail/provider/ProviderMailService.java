@@ -106,16 +106,50 @@ public class ProviderMailService {
         return rows;
     }
 
-    public long connect(String type, String email, String secret) {
+    public long connect(AccountCredentials credentials) {
         long user = UserContext.requireUserId();
-        email = email.trim().toLowerCase(Locale.ROOT);
-        if (!imap.permits(type, email)) throw new BusinessException(400, "当前邮箱地址不适用于所选服务");
-        try {
-            imap.verify(new MailProvider.Account(0, user, type, email, secret, null));
-        } catch (Exception ex) {
-            throw new BusinessException(400, "IMAP 或 SMTP 验证失败，请检查授权码与服务配置");
+        ImapSmtpSettings settings = imap.resolve(credentials);
+        String email = credentials.email().trim().toLowerCase(Locale.ROOT);
+        ProviderConnectionTest test = imap.test(settings, email, credentials.secret());
+        if (!test.ok()) {
+            throw new BusinessException(400, "IMAP 或 SMTP 验证失败，请检查授权码与服务配置（"
+                    + test.imapMessage() + "；" + test.smtpMessage() + "）");
         }
-        return accounts.bind(user, type, email, secret);
+        Long bound = tx.execute(status -> {
+            accounts.find(user, settings.preset(), email).ifPresent(existing -> {
+                if (upstreamChanged(existing, settings)) resetProviderCache(user, existing.id());
+            });
+            return accounts.bind(user, settings.preset(), email, credentials.secret(), settings);
+        });
+        return bound == null ? 0 : bound;
+    }
+
+    private boolean upstreamChanged(MailProvider.Account existing, ImapSmtpSettings next) {
+        ImapSmtpSettings previous;
+        try {
+            previous = existing.settings() != null ? existing.settings() : imap.settings(existing);
+        } catch (RuntimeException ex) {
+            return true;
+        }
+        return !next.equals(previous);
+    }
+
+    private void resetProviderCache(long user, long accountId) {
+        // A different upstream mailbox must not resolve cached UID keys or update the old server's items.
+        links.deleteForAccount(accountId);
+        items.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<MailboxItem>()
+                .eq("user_id", user).eq("account_id", accountId)
+                .set("deleted_flag", true).set("updated_at", LocalDateTime.now()));
+    }
+
+    public long connect(String type, String email, String secret) {
+        return connect(AccountCredentials.legacy(type, email, secret));
+    }
+
+    public ProviderConnectionTest testConnection(AccountCredentials credentials) {
+        UserContext.requireUserId();
+        ImapSmtpSettings settings = imap.resolve(credentials);
+        return imap.test(settings, credentials.email().trim().toLowerCase(Locale.ROOT), credentials.secret());
     }
 
     public void disconnect(long id) {
@@ -190,24 +224,36 @@ public class ProviderMailService {
     }
 
     private int apply(MailProvider.Account account, MailProvider.Change change) {
-        String identity = identity(account.id() + ":" + change.key());
+        String identity = identity(account, change.key());
         var link = links.byKey(account.id(), change.key());
         MailMessage cached = link.isPresent() ? messages.selectById(link.get().mailId())
                 : messages.selectOne(new QueryWrapper<MailMessage>().eq("message_no", identity));
+        LocalDateTime when = change.receivedAt() == null ? LocalDateTime.now()
+                : change.receivedAt().atZone(ZoneId.systemDefault()).toLocalDateTime();
+        MimeContent mime = null;
+        boolean parseFailed = false;
+        if (change.mime() != null) {
+            try { mime = new MimeContent(change.mime()); }
+            catch (Exception ignored) { parseFailed = true; }
+        }
+        boolean retryBody = change.retryBody() || parseFailed;
         if (cached != null) {
             updateItem(account, cached.getId(), change);
-            if (link.isEmpty() && !change.removed()) {
-                links.insert(account.id(), change.key(), cached.getId(), null, change.threadKey());
+            if (link.isEmpty() && !change.removed() && mime != null) {
+                try {
+                    hydrate(account, cached, change, mime, when);
+                } catch (Exception ignored) {
+                    // Keep the placeholder and retry the body on a later sync.
+                    retryBody = true;
+                }
+            }
+            if (link.isEmpty() && !change.removed() && !retryBody) {
+                links.insert(account.id(), change.key(), cached.getId(),
+                        mime == null ? null : mime.messageId(), change.threadKey());
             }
             return 0;
         }
         if (change.removed()) return 0;
-        LocalDateTime when = change.receivedAt().atZone(ZoneId.systemDefault()).toLocalDateTime();
-        MimeContent mime = null;
-        if (change.mime() != null) {
-            try { mime = new MimeContent(change.mime()); }
-            catch (Exception ignored) { /* Keep a visible item for malformed provider messages. */ }
-        }
         String internetId = mime == null ? null : mime.messageId();
         if ("SENT".equals(change.folder()) && internetId != null) {
             var pending = links.localSubmission(account.id(), internetId);
@@ -220,33 +266,22 @@ public class ProviderMailService {
         }
         MailMessage message = new MailMessage();
         message.setMessageNo(identity);
-        message.setSenderId(0L);
-        message.setSenderEmail("(未知发件人)");
-        message.setSubject("(正文过大或邮件格式无法读取)");
-        message.setContentText("");
-        message.setSentAt(when);
         message.setCreatedAt(LocalDateTime.now());
+        if (mime == null) {
+            placeholderMessage(message, when);
+        } else {
+            try {
+                fillMessage(account, message, mime, when, change.threadKey());
+            } catch (Exception ignored) {
+                placeholderMessage(message, when);
+                retryBody = true;
+            }
+        }
         try {
-            if (mime != null) {
-                Address[] from = mime.message.getFrom();
-                if (from != null && from.length > 0) message.setSenderEmail(MimeContent.cap(MimeContent.address(from[0]), 128));
-                message.setReplyTo(mime.replyTo());
-                message.setSubject(Optional.ofNullable(MimeContent.cap(mime.message.getSubject(), 255)).orElse("(无主题)"));
-                message.setContentText(Optional.ofNullable(mime.plain).orElse(""));
-                message.setContentHtml(mime.html);
-            }
-            var thread = links.byThread(account.id(), change.threadKey());
-            if (mime != null) {
-                var parent = links.byInternetId(account.id(), MimeContent.messageId(
-                        mime.message.getHeader("In-Reply-To", null)));
-                parent.ifPresent(ref -> message.setParentMailId(ref.mailId()));
-                if (thread.isEmpty()) thread = parent;
-            }
-            thread.map(ref -> messages.selectById(ref.mailId())).ifPresent(anchor ->
-                    message.setThreadId(anchor.getThreadId() == null ? anchor.getId() : anchor.getThreadId()));
-            message.setHasAttachment(mime != null && !mime.files.isEmpty());
             messages.insert(message);
-            links.insert(account.id(), change.key(), message.getId(), internetId, change.threadKey());
+            if (!retryBody) {
+                links.insert(account.id(), change.key(), message.getId(), internetId, change.threadKey());
+            }
             if (mime != null) {
                 saveRecipients(message.getId(), "TO", mime.message.getRecipients(Message.RecipientType.TO), "RECEIVED");
                 saveRecipients(message.getId(), "CC", mime.message.getRecipients(Message.RecipientType.CC), "RECEIVED");
@@ -260,6 +295,54 @@ public class ProviderMailService {
             analysis.createTask(entry.getId(), message.getId(), account.userId());
         }
         return 1;
+    }
+
+    private void placeholderMessage(MailMessage message, LocalDateTime when) {
+        message.setSenderId(0L);
+        message.setSenderEmail("(未知发件人)");
+        message.setSubject("(正文过大或邮件格式无法读取)");
+        message.setContentText("");
+        message.setContentHtml(null);
+        message.setHasAttachment(false);
+        message.setSentAt(when);
+    }
+
+    private void fillMessage(MailProvider.Account account, MailMessage message, MimeContent mime,
+                             LocalDateTime when, String threadKey) throws Exception {
+        message.setSenderId(0L);
+        message.setSenderEmail("(未知发件人)");
+        message.setSubject("(正文过大或邮件格式无法读取)");
+        message.setContentText("");
+        message.setSentAt(when);
+        Address[] from = mime.message.getFrom();
+        if (from != null && from.length > 0) message.setSenderEmail(MimeContent.cap(MimeContent.address(from[0]), 128));
+        message.setReplyTo(mime.replyTo());
+        message.setSubject(Optional.ofNullable(MimeContent.cap(mime.message.getSubject(), 255)).orElse("(无主题)"));
+        message.setContentText(Optional.ofNullable(mime.plain).orElse(""));
+        message.setContentHtml(mime.html);
+        message.setHasAttachment(!mime.files.isEmpty());
+        var thread = links.byThread(account.id(), threadKey);
+        var parent = links.byInternetId(account.id(), MimeContent.messageId(
+                mime.message.getHeader("In-Reply-To", null)));
+        parent.ifPresent(ref -> message.setParentMailId(ref.mailId()));
+        if (thread.isEmpty()) thread = parent;
+        thread.map(ref -> messages.selectById(ref.mailId())).ifPresent(anchor ->
+                message.setThreadId(anchor.getThreadId() == null ? anchor.getId() : anchor.getThreadId()));
+    }
+
+    private void hydrate(MailProvider.Account account, MailMessage message, MailProvider.Change change,
+                         MimeContent mime, LocalDateTime when) throws Exception {
+        fillMessage(account, message, mime, when, change.threadKey());
+        messages.updateById(message);
+        Long recipientCount = recipients.selectCount(new QueryWrapper<MailRecipient>().eq("mail_id", message.getId()));
+        if (recipientCount == null || recipientCount == 0) {
+            saveRecipients(message.getId(), "TO", mime.message.getRecipients(Message.RecipientType.TO), "RECEIVED");
+            saveRecipients(message.getId(), "CC", mime.message.getRecipients(Message.RecipientType.CC), "RECEIVED");
+        }
+        Long attachmentCount = attachments.selectCount(new QueryWrapper<MailAttachment>().eq("mail_id", message.getId()));
+        if (attachmentCount == null || attachmentCount == 0) {
+            for (var file : mime.files) saveAttachment(account.userId(), message.getId(), file);
+        }
     }
 
     private void updateItem(MailProvider.Account account, long mailId, MailProvider.Change change) {
@@ -394,7 +477,7 @@ public class ProviderMailService {
             var submitted = provider(account).send(account, outgoing,
                     parentRef.map(ProviderMessageRepository.Link::threadKey).orElse(null));
             String internetId = MimeContent.messageId(outgoing.getMessageID());
-            String remoteKey = submitted.key() == null ? "local:" + identity(outgoing.getMessageID()) : submitted.key();
+            String remoteKey = submitted.key() == null ? "local:" + identity(account, outgoing.getMessageID()) : submitted.key();
             links.insert(account.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
             provider(account).afterSend(account, message.getId(), submitted);
             accounts.bumpRevision(account.id());
@@ -472,6 +555,17 @@ public class ProviderMailService {
     private MailProvider provider(MailProvider.Account account) {
         if ("NATIVE".equals(account.provider())) return nativeMail;
         return gmail.type().equals(account.provider()) ? gmail : imap;
+    }
+
+    private String identity(MailProvider.Account account, String source) {
+        String namespace;
+        if (account.settings() != null) {
+            namespace = account.settings().toString();
+        } else {
+            try { namespace = imap.settings(account).toString(); }
+            catch (RuntimeException ex) { namespace = ""; }
+        }
+        return identity(account.id() + ":" + namespace + ":" + source);
     }
 
     private static String identity(String source) {

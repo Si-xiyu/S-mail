@@ -63,12 +63,13 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 ## 邮箱账号与来源
 
-这里的邮箱账号指已连接的 Provider 账号。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。
+这里的邮箱账号指已连接的 Provider 账号。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。`CUSTOM` 可用自定义 IMAP/SMTP 主机、端口和 TLS。完整字段、迁移和样例见[第三方邮箱 Provider 契约](./mail-provider-contract.md)。
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步及同步错误 |
-| `POST /mail-accounts` | 连接 `QQ` 或 `PROJECT`，提交 `provider`、`email`、`secret` |
+| `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步、同步错误及非敏感连接配置 |
+| `POST /mail-accounts/test` | 绑定前测试 IMAP/SMTP 连接，返回两侧结果和发现的文件夹，不创建账号 |
+| `POST /mail-accounts` | 连接 `QQ`、`PROJECT` 或 `CUSTOM`，提交 `provider`、`email`、`secret`；后两者可带 `preset`、主机、端口和 TLS 字段 |
 | `POST /mail-accounts/gmail/authorize` | 创建浏览器会话绑定的 OAuth 流程，返回跳转 URL |
 | `GET /mail-accounts/gmail/callback` | Google 回调，处理授权后进入邮箱工作台 |
 | `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号 |

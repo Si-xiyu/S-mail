@@ -19,9 +19,14 @@ interface MailProvider {
     default void afterSend(Account account, long localMailId, Submission submission) {
     }
 
-    record Account(long id, long userId, String provider, String email, String secret, String cursor, long revision) {
+    record Account(long id, long userId, String provider, String email, String secret, String cursor, long revision,
+                   ImapSmtpSettings settings) {
         Account(long id, long userId, String provider, String email, String secret, String cursor) {
-            this(id, userId, provider, email, secret, cursor, 0);
+            this(id, userId, provider, email, secret, cursor, 0, null);
+        }
+
+        Account(long id, long userId, String provider, String email, String secret, String cursor, long revision) {
+            this(id, userId, provider, email, secret, cursor, revision, null);
         }
 
         @Override
@@ -31,7 +36,12 @@ interface MailProvider {
     }
 
     record Change(String key, String threadKey, String folder, boolean read, boolean starred, Instant receivedAt,
-                  byte[] mime, boolean removed) {}
+                  byte[] mime, boolean removed, boolean retryBody) {
+        Change(String key, String threadKey, String folder, boolean read, boolean starred, Instant receivedAt,
+               byte[] mime, boolean removed) {
+            this(key, threadKey, folder, read, starred, receivedAt, mime, removed, false);
+        }
+    }
 
     record Batch(String cursor, List<Change> changes) {}
 
