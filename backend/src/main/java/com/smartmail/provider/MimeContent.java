@@ -23,7 +23,21 @@ final class MimeContent {
     String html;
     private final String messageId;
 
+    private final int maxTextChars;
+    private final int maxFileBytes;
+    private final int maxFiles;
+
     MimeContent(byte[] raw) throws Exception {
+        this(raw, 16000, 10_000_000, 100);
+    }
+
+    /**
+     * 发信场景使用更大的上限：正文必须完整提交给 Server，附件由 Server 再按自身上限校验。
+     */
+    MimeContent(byte[] raw, int maxTextChars, int maxFileBytes, int maxFiles) throws Exception {
+        this.maxTextChars = maxTextChars;
+        this.maxFileBytes = maxFileBytes;
+        this.maxFiles = maxFiles;
         message = new MimeMessage(Session.getInstance(new Properties()), new ByteArrayInputStream(raw));
         messageId = messageId(message.getMessageID());
         parse(message, 0);
@@ -67,23 +81,23 @@ final class MimeContent {
     }
 
     private void parse(Part part, int depth) throws Exception {
-        if (depth > 20 || files.size() >= 100) return;
+        if (depth > 20 || files.size() >= maxFiles) return;
         String filename = part.getFileName();
         if (filename != null || Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition())) {
             String name = filename == null ? "attachment" : MimeUtility.decodeText(filename);
             name = name.replaceAll("[\\p{Cntrl}/\\\\]", "_");
             try (var stream = part.getInputStream()) {
-                byte[] data = stream.readNBytes(10_000_001);
-                if (data.length <= 10_000_000) {
+                byte[] data = stream.readNBytes(maxFileBytes + 1);
+                if (data.length <= maxFileBytes) {
                     files.add(new File(cap(name, 255), new ContentType(part.getContentType()).getBaseType(), data));
                 }
             }
         } else if (part.isMimeType("multipart/*") && part.getContent() instanceof Multipart multipart) {
             for (int i = 0; i < multipart.getCount(); i++) parse(multipart.getBodyPart(i), depth + 1);
         } else if (part.isMimeType("text/plain") && part.getContent() instanceof String text && plain == null) {
-            plain = cap(text, 16000);
+            plain = cap(text, maxTextChars);
         } else if (part.isMimeType("text/html") && part.getContent() instanceof String text && html == null) {
-            html = cap(text, 16000);
+            html = cap(text, maxTextChars);
         }
     }
 }

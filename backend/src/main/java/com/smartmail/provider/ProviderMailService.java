@@ -15,6 +15,8 @@ import com.smartmail.mail.entity.MailRecipient;
 import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mail.mapper.MailRecipientMapper;
 import com.smartmail.mailbox.entity.MailboxItem;
+import com.smartmail.nativemail.NativeMailboxGuard;
+import com.smartmail.nativemail.NativeMailboxRepository;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import com.smartmail.user.service.UserSettingService;
 import jakarta.mail.Address;
@@ -45,6 +47,9 @@ public class ProviderMailService {
     private final ProviderMessageRepository links;
     private final GmailProvider gmail;
     private final ImapSmtpProvider imap;
+    private final NativeMailProvider nativeMail;
+    private final NativeMailboxRepository nativeMailboxes;
+    private final NativeMailboxGuard nativeGuard;
     private final MailMessageMapper messages;
     private final MailboxItemMapper items;
     private final MailRecipientMapper recipients;
@@ -57,7 +62,9 @@ public class ProviderMailService {
     private final boolean ai;
     private final Set<Long> syncing = ConcurrentHashMap.newKeySet();
 
-    ProviderMailService(AccountRepository accounts, ProviderMessageRepository links, GmailProvider gmail, ImapSmtpProvider imap,
+    ProviderMailService(AccountRepository accounts, ProviderMessageRepository links, GmailProvider gmail,
+                        ImapSmtpProvider imap, NativeMailProvider nativeMail, NativeMailboxRepository nativeMailboxes,
+                        NativeMailboxGuard nativeGuard,
                         MailMessageMapper messages, MailboxItemMapper items, MailRecipientMapper recipients,
                         MailAttachmentMapper attachments, AttachmentStorageConfig storage, AttachmentService attachmentService,
                         AnalysisService analysis, UserSettingService settings, TransactionTemplate tx,
@@ -66,6 +73,9 @@ public class ProviderMailService {
         this.links = links;
         this.gmail = gmail;
         this.imap = imap;
+        this.nativeMail = nativeMail;
+        this.nativeMailboxes = nativeMailboxes;
+        this.nativeGuard = nativeGuard;
         this.messages = messages;
         this.items = items;
         this.recipients = recipients;
@@ -79,7 +89,21 @@ public class ProviderMailService {
     }
 
     public List<Map<String, Object>> accounts() {
-        return accounts.list(UserContext.requireUserId());
+        var rows = accounts.list(UserContext.requireUserId());
+        for (var item : rows) {
+            if (item.get("id") instanceof Number id) {
+                nativeMailboxes.findById(id.longValue()).ifPresent(nativeRow -> {
+                    item.put("native", true);
+                    item.put("address", nativeRow.address());
+                    item.put("status", nativeRow.status());
+                    item.put("generation", nativeRow.serverGeneration());
+                    item.put("connected", nativeRow.active());
+                    item.put("deleting", nativeRow.deleting());
+                    if (nativeRow.deletedAt() != null) item.put("deletedAt", nativeRow.deletedAt());
+                });
+            }
+        }
+        return rows;
     }
 
     public long connect(String type, String email, String secret) {
@@ -97,6 +121,9 @@ public class ProviderMailService {
     public void disconnect(long id) {
         long user = UserContext.requireUserId();
         var account = accounts.require(user, id, false);
+        if ("NATIVE".equals(account.provider())) {
+            throw new BusinessException(400, "原生邮箱请使用永久删除，而不是断开连接");
+        }
         String secret = accounts.remove(user, id);
         if ("GMAIL".equals(account.provider()) && secret != null) {
             try { gmail.revoke(secret); }
@@ -114,7 +141,7 @@ public class ProviderMailService {
     void scheduledSync() {
         for (var account : accounts.due()) {
             try {
-                if (account.secret() == null) {
+                if (account.secret() == null && !"NATIVE".equals(account.provider())) {
                     tx.executeWithoutResult(status -> {
                         var current = accounts.require(account.userId(), account.id(), true);
                         if (current.revision() == account.revision()) {
@@ -131,7 +158,9 @@ public class ProviderMailService {
     }
 
     private int sync(MailProvider.Account snapshot) {
-        if (snapshot.secret() == null) throw new BusinessException(400, "请先连接邮箱");
+        if (snapshot.secret() == null && !"NATIVE".equals(snapshot.provider())) {
+            throw new BusinessException(400, "请先连接邮箱");
+        }
         if (!syncing.add(snapshot.id())) return 0;
         try {
             var batch = provider(snapshot).sync(snapshot, links.newestCachedKeys(snapshot.id(), 90));
@@ -255,15 +284,20 @@ public class ProviderMailService {
         if (item.getAccountId() == null) return false;
         tx.executeWithoutResult(status -> {
             var account = accounts.require(user, item.getAccountId(), true);
-            var link = links.byMail(account.id(), item.getMailId());
-            if (account.secret() == null) throw new BusinessException(400, "邮箱账号已断开");
-            if (link.isEmpty() || link.get().remoteKey().startsWith("local:")) {
-                throw new BusinessException(400, "邮件尚未同步到外部邮箱");
-            }
-            try {
-                provider(account).updateFlags(account, link.get().remoteKey(), read, starred);
-            } catch (Exception ex) {
-                throw new BusinessException(400, "远端邮件状态更新失败，请同步后重试");
+            if ("NATIVE".equals(account.provider())) {
+                // 原生邮箱的已读/星标只由 Core 维护；删除中的邮箱先失败关闭。
+                nativeGuard.requireActiveIfNative(account.id());
+            } else {
+                var link = links.byMail(account.id(), item.getMailId());
+                if (account.secret() == null) throw new BusinessException(400, "邮箱账号已断开");
+                if (link.isEmpty() || link.get().remoteKey().startsWith("local:")) {
+                    throw new BusinessException(400, "邮件尚未同步到外部邮箱");
+                }
+                try {
+                    provider(account).updateFlags(account, link.get().remoteKey(), read, starred);
+                } catch (Exception ex) {
+                    throw new BusinessException(400, "远端邮件状态更新失败，请同步后重试");
+                }
             }
             var changes = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<MailboxItem>()
                     .eq("id", itemId).eq("user_id", user);
@@ -285,7 +319,11 @@ public class ProviderMailService {
         long senderAccount = id;
         return Optional.ofNullable(tx.execute(status -> {
             var account = accounts.require(user, senderAccount, true);
-            if (account.secret() == null) throw new BusinessException(400, "发件账号已断开，请先连接");
+            if ("NATIVE".equals(account.provider())) {
+                nativeGuard.requireActiveIfNative(account.id());
+            } else if (account.secret() == null) {
+                throw new BusinessException(400, "发件账号已断开，请先连接");
+            }
             return send(account, request);
         }));
     }
@@ -356,6 +394,7 @@ public class ProviderMailService {
             String internetId = MimeContent.messageId(outgoing.getMessageID());
             String remoteKey = submitted.key() == null ? "local:" + identity(outgoing.getMessageID()) : submitted.key();
             links.insert(account.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
+            provider(account).afterSend(account, message.getId(), submitted);
             accounts.bumpRevision(account.id());
             return new MailSendResponse(message.getId(), message.getMessageNo(), List.of(), List.of(),
                     Arrays.stream(outgoing.getAllRecipients()).map(MimeContent::address).toList());
@@ -427,6 +466,7 @@ public class ProviderMailService {
     }
 
     private MailProvider provider(MailProvider.Account account) {
+        if ("NATIVE".equals(account.provider())) return nativeMail;
         return gmail.type().equals(account.provider()) ? gmail : imap;
     }
 

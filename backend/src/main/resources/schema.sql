@@ -1,5 +1,7 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS native_submission;
+DROP TABLE IF EXISTS native_mailbox;
 DROP TABLE IF EXISTS mail_provider_message;
 DROP TABLE IF EXISTS ai_analysis_task;
 DROP TABLE IF EXISTS mail_ai_result;
@@ -195,3 +197,43 @@ CREATE TABLE IF NOT EXISTS mail_provider_message (
 );
 CREATE INDEX idx_provider_mail ON mail_provider_message(account_id, mail_id);
 CREATE INDEX idx_provider_thread ON mail_provider_message(account_id, thread_key);
+
+CREATE TABLE native_mailbox (
+    id BIGINT NOT NULL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    address VARCHAR(190) NOT NULL,
+    local_part VARCHAR(64) NOT NULL,
+    display_name VARCHAR(128),
+    server_mailbox_id VARCHAR(64),
+    server_generation INT NOT NULL DEFAULT 0,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    active_address VARCHAR(190),
+    closed_keys INT NOT NULL DEFAULT 0,
+    closed_approvals INT NOT NULL DEFAULT 0,
+    purged_mails INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TIMESTAMP,
+    CONSTRAINT uk_native_active_address UNIQUE (active_address),
+    CONSTRAINT fk_native_mailbox_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_native_user ON native_mailbox(user_id, status);
+CREATE INDEX idx_native_server ON native_mailbox(server_mailbox_id);
+
+CREATE TABLE native_submission (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    mailbox_id BIGINT NOT NULL,
+    mail_id BIGINT,
+    idempotency_key VARCHAR(64) NOT NULL,
+    server_submission_id VARCHAR(64),
+    rfc_message_id VARCHAR(512),
+    status VARCHAR(16) NOT NULL DEFAULT 'QUEUED',
+    recipients TEXT,
+    recipient_results TEXT,
+    last_error VARCHAR(500),
+    submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_native_submission_idem UNIQUE (mailbox_id, idempotency_key)
+);
+CREATE INDEX idx_native_submission_mail ON native_submission(mailbox_id, mail_id);
+CREATE INDEX idx_native_submission_server ON native_submission(server_submission_id);

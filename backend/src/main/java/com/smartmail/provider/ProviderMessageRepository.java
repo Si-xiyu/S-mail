@@ -36,6 +36,13 @@ class ProviderMessageRepository {
         return find("internet_message_id=? AND remote_key LIKE 'local:%'", accountId, internetMessageId);
     }
 
+    /** 原生邮箱没有远端已读状态，同步时必须跳过所有已缓存消息，避免重置本地已读/星标。 */
+    Set<String> allCachedKeys(long accountId) {
+        return Set.copyOf(jdbc.queryForList(
+                "SELECT remote_key FROM mail_provider_message WHERE account_id=? AND remote_key NOT LIKE 'local:%'",
+                String.class, accountId));
+    }
+
     Set<String> newestCachedKeys(long accountId, int limit) {
         return Set.copyOf(jdbc.queryForList(
                 "SELECT remote_key FROM mail_provider_message WHERE account_id=? AND remote_key NOT LIKE 'local:%' " +

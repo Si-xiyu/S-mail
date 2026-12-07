@@ -15,7 +15,7 @@
 **规则**
 
 1. 每次创建都新建 `mail_account` + `native_mailbox` 行，因此同地址重建得到新的 Core 邮箱 ID 和新的 Server ID。旧 Key、旧审批、旧邮箱条目 ID 永远指向旧身份。
-2. `native_mailbox.id` 不使用独立自增序列，而是显式取 `mail_account.id`；删除完成后保留墓碑行，故旧 ID 不会复用。
+2. `native_mailbox.id` 不使用独立自增序列，而是显式取 `mail_account.id`；删除完成后删除旧 `mail_account` 行、保留 `native_mailbox` 墓碑行，故旧 ID 不会复用且 `UNIQUE(user_id, provider, email)` 不会阻塞同址重建。
 3. 外部邮箱（Gmail/QQ/通用 IMAP）继续只使用 `mail_account.id`；原生邮箱额外有 `native_mailbox` 元数据。Key／审批只需要 `account_id`，不需要区分供应商。
 4. 服务端生成的地址必须与 `localPart@SMARTMAIL_NATIVE_MAIL_DOMAIN` 一致；Core 统一转小写保存。
 
@@ -76,7 +76,7 @@ GET /api/v1/native-mailboxes/{id}
 POST /api/v1/mail-accounts/{accountId}/sync
 
 GET /api/v1/mailbox?folder=INBOX&page=1&pageSize=20
-GET /api/v1/workspace/items?...                     # 现有工作台列表接口
+GET /api/v1/workspace/mail-items?...                # 现有工作台列表接口
 GET /api/v1/mails/{mailId}                          # 正文与附件元数据
 GET /api/v1/attachments/{attachmentId}/download     # 附件字节
 
@@ -121,8 +121,9 @@ Content-Type: application/json
     "address": "review@smail.example",
     "status": "DELETED",
     "alreadyDeleted": false,
-    "revokedKeys": 2,
-    "cancelledApprovals": 1,
+    "revokedKeyCount": 2,
+    "cancelledApprovalCount": 1,
+    "purgedMailCount": 37,
     "deletedAt": "2026-01-02T03:10:00Z"
   }
 }
@@ -130,7 +131,7 @@ Content-Type: application/json
 
 - 确认地址必须与本地邮箱地址完全一致（忽略首尾空白和大小写）；不一致返回 `400`，此时**不改变任何状态**。
 - 确认正确后先把本地邮箱置为 `DELETING`、隐藏邮箱条目、撤销全部 Key、取消待审批，再调用 Server。此后读取／发信立即失败关闭。
-- Server 返回 `200 DELETED` 且对旧 Server ID 的 `GET` 返回 `410` 后，Core 才清除邮件、附件、本地映射并标记 `DELETED`。
+- Server 返回 `200 DELETED` 且对旧 Server ID 的 `GET` 返回 `410` 后，Core 才清除邮件、附件、本地映射并标记 `DELETED`。Server 侧已不存在（`404/410`）时也继续本地清理，避免 `DELETING` 永久停留。
 - Server 返回 `503 DELETE_RETRY_REQUIRED`、`409 MAILBOX_DELETING`、网络超时或 `5xx` 时保留 `DELETING`，返回 `503`；用户再次调用同一接口即用同一 Server ID 重试。重复调用是安全的。
 - 已 `DELETED` 的旧 ID 再次删除：返回 `alreadyDeleted=true`，用于超时后的安全重试。
 - 删除开始后，即使 Server 已删除而同地址已重建为新邮箱，旧 ID 的删除、读取、Key 都只作用于旧身份。
@@ -146,7 +147,7 @@ Content-Type: application/json
 
 ## 3. Core→Server 客户端
 
-`NativeServerClient` 只使用 [Core 对接契约](./native-mail-core-contract.md) 的 `/internal/v1/native/**`，所有请求带 `X-SMail-Server-Token`。配置：
+`NativeServerClient` 只使用 [Core 对接契约](./native-mail-core-contract.md) 的 `/internal/v1/native/**`，所有请求带 `X-SMail-Server-Token`，并显式校验契约要求的 `201`（创建）、`202`（提交）、`200`（其余）与响应体非空。配置：
 
 | 环境变量 | 说明 |
 | --- | --- |
@@ -162,9 +163,11 @@ Content-Type: application/json
 | --- | --- |
 | `400 ADDRESS_MISMATCH` | 删除失败但不改变本地状态（仅当本地地址与服务端不一致的异常情况）。 |
 | `404/410` | 视为服务端已不存在；删除流程可完成本地清理。 |
-| `409 MAILBOX_DELETING` / `503 DELETE_RETRY_REQUIRED` | 保留 `DELETING`，同一 Server ID 重试。 |
+| `409 MAILBOX_DELETING` / `503 DELETE_RETRY_REQUIRED` | 保留 `DELETING`，同一 Server ID 重试；客户端标记可重试。 |
+| `409 ADDRESS_IN_USE` | 创建冲突，不可盲目重试；先按地址查询再决定。 |
 | `401/403` | 配置错误，不重试，记录告警。 |
-| 连接超时／5xx | 创建时先按地址查询再决定；删除时保留 `DELETING` 重试；发信时先查询 submissions 再决定是否重复提交。 |
+| 连接超时／5xx | 创建时先按地址查询再决定；删除时保留 `DELETING` 重试；发信时用同一 `Idempotency-Key` 或先查询 submissions 再决定是否重复提交。 |
+| 非 JSON／转换失败 | 视为 `SERVER_PROTOCOL_ERROR`，不可重试，返回 503 并记录日志。 |
 
 ## 4. Key／审批失效钩子（跨组契约）
 
@@ -172,41 +175,41 @@ A03／A04 的存储和接口由各自工作包实现，A05.3 只依赖稳定的�
 
 ```java
 public interface MailboxAuthorityHook {
-    CloseResult close(long accountId); // 必须在删除开始前完成；失败则删除保持 DELETING
+    CloseResult close(long accountId, long userId); // 删除开始前完成；失败则删除保持 DELETING
     record CloseResult(int revokedKeys, int cancelledApprovals) { }
 }
 ```
 
-Core 内置 `JdbcKeyApprovalHook`，在检测到下列表时执行（组内也可提供自己的 `MailboxAuthorityHook` Bean）：
+**集成方式（推荐）**：在集成分支注册一个调用 A03／A04 服务的 `MailboxAuthorityHook`，放在内置兜底实现之前：
 
-```sql
--- A03：每把 Key 绑定一个 account_id，撤销只改状态并保留审计
-UPDATE mail_api_key
-   SET status = 'REVOKED', revoked_at = CURRENT_TIMESTAMP
- WHERE account_id = ? AND status <> 'REVOKED';
-
--- A04：待审批与已批准未执行的请求全部取消
-UPDATE mail_send_approval
-   SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
- WHERE account_id = ? AND status IN ('PENDING', 'APPROVED');
+```java
+keyService.revokeAllForMailbox(MailboxRef.account(accountId), "native mailbox permanently deleted");
+approvalService.cancelByMailbox(userId, accountId, "native mailbox permanently deleted");
 ```
+
+A03 当前表为 `agent_api_key`，以 `mailbox_type='ACCOUNT' + mailbox_id` 绑定邮箱；A04 当前表为 `agent_send_request`，`cancelByMailbox` 会取消 `PENDING/APPROVED` 并清理审批附件。原生邮箱的 `accountId` 就是 `mail_account.id`，所以沿用 `ACCOUNT` 类型，不需要新增 Key 类型。
+
+在两个工作包尚未合入的分支上，`JdbcKeyApprovalHook`（`@Order(100)`）按上述真实表结构做兜底：撤销 `agent_api_key`、取消 `agent_send_request`、清理 `pending_attachment` 引用。它不替代 A04 的完整状态机和审计，集成分支必须用服务适配器覆盖；两者同时存在时服务适配器先执行，兜底实现只返回 0。
 
 约定：
 
-1. 列名固定为 `account_id`、`status`、`revoked_at`、`updated_at`；表名固定为 `mail_api_key`、`mail_send_approval`。A03／A04 可用自己的实体，只要满足该契约。
-2. 钩子必须幂等；重复删除、失败重试会再次调用。
-3. 执行侧必须二次校验：Key 状态为 `ACTIVE`、目标邮箱仍为 `ACTIVE`，审批状态为 `APPROVED`；读取 API 对 `DELETING/DELETED` 邮箱一律拒绝。Core 提供 `NativeMailboxGuard.requireReadable(accountId)` / `requireSendable(accountId)` 供 A03.3／A04.2 复用。
-4. Delete 返回的 `revokedKeys/cancelledApprovals` 是本次钩子统计；未知实现返回 0，不阻塞删除。
+1. 钩子必须幂等；重复删除、失败重试会再次调用。
+2. 执行侧必须二次校验：Key 状态为 `ACTIVE`、目标邮箱仍为 `ACTIVE`，审批状态为 `APPROVED`；读取 API 对 `DELETING/DELETED` 邮箱一律拒绝。Core 提供 `NativeMailboxGuard.requireReadable(accountId)` / `requireSendable(accountId)` 供 A03.3／A04.2 复用。
+3. Delete 返回的 `revokedKeyCount/cancelledApprovalCount` 是删除开始以来钩子统计的累计值；未知实现返回 0，不阻塞删除。
+4. 删除完成后旧 `mail_account` 行被删除；A03/A04 的撤销/取消记录仍按各自表保留，用于审计。
 
 ## 5. 共享数据库迁移
 
+集成分支统一后的最终顺序（本分支只有 07；04／05／06 随各自工作包合入）：
+
 | 文件 | 用途 | 执行时机 |
 | --- | --- | --- |
-| `db/mysql/01_schema.sql` | 全新安装（已包含原生邮箱与 submission 表） | 新库一次 |
+| `db/mysql/01_schema.sql` | 全新安装，包含全部表 | 新库一次 |
 | `db/mysql/03_mail_accounts.sql` | 旧库补多账号表 | 旧库一次 |
-| `db/mysql/04_native_mail.sql` | 旧库增量升级：`native_mailbox`、`native_submission` | 旧库在 03 后一次 |
-| `db/mysql/05_*.sql` | 预留 A03 Key 表 | A03 提交时新增 |
-| `db/mysql/06_*.sql` | 预留 A04 审批表 | A04 提交时新增 |
+| `db/mysql/04_agent_send_approval.sql` | A04 审批表 | 旧库一次 |
+| `db/mysql/05_provider_connections.sql` | A01.3 通用 IMAP/SMTP 连接 | 旧库一次 |
+| `db/mysql/06_agent_keys.sql` | A03 Key 表 | 旧库一次 |
+| `db/mysql/07_native_mail.sql` | A05 原生邮箱与 submission 表 | 旧库一次 |
 | `schema.sql` | H2 开发库，自动初始化 | 开发启动 |
 
 升级脚本只新增表和索引，不改动 `mail_account`、`mail_message`、`mailbox_item`、`mail_attachment`、`mail_provider_message` 的既有列，已有邮箱连接、凭据密文、邮件映射和附件记录原样保留。MySQL 8 的 `ADD COLUMN` 不支持 `IF NOT EXISTS`，脚本按“旧库执行一次”管理；重复执行前先核对表结构。
@@ -247,6 +250,7 @@ await http.delete(`/native-mailboxes/${created.data.data.id}`, {
 
 ## 7. 验证边界
 
-- 本分支用进程内 HTTP 替身覆盖 Core→Server 的创建、查询、读取、附件、发信、删除和错误映射；删除重建与 Key／审批钩子用可断言测试替身覆盖。
-- 真实 Server 回环联调在独立集成分支接入 `dev/server` 已验收提交后执行；证据写入[实施与验收记录](./unified-inbox.md)。
+- 本分支用进程内 HTTP 替身覆盖 Core→Server 的创建、按地址查询、读取、附件、发信、删除、201/202/200 状态校验、409 删除中重试和错误映射（`NativeServerClientTest` 6 项）。
+- 生命周期集成测试（`NativeMailboxLifecycleTest` 5 项）覆盖创建/列表/冲突、完整地址确认、删除失败重试与失败关闭、Key/审批兜底撤销、同址重建与旧 ID 410、同步读取附件、发信投递状态、创建超时后用同一请求恢复。
+- **尚未覆盖**：A03/A04 真实服务适配、审批附件清理、真实 MySQL 上的生命周期、真实 Server 回环与公网互投。真实 Server 回环联调在独立集成分支接入 `dev/server` 已验收提交后执行；证据写入[实施与验收记录](./unified-inbox.md)。
 - 无真实项目域名、公网 25 端口和授权 Gmail／QQ 账号时，公网互投与真实 `550` 只能记录为待复验项，不用本机结果替代。

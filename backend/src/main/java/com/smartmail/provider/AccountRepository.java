@@ -21,7 +21,9 @@ class AccountRepository {
     }
 
     List<Map<String, Object>> list(long user) {
-        return jdbc.query("SELECT id, provider, email, last_synced_at, sync_error, credential IS NOT NULL AS connected FROM mail_account WHERE user_id = ? ORDER BY id",
+        return jdbc.query("SELECT id, provider, email, last_synced_at, sync_error, " +
+                        "(credential IS NOT NULL OR provider = 'NATIVE') AS connected " +
+                        "FROM mail_account WHERE user_id = ? ORDER BY id",
                 (rs, row) -> {
                     var item = new java.util.LinkedHashMap<String, Object>();
                     item.put("id", rs.getLong("id"));
@@ -40,7 +42,8 @@ class AccountRepository {
     }
 
     List<MailProvider.Account> due() {
-        return accounts("WHERE credential IS NOT NULL ORDER BY last_attempt_at ASC, id LIMIT 20");
+        return accounts("WHERE (credential IS NOT NULL OR provider = 'NATIVE') " +
+                "ORDER BY last_attempt_at ASC, id LIMIT 20");
     }
 
     @Transactional

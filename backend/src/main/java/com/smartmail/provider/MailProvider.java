@@ -15,6 +15,10 @@ interface MailProvider {
 
     Submission send(Account account, MimeMessage message, String threadKey) throws Exception;
 
+    /** 发信成功后回调，用于原生邮箱绑定本地邮件与 Server submission。默认无操作。 */
+    default void afterSend(Account account, long localMailId, Submission submission) {
+    }
+
     record Account(long id, long userId, String provider, String email, String secret, String cursor, long revision) {
         Account(long id, long userId, String provider, String email, String secret, String cursor) {
             this(id, userId, provider, email, secret, cursor, 0);

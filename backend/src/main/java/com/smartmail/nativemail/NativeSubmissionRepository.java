@@ -1,0 +1,126 @@
+package com.smartmail.nativemail;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * 原生邮箱发信意图。意图在 HTTP 提交前用独立事务落库，保证网络超时后可用同一
+ * Idempotency-Key 安全重试；提交结果与工作台本地邮件通过 server_submission_id 绑定。
+ */
+@Repository
+public class NativeSubmissionRepository {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final TransactionTemplate requiresNew;
+
+    NativeSubmissionRepository(JdbcTemplate jdbc, ObjectMapper json, PlatformTransactionManager transactions) {
+        this.jdbc = jdbc;
+        this.json = json;
+        this.requiresNew = new TransactionTemplate(transactions);
+        this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    public String createIntent(long mailboxId) {
+        String key = UUID.randomUUID().toString();
+        requiresNew.executeWithoutResult(status -> jdbc.update(
+                "INSERT INTO native_submission(mailbox_id, idempotency_key, status) VALUES(?, ?, 'QUEUED')",
+                mailboxId, key));
+        return key;
+    }
+
+    public void markSubmitted(long mailboxId, String key, NativeServerClient.Submission submission) {
+        String recipients = write(submission.recipients());
+        String results = write(submission.recipientResults());
+        requiresNew.executeWithoutResult(status -> jdbc.update(
+                "UPDATE native_submission SET server_submission_id=?, rfc_message_id=?, status=?, recipients=?, " +
+                        "recipient_results=?, last_error=?, updated_at=CURRENT_TIMESTAMP " +
+                        "WHERE mailbox_id=? AND idempotency_key=?",
+                submission.submissionId(), submission.rfcMessageId(), submission.status(), recipients, results,
+                submission.lastError(), mailboxId, key));
+    }
+
+    public void markAmbiguous(long mailboxId, String key, String error) {
+        requiresNew.executeWithoutResult(status -> jdbc.update(
+                "UPDATE native_submission SET status='UNKNOWN', last_error=?, updated_at=CURRENT_TIMESTAMP " +
+                        "WHERE mailbox_id=? AND idempotency_key=?", cap(error, 500), mailboxId, key));
+    }
+
+    public void markFailed(long mailboxId, String key, String error) {
+        requiresNew.executeWithoutResult(status -> jdbc.update(
+                "UPDATE native_submission SET status='FAILED', last_error=?, updated_at=CURRENT_TIMESTAMP " +
+                        "WHERE mailbox_id=? AND idempotency_key=?", cap(error, 500), mailboxId, key));
+    }
+
+    /** 提交成功后把本地邮件与 Server submission 关联；工作台按 mailId 查询投递状态。 */
+    public void bindMail(String serverSubmissionId, long mailId) {
+        requiresNew.executeWithoutResult(status -> jdbc.update(
+                "UPDATE native_submission SET mail_id=?, updated_at=CURRENT_TIMESTAMP WHERE server_submission_id=?",
+                mailId, serverSubmissionId));
+    }
+
+    public Optional<Row> byMail(long mailboxId, long mailId) {
+        return jdbc.query("SELECT * FROM native_submission WHERE mailbox_id=? AND mail_id=? " +
+                        "ORDER BY id DESC LIMIT 1",
+                (rs, row) -> map(rs), mailboxId, mailId).stream().findFirst();
+    }
+
+    public Optional<Row> byServerId(long mailboxId, String serverSubmissionId) {
+        return jdbc.query("SELECT * FROM native_submission WHERE mailbox_id=? AND server_submission_id=? " +
+                "ORDER BY id DESC LIMIT 1", (rs, row) -> map(rs), mailboxId, serverSubmissionId)
+                .stream().findFirst();
+    }
+
+    /** 用 Server 最新状态回写本地记录。 */
+    public void refresh(Row row, NativeServerClient.Submission submission) {
+        requiresNew.executeWithoutResult(status -> jdbc.update(
+                "UPDATE native_submission SET status=?, recipients=?, recipient_results=?, last_error=?, " +
+                        "rfc_message_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                submission.status(), write(submission.recipients()), write(submission.recipientResults()),
+                submission.lastError(), submission.rfcMessageId(), row.id()));
+    }
+
+    /** 永久删除开始时取消该邮箱未完成的 submission 记录（Server 侧提交随邮箱清理）。 */
+    public void cancelForMailbox(long mailboxId) {
+        requiresNew.executeWithoutResult(status -> jdbc.update(
+                "UPDATE native_submission SET status='CANCELLED', updated_at=CURRENT_TIMESTAMP " +
+                        "WHERE mailbox_id=? AND status IN ('QUEUED','DELIVERING','UNKNOWN')", mailboxId));
+    }
+
+    private String write(Object value) {
+        try {
+            return value == null ? null : json.writeValueAsString(value);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Row map(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Timestamp submitted = rs.getTimestamp("submitted_at");
+        Timestamp updated = rs.getTimestamp("updated_at");
+        return new Row(rs.getLong("id"), rs.getLong("mailbox_id"), (Long) rs.getObject("mail_id", Long.class),
+                rs.getString("idempotency_key"), rs.getString("server_submission_id"),
+                rs.getString("rfc_message_id"), rs.getString("status"), rs.getString("recipients"),
+                rs.getString("recipient_results"), rs.getString("last_error"),
+                submitted == null ? null : submitted.toLocalDateTime(),
+                updated == null ? null : updated.toLocalDateTime());
+    }
+
+    private static String cap(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
+    }
+
+    public record Row(long id, long mailboxId, Long mailId, String idempotencyKey,
+                      String serverSubmissionId, String rfcMessageId, String status, String recipients,
+                      String recipientResults, String lastError, LocalDateTime submittedAt,
+                      LocalDateTime updatedAt) {
+    }
+}
