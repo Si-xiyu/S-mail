@@ -27,4 +27,9 @@ public class AgentKeyService {
         return authorizer.revalidate(keyId)
                 .orElseThrow(() -> new BusinessException(401, "Agent Key 已撤销或绑定邮箱已失效"));
     }
+
+    /** 审批执行前的授权重查，允许调用方把无效 Key 转成审批状态而不是直接抛错。 */
+    public java.util.Optional<AgentKeyPrincipal> findRevalidated(String keyId) {
+        return authorizer.revalidate(keyId);
+    }
 }

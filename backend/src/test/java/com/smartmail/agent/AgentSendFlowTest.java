@@ -173,6 +173,23 @@ class AgentSendFlowTest {
     }
 
     @Test
+    void directFailureCanBeRetriedWithTheSameClientRequestId() throws Exception {
+        when(gateway.submit(any(AgentKeyPrincipal.class), anyString(), any()))
+                .thenReturn(AgentSubmission.failed("SMTP 拒绝连接"))
+                .thenReturn(AgentSubmission.submitted(new MailSendResponse(
+                        99L, "SM-agent-99", List.of(), List.of(), List.of("alice@example.com"))));
+
+        JsonNode failed = send("smk_direct", request("direct-retry", "失败后重试", null));
+        assertThat(failed.path("data").path("status").asText()).isEqualTo("FAILED");
+        String requestId = failed.path("data").path("requestId").asText();
+
+        JsonNode retried = send("smk_direct", request("direct-retry", "失败后重试", null));
+        assertThat(retried.path("data").path("requestId").asText()).isEqualTo(requestId);
+        assertThat(retried.path("data").path("status").asText()).isEqualTo("SUBMITTED");
+        verify(gateway, org.mockito.Mockito.times(2)).submit(any(AgentKeyPrincipal.class), anyString(), any());
+    }
+
+    @Test
     void rejectsInvalidRecipientsAndUnknownKeys() throws Exception {
         var invalid = new java.util.LinkedHashMap<String, Object>();
         invalid.put("to", List.of("not an address"));

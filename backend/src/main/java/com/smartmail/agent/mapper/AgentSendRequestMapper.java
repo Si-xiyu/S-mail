@@ -41,6 +41,7 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
             WHERE user_id = #{userId}
             <if test="mailboxId != null"> AND mailbox_id = #{mailboxId}</if>
             <if test="status != null"> AND status = #{status}</if>
+            <if test="sendPolicy != null"> AND send_policy = #{sendPolicy}</if>
             ORDER BY created_at DESC, request_id DESC
             LIMIT #{limit} OFFSET #{offset}
             </script>
@@ -48,6 +49,7 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
     List<AgentSendRequest> listByUser(@Param("userId") long userId,
                                       @Param("mailboxId") Long mailboxId,
                                       @Param("status") String status,
+                                      @Param("sendPolicy") String sendPolicy,
                                       @Param("limit") long limit,
                                       @Param("offset") long offset);
 
@@ -57,11 +59,13 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
             WHERE user_id = #{userId}
             <if test="mailboxId != null"> AND mailbox_id = #{mailboxId}</if>
             <if test="status != null"> AND status = #{status}</if>
+            <if test="sendPolicy != null"> AND send_policy = #{sendPolicy}</if>
             </script>
             """)
     long countByUser(@Param("userId") long userId,
                      @Param("mailboxId") Long mailboxId,
-                     @Param("status") String status);
+                     @Param("status") String status,
+                     @Param("sendPolicy") String sendPolicy);
 
     @Update("""
             UPDATE agent_send_request
@@ -123,6 +127,30 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
                            @Param("reason") String reason,
                            @Param("now") LocalDateTime now);
 
+
+    @Update("""
+            UPDATE agent_send_request
+            SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
+                updated_at = #{now}, version = version + 1
+            WHERE request_id = #{requestId} AND user_id = #{userId}
+              AND status IN ('FAILED', 'UNKNOWN')
+            """)
+    int cancelIfRetryable(@Param("requestId") String requestId,
+                          @Param("userId") long userId,
+                          @Param("reason") String reason,
+                          @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE agent_send_request
+            SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
+                completed_at = #{now}, updated_at = #{now}, version = version + 1
+            WHERE request_id = #{requestId} AND user_id = #{userId} AND status = 'SUBMITTING'
+            """)
+    int cancelIfSubmitting(@Param("requestId") String requestId,
+                           @Param("userId") long userId,
+                           @Param("reason") String reason,
+                           @Param("now") LocalDateTime now);
+
     @Update("""
             UPDATE agent_send_request
             SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
@@ -134,6 +162,14 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
                         @Param("mailboxId") long mailboxId,
                         @Param("reason") String reason,
                         @Param("now") LocalDateTime now);
+
+    @Select("""
+            SELECT * FROM agent_send_request
+            WHERE key_id = #{keyId} AND status = #{status}
+            ORDER BY created_at ASC
+            """)
+    List<AgentSendRequest> listByKeyAndStatus(@Param("keyId") String keyId,
+                                              @Param("status") String status);
 
     @Update("""
             UPDATE agent_send_request

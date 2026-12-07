@@ -54,6 +54,15 @@ public class StubAgentKeyAuthorizer implements AgentKeyAuthorizer {
                 .map(KeySpec::principal);
     }
 
+    /** 模拟 A03 修改 Key 发信规则后，审批执行前重查。 */
+    public void updatePolicy(String keyId, SendPolicy policy) {
+        byRawKey.replaceAll((raw, spec) -> keyId.equals(spec.principal().keyId())
+                ? new KeySpec(spec.rawKey(), new AgentKeyPrincipal(
+                        spec.principal().keyId(), spec.principal().userId(), spec.principal().mailboxKind(),
+                        spec.principal().mailboxId(), spec.principal().mailboxEmail(), policy), spec.revoked())
+                : spec);
+    }
+
     /** 模拟 A03 撤销 Key 后，待审批请求执行前重查失败。 */
     public void revoke(String keyId) {
         byRawKey.replaceAll((raw, spec) -> keyId.equals(spec.principal().keyId())

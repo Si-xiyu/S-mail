@@ -2,6 +2,7 @@ package com.smartmail.agent.send;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartmail.agent.approval.ApprovalStatus;
+import com.smartmail.agent.dto.AgentRecipients;
 import com.smartmail.agent.dto.AgentSendAcceptResponse;
 import com.smartmail.agent.dto.AgentSendMailRequest;
 import com.smartmail.agent.entity.AgentSendAttachment;
@@ -16,6 +17,7 @@ import com.smartmail.attachment.service.AttachmentService;
 import com.smartmail.common.exception.BusinessException;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -80,6 +82,11 @@ public class AgentSendService {
                 if (!payloadHash.equals(existing.getPayloadHash())) {
                     throw new BusinessException(409, "clientRequestId 已用于不同的发信内容");
                 }
+                if (principal.sendPolicy() == SendPolicy.DIRECT
+                        && (ApprovalStatus.APPROVED.equals(existing.getStatus())
+                        || ApprovalStatus.FAILED.equals(existing.getStatus()))) {
+                    return executeDirect(principal, existing);
+                }
                 return responseFor(existing, "请求已存在，返回当前状态");
             }
         }
@@ -97,6 +104,17 @@ public class AgentSendService {
                         principal.userId(), file.name(), file.mimeType(), file.content()));
             }
             persist(row, stored);
+        } catch (DataIntegrityViolationException ex) {
+            for (PendingAttachment pending : stored) {
+                attachmentService.discardPendingForUser(pending.getId(), principal.userId());
+            }
+            AgentSendRequest existing = hasText(request.clientRequestId())
+                    ? requests.findByKeyAndClientRequestId(principal.keyId(), request.clientRequestId().trim())
+                    : null;
+            if (existing != null && payloadHash.equals(existing.getPayloadHash())) {
+                return responseFor(existing, "并发请求已存在，返回当前状态");
+            }
+            throw ex;
         } catch (RuntimeException ex) {
             for (PendingAttachment pending : stored) {
                 attachmentService.discardPendingForUser(pending.getId(), principal.userId());
@@ -113,7 +131,9 @@ public class AgentSendService {
 
     private AgentSendAcceptResponse executeDirect(AgentKeyPrincipal principal, AgentSendRequest row) {
         LocalDateTime now = LocalDateTime.now();
-        int claimed = requests.claimForSubmission(row.getRequestId(), row.getUserId(), ApprovalStatus.APPROVED, now);
+        String expected = ApprovalStatus.FAILED.equals(row.getStatus())
+                ? ApprovalStatus.FAILED : ApprovalStatus.APPROVED;
+        int claimed = requests.claimForSubmission(row.getRequestId(), row.getUserId(), expected, now);
         if (claimed == 0) {
             AgentSendRequest current = requests.findByRequestIdAndUser(row.getRequestId(), row.getUserId());
             return responseFor(current, "请求已被其他执行者处理，返回当前状态");
@@ -122,6 +142,15 @@ public class AgentSendService {
         AgentSubmission result = submitAndRecord(principal, row, message);
         return new AgentSendAcceptResponse(row.getRequestId(), result.status(), principal.sendPolicy().name(),
                 row.getMailboxEmail(), result, directMessage(result));
+    }
+
+    /**
+     * 审批执行入口：只使用数据库里固定的收件人、正文和附件，不接受客户端重新提交内容。
+     * 调用方必须先完成状态认领和授权重查。
+     */
+    public AgentSubmission submitApproved(AgentKeyPrincipal principal, AgentSendRequest row) {
+        AgentOutgoingMessage message = outgoing(row, attachmentRows.listByRequestId(row.getRequestId()));
+        return submitAndRecord(principal, row, message);
     }
 
     AgentSubmission submitAndRecord(AgentKeyPrincipal principal, AgentSendRequest row, AgentOutgoingMessage message) {
@@ -188,7 +217,7 @@ public class AgentSendService {
     }
 
     AgentOutgoingMessage outgoing(AgentSendRequest row, List<AgentSendAttachment> attachments) {
-        Recipients recipients = readRecipients(row.getRecipientsJson());
+        AgentRecipients recipients = readRecipients(row.getRecipientsJson());
         return new AgentOutgoingMessage(recipients.to(), recipients.cc(), recipients.bcc(), row.getSubject(),
                 row.getContentText(), row.getContentHtml(),
                 attachments.stream().map(AgentSendAttachment::getPendingAttachmentId).toList());
@@ -318,13 +347,13 @@ public class AgentSendService {
         return sha256(writeJson(canonical).getBytes(StandardCharsets.UTF_8));
     }
 
-    private Recipients recipients(Normalized normalized) {
-        return new Recipients(normalized.to(), normalized.cc(), normalized.bcc());
+    private AgentRecipients recipients(Normalized normalized) {
+        return new AgentRecipients(normalized.to(), normalized.cc(), normalized.bcc());
     }
 
-    private Recipients readRecipients(String value) {
+    private AgentRecipients readRecipients(String value) {
         try {
-            return json.readValue(value, Recipients.class);
+            return json.readValue(value, AgentRecipients.class);
         } catch (Exception ex) {
             throw new IllegalStateException("审批请求的收件人记录无法读取", ex);
         }
@@ -357,14 +386,6 @@ public class AgentSendService {
 
     private record Normalized(List<String> to, List<String> cc, List<String> bcc, String subject,
                               String contentText, String contentHtml) {
-    }
-
-    record Recipients(List<String> to, List<String> cc, List<String> bcc) {
-        Recipients {
-            to = to == null ? List.of() : List.copyOf(to);
-            cc = cc == null ? List.of() : List.copyOf(cc);
-            bcc = bcc == null ? List.of() : List.copyOf(bcc);
-        }
     }
 
     private record DecodedAttachment(String name, String mimeType, byte[] content) {

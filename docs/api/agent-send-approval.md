@@ -118,6 +118,94 @@ Content-Type: application/json
 
 状态更新使用条件更新（例如仅 `PENDING` 可批准、仅 `APPROVED` 可认领、仅 `SUBMITTING` 可写结果），重复批准不会重复提交。
 
-## 4. 后续章节
+## 4. 工作台审批接口
 
-工作台列表、详情、批准、拒绝、重试、按邮箱取消和结果样例在 A04.2 实现后补齐。迁移脚本：新装库使用 `01_schema.sql`，旧库执行 `db/mysql/04_agent_send_approval.sql`。
+以下接口使用工作台用户会话 `Authorization: Bearer <token>`。所有读写按当前用户过滤；其他用户访问返回 404。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /api/v1/agent/approvals` | 审批列表，可传 `mailboxId`、`status`、`page`、`pageSize` |
+| `GET /api/v1/agent/approvals/{requestId}` | 审批详情，含收件人、正文、附件元数据与结果 |
+| `POST /api/v1/agent/approvals/{requestId}/approve` | 批准并按服务端记录执行 |
+| `POST /api/v1/agent/approvals/{requestId}/reject` | 拒绝，body 可传 `reason` |
+| `POST /api/v1/agent/approvals/{requestId}/retry` | 失败重试，body 可传 `confirmResubmit` |
+| `POST /api/v1/agent/approvals/cancel-by-mailbox` | 按邮箱取消 `PENDING` / `APPROVED` 审批，body 传 `mailboxId`、`reason` |
+| `GET /api/v1/agent/approvals/{requestId}/attachments/{attachmentId}` | 下载审批附件，仅请求所属用户可访问 |
+
+列表只返回 `send_policy=APPROVAL_REQUIRED` 的请求，样例见 [approval-list.json](samples/approval-list.json)。详情直接展示创建时固定的收件人、正文和附件，见 [approval-detail.json](samples/approval-detail.json)。
+
+### 批准
+
+批准接口不接受客户端重新提交的收件人或正文，只使用 `agent_send_request` 里的服务端记录。处理顺序：
+
+1. 仅 `PENDING` 能条件更新为 `APPROVED`；重复批准或并发批准不会重复进入执行。
+2. 调用 `AgentKeyAuthorizer.revalidate(keyId)`，重新读取 Key、绑定邮箱和当前发信规则。
+3. 仅 `APPROVED` 能条件更新为 `SUBMITTING`；只有一个执行者能认领。
+4. 再查一次授权，然后按附件快照调用 Provider。
+5. 实际提交返回后才写 `SUBMITTED`；失败写 `FAILED`，可能已提交但结果不明写 `UNKNOWN`。
+
+成功结果见 [approval-approve-result.json](samples/approval-approve-result.json)。如果 Key 已撤销、被改成 `FORBIDDEN`、绑定邮箱变化或邮箱被删除，请求会转为 `CANCELLED` 并返回 409，不会调用 Provider。
+
+### 拒绝
+
+只接受 `PENDING`。成功后状态为 `REJECTED`，未绑定附件文件会清理，审计仍保留附件元数据。已批准、`SUBMITTING` 或已提交的请求不能拒绝。样例见 [approval-reject.json](samples/approval-reject.json)。
+
+### 失败与重试
+
+- `FAILED` 表示确认未提交，可直接重试：`{"confirmResubmit": false}`。
+- `UNKNOWN` 表示可能已提交，必须显式传 `{"confirmResubmit": true}` 才允许再次提交，避免重复投递。
+- `SUBMITTED` 的重试请求只返回当前结果，不会再次提交。
+- 每次重试都会重新校验 Key 与绑定邮箱；失败样例见 [approval-failed-result.json](samples/approval-failed-result.json)。
+
+### 按邮箱取消
+
+邮件工作台和 A05 删除原生邮箱时调用：
+
+```http
+POST /api/v1/agent/approvals/cancel-by-mailbox
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"mailboxId": 22, "reason": "删除邮箱"}
+```
+
+仅取消 `PENDING` 和 `APPROVED`，不取消 `SUBMITTING` 或已提交请求，返回实际取消数量，见 [cancel-by-mailbox.json](samples/cancel-by-mailbox.json)。A03 撤销 Key 或 A05 在 Core 内部调用时使用：
+
+```http
+POST /internal/v1/agent/send-requests/cancel-by-mailbox
+X-Internal-Token: <internal-token>
+{"userId": 1, "mailboxId": 22, "reason": "删除邮箱"}
+
+POST /internal/v1/agent/send-requests/cancel-by-key
+X-Internal-Token: <internal-token>
+{"keyId": "key_approval_01", "reason": "Key 已撤销"}
+```
+
+内部接口与现有 `/internal/v1/tools` 一样只应在受控网络访问。即使 A03/A05 没有及时调用取消接口，批准时的 `revalidate` 仍会拒绝已撤销 Key 或已删除邮箱。
+
+## 5. 状态与并发约束
+
+| 迁移 | 条件 |
+| --- | --- |
+| `PENDING -> APPROVED` | `markApprovedIfPending`，仅待审批 |
+| `APPROVED/FAILED/UNKNOWN -> SUBMITTING` | `claimForSubmission`，单次认领并累加 attempts |
+| `SUBMITTING -> SUBMITTED/FAILED/UNKNOWN` | `completeSubmission`，只有认领者能写结果 |
+| `PENDING -> REJECTED` | 条件更新，重复拒绝幂等 |
+| `PENDING/APPROVED -> CANCELLED` | 按邮箱/Key 批量取消，不影响提交中 |
+| `APPROVED -> CANCELLED` | 执行前授权重查失败 |
+| `SUBMITTING -> CANCELLED` | 认领后、实际提交前授权重查失败 |
+
+`SUBMITTING` 不代表发送成功；只有 Provider 返回提交结果后才进入 `SUBMITTED`。重复批准、重复重试和并发批准都由条件更新收敛为一次实际提交。
+
+## 6. 迁移与对接
+
+- 新装 MySQL 使用 [01_schema.sql](../../backend/src/main/resources/db/mysql/01_schema.sql) 中的 `agent_send_request`、`agent_send_attachment`。
+- 已运行 `03_mail_accounts.sql` 的旧库执行 [04_agent_send_approval.sql](../../backend/src/main/resources/db/mysql/04_agent_send_approval.sql)。
+- H2 开发库由 `schema.sql` 自动初始化。
+- A03.2 交付真实 `AgentKeyAuthorizer` 后，将 `smartmail.agent-keys.stub.enabled` 设为 `false`；撤销 Key 时应调用 `/internal/v1/agent/send-requests/cancel-by-key`。
+- A05 删除原生邮箱时调用 `/internal/v1/agent/send-requests/cancel-by-mailbox`，并继续复用 `mailboxId` 作为审批绑定资源 ID。
+- A05 原生邮箱发信时实现 `AgentMailboxGateway` 的 `MailboxKind.NATIVE` 分支；审批、状态和取消语义不需要重写。
+
+## 7. 已验证与待联调
+
+当前自动化覆盖：三种发信规则、绑定邮箱身份、审批持久化与附件、幂等、列表/详情、批准、拒绝、撤销 Key、规则改为禁止、并发批准、失败/未知重试、按邮箱/Key 取消、越权访问和附件下载。真实 Gmail/QQ/项目邮箱投递仍需要授权测试账号与地址后单独留证。
