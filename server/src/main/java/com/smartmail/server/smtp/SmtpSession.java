@@ -198,6 +198,8 @@ final class SmtpSession {
                 if (firstId == null) firstId = delivery.messageId();
             }
             write("250 2.0.0 Ok: queued as " + (firstId == null ? "unknown" : firstId));
+        } catch (InboundMailService.InactiveMailbox inactive) {
+            write("550 5.1.1 User unknown");
         } catch (RuntimeException ex) {
             log.error("Inbound message storage failed from {} to {}", fromAddress,
                     recipients.stream().map(Mailbox::address).toList(), ex);

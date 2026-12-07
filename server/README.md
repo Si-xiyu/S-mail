@@ -4,7 +4,7 @@ SMail Server 是原生邮箱的独立进程：负责项目域名下的地址分�
 
 - 选型、DNS、资源清单与外测缺口：[原生邮箱与 SMail Server 选型](../docs/design/native-mail-server.md)
 - Core 调用认证、错误码、删除时序和重试规则：[Core 对接契约](../docs/design/native-mail-core-contract.md)
-- 本轮测试与验收证据：[统一收件箱验收记录](../docs/design/unified-inbox.md#原生邮箱-server-本轮)
+- 本轮测试与验收证据：[统一收件箱验收记录](../docs/design/unified-inbox.md#原生邮箱-server本轮)
 
 ## 1. 组件与职责
 
@@ -178,17 +178,17 @@ cd server
 mvn -o test
 ```
 
-当前 14 个测试：
+当前 16 个测试：
 
 | 测试类 | 覆盖 |
 | --- | --- |
 | `MailboxLifecycleTest` | 创建、重复冲突、令牌拒绝、错误确认地址、删除、删除幂等、同地址重建、旧 ID 410 |
-| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱 |
+| `SmtpInboundTest` | 活动地址收信、未知地址 550、删除后 550、重建收信、附件、去重、删除重试不误删新邮箱、claim 残留恢复 |
 | `SmtpTlsTest` | STARTTLS 握手后投递 |
 | `OutboundSubmissionTest` | 提交/送达状态分离、Relay 回环、附件、Bcc、中文、幂等、删除后 submission 410 |
 | `OutboundFailureTest` | 202 已接收但 Relay 不可达时最终 FAILED |
 
-最近一次本机结果：`tests=14 failures=0 errors=0 skipped=0`。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
+最近一次本机结果：`tests=16 failures=0 errors=0 skipped=0`。手工启动还验证了创建 → SMTP 投递 → 列表读取 → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 旧 ID `410`。
 
 ## 7. 上线检查
 

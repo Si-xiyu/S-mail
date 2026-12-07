@@ -108,7 +108,7 @@ public class NativeMessageService {
     }
 
     public record AttachmentStream(StoredAttachment attachment, InputStream stream, long sizeBytes) {
-        public String filename() { return attachment.filename(); }
+        public String filename() { return attachment.filename() == null ? "attachment" : attachment.filename(); }
         public String contentType() { return attachment.contentType(); }
     }
 }

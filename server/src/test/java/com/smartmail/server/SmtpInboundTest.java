@@ -209,6 +209,30 @@ class SmtpInboundTest {
                 .andExpect(jsonPath("$.total").value(1));
     }
 
+    @Test
+    void deletionRetryHealsClaimLeftByCrash() throws Exception {
+        String local = "stale-" + suffix();
+        JsonNode first = create(local);
+        String oldId = first.get("id").asText();
+        String address = first.get("address").asText();
+        // Simulate a crash after status changed to DELETING but before the claim row was removed.
+        jdbc.update("UPDATE native_mailbox SET status = 'DELETING' WHERE id = ?", oldId);
+        mvc.perform(delete(BASE + "/" + oldId).header("X-SMail-Server-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmAddress\":\"" + address + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DELETED"));
+        JsonNode second = create(local);
+        try (SmtpTestClient client = new SmtpTestClient(smtp.getPort())) {
+            assertThat(client.deliver("alice@gmail.com", address,
+                    rawMessage(address, "after stale claim", "body", "<" + UUID.randomUUID() + "@gmail.com>")))
+                    .startsWith("250");
+        }
+        mvc.perform(get(BASE + "/" + second.get("id").asText() + "/messages")
+                        .header("X-SMail-Server-Token", TOKEN))
+                .andExpect(jsonPath("$.total").value(1));
+    }
+
     private JsonNode create(String localPart) throws Exception {
         MvcResult result = mvc.perform(post(BASE).header("X-SMail-Server-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)

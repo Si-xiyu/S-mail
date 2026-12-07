@@ -50,11 +50,6 @@ public class InboundMailService {
         }
         MailParser.ParsedMail parsed = parser.parse(raw);
         String dedupeKey = dedupeKey(parsed.rfcMessageId(), raw);
-        var existing = repository.findMessageByDedupe(mailbox.id(), dedupeKey);
-        if (existing.isPresent()) {
-            return new Delivery(existing.get().id(), true);
-        }
-
         String messageId = UUID.randomUUID().toString();
         long now = System.currentTimeMillis();
         List<String> writtenPaths = new ArrayList<>();
@@ -79,6 +74,10 @@ public class InboundMailService {
                     rawPath, parsed.text(), parsed.html(), !attachments.isEmpty(), now);
 
             transactions.executeWithoutResult(status -> {
+                var current = repository.lockMailbox(mailbox.id());
+                if (current.isEmpty() || !current.get().active()) {
+                    throw new InactiveMailbox();
+                }
                 var raced = repository.findMessageByDedupe(mailbox.id(), dedupeKey);
                 if (raced.isPresent()) {
                     throw new DuplicateDelivery(raced.get().id());
@@ -90,6 +89,9 @@ public class InboundMailService {
             });
             log.info("Stored inbound message {} for {}", messageId, mailbox.address());
             return new Delivery(messageId, false);
+        } catch (InactiveMailbox inactive) {
+            cleanup(writtenPaths);
+            throw inactive;
         } catch (DuplicateDelivery duplicate) {
             cleanup(writtenPaths);
             return new Delivery(duplicate.messageId, true);
@@ -140,6 +142,9 @@ public class InboundMailService {
     }
 
     public record Delivery(String messageId, boolean duplicate) {
+    }
+
+    public static final class InactiveMailbox extends RuntimeException {
     }
 
     private static final class DuplicateDelivery extends RuntimeException {

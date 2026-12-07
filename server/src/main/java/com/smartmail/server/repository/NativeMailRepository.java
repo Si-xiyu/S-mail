@@ -84,6 +84,14 @@ public class NativeMailRepository {
         return optional("SELECT * FROM native_mailbox WHERE id = ?", MAILBOX, id);
     }
 
+    /**
+     * Locks the mailbox row for the duration of the caller's transaction. Inbound delivery and
+     * permanent deletion both use it so a message cannot be stored after the mailbox is gone.
+     */
+    public Optional<Mailbox> lockMailbox(String id) {
+        return optional("SELECT * FROM native_mailbox WHERE id = ? FOR UPDATE", MAILBOX, id);
+    }
+
     public Optional<Mailbox> findActiveByAddress(String address) {
         return optional("""
                 SELECT m.* FROM native_mailbox m
@@ -252,6 +260,15 @@ public class NativeMailRepository {
                 SELECT * FROM native_submission WHERE mailbox_id = ?
                 ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?
                 """, SUBMISSION, mailboxId, limit, offset);
+    }
+
+    /**
+     * Atomically claims a queued submission so a second worker cannot send the same message.
+     * Returns 1 when this caller won the claim, 0 when another worker already took it.
+     */
+    public int claimSubmission(String id, long updatedAt) {
+        return jdbc.update("UPDATE native_submission SET status = 'DELIVERING', updated_at = ? "
+                + "WHERE id = ? AND status = 'QUEUED'", updatedAt, id);
     }
 
     public void updateSubmission(Submission submission) {

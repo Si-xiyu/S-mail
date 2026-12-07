@@ -91,7 +91,15 @@ public class NativeSmtpServer implements SmartLifecycle {
                     rejectBusy(socket);
                     continue;
                 }
-                workers.execute(() -> handle(socket));
+                try {
+                    workers.execute(() -> handle(socket));
+                } catch (java.util.concurrent.RejectedExecutionException ex) {
+                    connections.release();
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                    }
+                }
             } catch (IOException ex) {
                 if (running) log.warn("Native SMTP accept failed", ex);
             }

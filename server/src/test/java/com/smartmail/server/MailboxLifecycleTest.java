@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -31,6 +32,7 @@ class MailboxLifecycleTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
 
     @Test
     void createAndConflictAndAuth() throws Exception {
@@ -144,6 +146,18 @@ class MailboxLifecycleTest {
                         .content("{\"localPart\":\"bad..dots\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_LOCAL_PART"));
+    }
+
+    @Test
+    void orphanedClaimIsHealedWhenAddressIsRecreated() throws Exception {
+        JsonNode first = create("orphan");
+        String oldId = first.get("id").asText();
+        // Simulate a crash that removed the mailbox row but left its claim behind.
+        jdbc.update("DELETE FROM native_mailbox WHERE id = ?", oldId);
+        JsonNode recreated = create("orphan");
+        assertThat(recreated.get("id").asText()).isNotEqualTo(oldId);
+        mvc.perform(get(BASE + "/" + oldId).header("X-SMail-Server-Token", TOKEN))
+                .andExpect(status().isNotFound());
     }
 
     private JsonNode create(String localPart) throws Exception {

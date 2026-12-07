@@ -51,8 +51,14 @@ public class MailboxService {
         }
         try {
             Mailbox created = transactions.execute(status -> {
-                if (repository.findClaimMailboxId(address).isPresent()) {
-                    throw new ApiException(409, "ADDRESS_IN_USE", "address already has an active mailbox");
+                var claim = repository.findClaimMailboxId(address);
+                if (claim.isPresent()) {
+                    var owner = repository.findMailbox(claim.get());
+                    // Heal an orphaned claim left by a crash; never steal a live/deleting mailbox.
+                    if (owner.isPresent() && !owner.get().deleted()) {
+                        throw new ApiException(409, "ADDRESS_IN_USE", "address already has an active mailbox");
+                    }
+                    repository.deleteClaim(address, claim.get());
                 }
                 int generation = repository.maxGeneration(address) + 1;
                 long now = System.currentTimeMillis();
@@ -112,11 +118,16 @@ public class MailboxService {
         if (already) {
             return new DeleteResult(mailbox, true);
         }
-        if (mailbox.active()) {
-            repository.markDeleting(mailbox.id());
-            // Remove only this mailbox's claim. A newer mailbox for the same address keeps its own row.
-            repository.deleteClaim(mailbox.address(), mailbox.id());
-        }
+        transactions.executeWithoutResult(status -> {
+            var current = repository.lockMailbox(mailbox.id());
+            if (current.isEmpty()) return;
+            if (current.get().active()) {
+                repository.markDeleting(mailbox.id());
+            }
+            // Remove only this mailbox's claim. This also heals a crash between markDeleting and
+            // claim removal, and never touches a newer mailbox that reused the same address.
+            repository.deleteClaim(current.get().address(), mailbox.id());
+        });
         try {
             purge(mailbox.id());
         } catch (RuntimeException ex) {
@@ -144,6 +155,7 @@ public class MailboxService {
         repository.requeueDelivering();
         for (Mailbox mailbox : repository.findDeleting()) {
             try {
+                repository.deleteClaim(mailbox.address(), mailbox.id());
                 purge(mailbox.id());
                 log.info("Completed interrupted deletion of native mailbox {}", mailbox.id());
             } catch (RuntimeException ex) {
@@ -191,7 +203,7 @@ public class MailboxService {
 
     private String normalizeDisplayName(String displayName) {
         if (displayName == null) return null;
-        String value = displayName.trim();
+        String value = displayName.replaceAll("[\\r\\n]", " ").trim();
         return value.isEmpty() ? null : value.substring(0, Math.min(value.length(), 128));
     }
 

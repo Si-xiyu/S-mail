@@ -78,6 +78,10 @@ public class OutboundSubmissionService {
             throw new ApiException(400, "INVALID_RECIPIENT", "too many recipients");
         }
 
+        if (request.subject() != null
+                && (request.subject().contains("\r") || request.subject().contains("\n"))) {
+            throw new ApiException(400, "VALIDATION_ERROR", "subject contains a newline");
+        }
         String messageId = "<" + UUID.randomUUID() + "@" + mailboxes.domain() + ">";
         byte[] raw = buildMessage(mailbox, messageId, to, cc, bcc, request);
         if (raw.length > properties.getMaxMessageBytes()) {
@@ -102,8 +106,19 @@ public class OutboundSubmissionService {
             }
             throw new ApiException(409, "CONFLICT", "submission already exists");
         } catch (IOException ex) {
-            if (rawPath != null) storage.delete(rawPath);
+            cleanup(rawPath);
             throw new ApiException(500, "INTERNAL_ERROR", "cannot store outbound message");
+        } catch (RuntimeException ex) {
+            cleanup(rawPath);
+            throw ex;
+        }
+    }
+
+    private void cleanup(String rawPath) {
+        if (rawPath == null) return;
+        try {
+            storage.delete(rawPath);
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -145,8 +160,11 @@ public class OutboundSubmissionService {
                 message.setHeader("In-Reply-To", headerValue(request.inReplyTo()));
             }
             if (request.references() != null && !request.references().isEmpty()) {
-                message.setHeader("References", request.references().stream()
-                        .map(OutboundSubmissionService::headerValue).reduce((a, b) -> a + " " + b).orElse(""));
+                String references = request.references().stream()
+                        .filter(value -> value != null && !value.isBlank())
+                        .map(OutboundSubmissionService::headerValue)
+                        .reduce((a, b) -> a + " " + b).orElse("");
+                if (!references.isEmpty()) message.setHeader("References", references);
             }
 
             MimeBodyPart body = bodyPart(request);
@@ -160,7 +178,11 @@ public class OutboundSubmissionService {
             for (SubmissionDtos.AttachmentInput input : attachments) {
                 byte[] data;
                 try {
-                    data = Base64.getDecoder().decode(input.contentBase64());
+                    String encoded = input.contentBase64().replaceAll("\\s", "");
+                    if (!encoded.matches("[A-Za-z0-9+/=]+")) {
+                        throw new IllegalArgumentException("invalid base64 characters");
+                    }
+                    data = Base64.getDecoder().decode(encoded);
                 } catch (IllegalArgumentException ex) {
                     throw new ApiException(400, "VALIDATION_ERROR", "attachment is not valid base64");
                 }
@@ -171,6 +193,9 @@ public class OutboundSubmissionService {
                 MimeBodyPart attachment = new MimeBodyPart();
                 String contentType = input.contentType() == null || input.contentType().isBlank()
                         ? "application/octet-stream" : input.contentType();
+                if (contentType.contains("\r") || contentType.contains("\n")) {
+                    throw new ApiException(400, "VALIDATION_ERROR", "attachment contentType is invalid");
+                }
                 attachment.setDataHandler(new DataHandler(new ByteArrayDataSource(data, contentType)));
                 attachment.setFileName(safeFilename(input.filename()));
                 parts.add(attachment);

@@ -35,12 +35,13 @@ public class DeliveryService {
     public void deliver(Submission due) {
         Submission submission = repository.findSubmission(due.id()).orElse(null);
         if (submission == null || !"QUEUED".equals(submission.status())) return;
+        var mailbox = repository.findMailbox(submission.mailboxId());
+        if (mailbox.isEmpty() || !mailbox.get().active()) {
+            failOrRetry(submission, "mailbox is no longer active", true);
+            return;
+        }
         long now = System.currentTimeMillis();
-        repository.updateSubmission(new Submission(submission.id(), submission.mailboxId(),
-                submission.idempotencyKey(), submission.rfcMessageId(), submission.envelopeFrom(),
-                submission.recipientsJson(), submission.subject(), submission.rawPath(), "DELIVERING",
-                submission.attempts(), submission.lastError(), submission.nextAttemptAt(),
-                submission.createdAt(), now, submission.deliveredAt()));
+        if (repository.claimSubmission(submission.id(), now) != 1) return;
         try {
             List<String> recipients = objectMapper.readValue(submission.recipientsJson(), new TypeReference<>() {
             });

@@ -1,22 +1,28 @@
 package com.smartmail.server.config;
 
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
 
 @ConfigurationProperties(prefix = "smartmail.server")
+@Validated
 public class NativeServerProperties {
     /**
      * Shared secret expected in X-SMail-Server-Token for every internal API call.
      */
+    @NotBlank
     private String token = "smartmail-server-dev-token";
 
     /**
      * Domain used for every native mailbox address.
      */
+    @NotBlank
     private String domain = "smail.local";
 
     /**
      * Absolute or working-directory-relative root for raw mail and attachments.
      */
+    @NotBlank
     private String storagePath = "./storage/native";
 
     /**

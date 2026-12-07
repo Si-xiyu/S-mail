@@ -304,12 +304,13 @@ GET /internal/v1/native/mailboxes/{mailboxId}/submissions?limit=50&offset=0
 | 401 | `UNAUTHORIZED` | 内部令牌缺失/错误 |
 | 404 | `MAILBOX_NOT_FOUND` | 地址或内部 ID 从未存在 |
 | 404 | `MESSAGE_NOT_FOUND` | 邮件/附件不属于该邮箱 |
+| 404 | `SUBMISSION_NOT_FOUND` | submission 不属于该邮箱或不存在 |
 | 409 | `ADDRESS_IN_USE` | 活动地址冲突 |
 | 409 | `MAILBOX_DELETING` | 删除进行中，稍后重试 |
+| 409 | `MAILBOX_NOT_ACTIVE` | 邮箱处于不可读取状态 |
 | 410 | `MAILBOX_DELETED` | 内部 ID 已永久删除 |
 | 413 | `MESSAGE_TOO_LARGE` | 超过邮件大小限制 |
 | 503 | `DELETE_RETRY_REQUIRED` | 清理未完成，用同一 ID 重试 |
-| 503 | `DELIVERY_UNAVAILABLE` | 投递未配置/暂时不可用 |
 
 ## 7. 安全与运行约束
 

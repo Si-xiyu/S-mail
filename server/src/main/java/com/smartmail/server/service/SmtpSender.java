@@ -80,6 +80,8 @@ public class SmtpSender {
                     last = null;
                     break;
                 } catch (MessagingException ex) {
+                    DeliveryFailure failure = classify(ex);
+                    if (failure.permanent()) throw failure;
                     last = ex;
                 }
             }
