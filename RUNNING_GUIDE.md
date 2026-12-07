@@ -42,7 +42,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化、但还没有统一收件箱账号表的旧 MySQL 库执行一次 [03_mail_accounts.sql](./backend/src/main/resources/db/mysql/03_mail_accounts.sql)。已经执行过 03、但还没有 Provider 连接列的库再执行一次 [04_provider_connections.sql](./backend/src/main/resources/db/mysql/04_provider_connections.sql)；该脚本逐列检查，可重复执行。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。升级顺序为先备份、执行对应 SQL、再启动新版本。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化、但还没有统一收件箱账号表的旧 MySQL 库执行一次 [03_mail_accounts.sql](./backend/src/main/resources/db/mysql/03_mail_accounts.sql)。已经执行过 03、但还没有 Provider 连接列的库再执行一次 [04_provider_connections.sql](./backend/src/main/resources/db/mysql/04_provider_connections.sql)；已经执行过 03/04、但还没有正文重试标记的库再执行 [05_provider_body_retry.sql](./backend/src/main/resources/db/mysql/05_provider_body_retry.sql)。两个脚本都逐列检查，可重复执行。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。升级顺序为先备份、执行对应 SQL、再启动新版本。用下列命令启用此配置。
 
 ```bash
 cd backend

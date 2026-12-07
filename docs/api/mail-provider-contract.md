@@ -33,13 +33,15 @@
 - 新库只执行 [`01_schema.sql`](../../backend/src/main/resources/db/mysql/01_schema.sql)。
 - 从引入统一收件箱之前的旧库升级，执行 [`03_mail_accounts.sql`](../../backend/src/main/resources/db/mysql/03_mail_accounts.sql)。
 - 已经执行过 `03_mail_accounts.sql`、但还没有 Provider 连接列的库，执行 [`04_provider_connections.sql`](../../backend/src/main/resources/db/mysql/04_provider_connections.sql)。该脚本逐列检查，可重复执行。
+- 已经执行过 `03`/`04`、但还没有正文重试标记的库，执行 [`05_provider_body_retry.sql`](../../backend/src/main/resources/db/mysql/05_provider_body_retry.sql)。该脚本会补充 `needs_body` 列，并把旧占位邮件标记为待补全。
 
 旧 `QQ` / `PROJECT` 行没有连接配置时，仍按原 QQ 预设或部署配置同步，不需要重新授权。连接配置只在绑定或重新绑定时写入。
 
 重新绑定同一 `provider + email` 时：
 
-- 连接配置未变，仅更新凭据，保留已导入条目和 Gmail history 游标。
+- 连接配置未变，仅更新凭据，保留已导入条目、IMAP 同步游标和 Gmail history 游标。
 - IMAP 主机、端口或 TLS 变化时，清空同步游标、删除该账号的远端消息链接，并把旧条目标记为删除。消息身份命名空间包含连接配置，因此新服务器即使复用相同文件夹、UIDVALIDITY 和 UID，也不会覆盖或操作旧服务器的消息。Gmail 重授权不清空 history 游标。
+- 旧 QQ/PROJECT 行首次成功同步后会把解析出的端点写回账号，之后部署配置变化不会让旧行静默跟随新服务器。
 
 ## REST 接口
 
@@ -149,8 +151,8 @@
 
 ### 同步与断开
 
-- `POST /mail-accounts/{id}/sync`：返回 `{"imported": n}`。首次同步导入最近邮件，后续按游标增量同步；同一远端 UID 不重复导入。历史回填每次最多推进 10 封，不跳过更早的 UID；正向游标在 UID 查询失败处停止，下一次重试该 UID。
-- 正文流或 MIME 解析暂时失败时，邮件先以占位条目显示但不写远端链接，下一次同步会重新抓取并补全同一邮件；正文过大等确定性限制则保留占位并建立链接。
+- `POST /mail-accounts/{id}/sync`：返回 `{"imported": n}`。首次同步导入最近邮件，后续按游标增量同步；同一远端 UID 不重复导入。历史回填每次最多推进 10 封，遇到单封读取失败时保持当前 floor 重试，不跳过更早的 UID；正向游标在 UID 查询失败处停止。
+- 正文流或 MIME 解析暂时失败时，邮件先以占位条目显示，远端链接标记 `needs_body`；下一次同步即使游标已前进，也会把该远端键作为重试键重新抓取并补全同一邮件。正文过大等确定性限制则保留占位但不设重试标记。
 - `DELETE /mail-accounts/{id}`：清除本地凭据并保留已导入邮件条目。Gmail 额外尝试远端撤销授权；IMAP/SMTP 断开后后续同步返回 `400`，远端操作停止。
 
 ### Gmail OAuth
@@ -162,7 +164,7 @@
 | 场景 | HTTP | 说明 |
 | --- | --- | --- |
 | 未登录/令牌无效 | 401 | 所有邮箱账号接口 |
-| 参数缺失、provider/preset 不支持 | 400 | 校验失败 |
+| 参数缺失、provider/preset/TLS 值不支持 | 400 | 校验失败；未知 TLS 值不会被静默降级 |
 | IMAP/SMTP 认证或连通性失败 | 400（绑定） | 返回脱敏的协议错误 |
 | 账号不存在或不属于当前用户 | 404 | 不泄露其他用户账号 |
 | 账号已断开后同步 | 400 | 先重新绑定 |
@@ -174,7 +176,7 @@
 2. 测试通过后调用 `POST /mail-accounts`，只保存返回的 `id`，不要把 `secret` 写入 localStorage 或日志。
 3. 列表页读取 `GET /mail-accounts` 的 `provider`、`preset`、`imapHost`、`smtpHost`、`connected`、`syncError`。
 4. 同步按钮调用 `POST /mail-accounts/{id}/sync`；断开按钮调用 `DELETE /mail-accounts/{id}`。
-5. 旧版 QQ/PROJECT 表单可以继续只提交三个字段；新增 `CUSTOM` 时才展示主机、端口、TLS 字段。
+5. 旧版 QQ/PROJECT 表单可以继续只提交三个字段；新增 `CUSTOM` 时才展示主机、端口、TLS 字段。当前后端契约已就绪，工作台 UI 的 `CUSTOM` 表单/类型属于 A01.4，不在本工作包内。
 6. 需要真实联调时使用 [provider-live-check.sh](../../backend/scripts/provider-live-check.sh) 或本文 curl 样例。
 
 ## 给 Core/集成方的对齐点
