@@ -3,6 +3,7 @@ import { ElMessage, ElNotification } from 'element-plus'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as apiClient from '../api/client'
+import AccessControlDialog from '../components/AccessControlDialog.vue'
 import ComposeDialog from '../components/ComposeDialog.vue'
 import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import HelpDialog from '../components/HelpDialog.vue'
@@ -12,15 +13,18 @@ import MailList from '../components/MailList.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import Sidebar from '../components/Sidebar.vue'
 import TopBar from '../components/TopBar.vue'
+import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 
 const mailStore = useMailStore()
+const mailboxAdminStore = useMailboxAdminStore()
 const router = useRouter()
 const route = useRoute()
 const selectedItemId = ref<number | null>(null)
 const showCompose = ref(false)
 const showSettings = ref(false)
 const showMailAccounts = ref(false)
+const showAccessControl = ref(false)
 const showGlobalAgent = ref(false)
 const showHelp = ref(false)
 const syncing = ref(false)
@@ -75,6 +79,9 @@ onMounted(() => {
   void mailStore.reloadMailAccounts().catch(() => {
     // The account dialog offers explicit retry without blocking inbox loading.
   })
+  void mailboxAdminStore.loadApprovals('PENDING').catch(() => {
+    // Pending approval badge is optional; the dialog offers an explicit retry.
+  })
   const { gmail, ...query } = route.query
   if (gmail === 'connected' || gmail === 'failed') {
     showMailAccounts.value = true
@@ -114,6 +121,7 @@ const handleSelectMail = (itemId: number) => {
   <div class="mail-app">
     <TopBar
       @global-agent-click="showGlobalAgent = true"
+      @access-click="showAccessControl = true"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
     />
@@ -123,6 +131,7 @@ const handleSelectMail = (itemId: number) => {
         @compose-click="showCompose = true"
         @draft-click="showCompose = true"
         @accounts-click="showMailAccounts = true"
+        @access-click="showAccessControl = true"
         @settings-click="showSettings = true"
         @global-agent-click="showGlobalAgent = true"
         @help-click="showHelp = true"
@@ -133,6 +142,7 @@ const handleSelectMail = (itemId: number) => {
 
     <ComposeDialog v-model="showCompose" />
     <MailAccountsDialog v-model="showMailAccounts" />
+    <AccessControlDialog v-model="showAccessControl" />
     <SettingsDialog
       v-model="showSettings"
       v-model:poll-interval="pollInterval"

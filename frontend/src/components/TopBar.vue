@@ -2,16 +2,19 @@
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
 
 const emit = defineEmits<{
   globalAgentClick: []
+  accessClick: []
   helpClick: []
   settingsClick: []
 }>()
 
 const router = useRouter()
 const mailStore = useMailStore()
+const mailboxAdminStore = useMailboxAdminStore()
 
 const searchQuery = ref(mailStore.searchQuery)
 const showAdvanced = ref(false)
@@ -188,6 +191,12 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
         @click="emit('globalAgentClick')"
       >✨ 问全邮箱</button>
 
+      <button type="button" class="icon-button access-button" title="Key 与发信审批" @click="emit('accessClick')">
+        🔑
+        <span v-if="mailboxAdminStore.pendingApprovalCount > 0" class="pending-badge">
+          {{ mailboxAdminStore.pendingApprovalCount }}
+        </span>
+      </button>
       <button type="button" class="icon-button" title="设置" @click="emit('settingsClick')">⚙</button>
       <button type="button" class="icon-button" title="帮助" @click="emit('helpClick')">❓</button>
 
@@ -389,6 +398,25 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 
 .icon-button:hover {
   background: #f3f4f6;
+}
+
+.access-button {
+  position: relative;
+}
+
+.pending-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
 }
 
 .user-menu {

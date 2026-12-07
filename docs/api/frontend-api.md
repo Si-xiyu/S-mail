@@ -97,6 +97,84 @@ IMAP/SMTP 连接与测试共用以下可选字段，`preset=QQ` 时服务端使�
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 
+## 邮箱级 API Key
+
+每把 Key 绑定一个邮箱，读取权限和发信规则独立。同一邮箱可以签发多把 Key，撤销其中一把不影响其他 Key。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /mail-accounts/{accountId}/api-keys` | 列出该邮箱的 Key、状态、读取权限、发信规则和最近使用时间 |
+| `POST /mail-accounts/{accountId}/api-keys` | 签发 Key，提交 `name`、`readEnabled` 和 `sendPolicy` |
+| `DELETE /mail-accounts/{accountId}/api-keys/{keyId}` | 独立撤销一把 Key |
+
+签发请求与响应示例：
+
+```json
+{
+  "name": "review-agent",
+  "readEnabled": true,
+  "sendPolicy": "APPROVAL"
+}
+```
+
+```json
+{
+  "key": {
+    "id": 11,
+    "accountId": 3,
+    "name": "review-agent",
+    "keyPrefix": "smail_ab12",
+    "readEnabled": true,
+    "sendPolicy": "APPROVAL",
+    "status": "ACTIVE",
+    "createdAt": "2026-12-07T08:00:00Z",
+    "lastUsedAt": null,
+    "revokedAt": null
+  },
+  "plaintextKey": "smail_ab12_full_secret_value"
+}
+```
+
+`sendPolicy` 取 `DISABLED`（禁止发信）、`APPROVAL`（逐封审批）或 `ALLOWED`（允许直接发信）。`plaintextKey` 只在签发响应中出现一次；前端关闭提示后不再展示。撤销后 `status=REVOKED`，旧 Key 的请求必须被拒绝。
+
+## 发信审批
+
+审批绑定一封具体邮件和发起请求的 Key。列表展示发件邮箱、收件人、主题、正文、附件、请求时间、审批状态和执行结果。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /send-approvals?status=PENDING&accountId=3` | 按状态和邮箱筛选审批；`status=ALL` 返回全部历史 |
+| `POST /send-approvals/{approvalId}/approve` | 批准并触发发送，返回更新后的审批 |
+| `POST /send-approvals/{approvalId}/reject` | 拒绝，可选提交 `reason`，返回更新后的审批 |
+
+```json
+{
+  "id": 5,
+  "status": "PENDING",
+  "accountId": 3,
+  "accountEmail": "agent@smail.example",
+  "apiKeyId": 11,
+  "apiKeyName": "review-agent",
+  "to": ["alice@example.com"],
+  "cc": [],
+  "bcc": [],
+  "subject": "季度复盘",
+  "contentText": "请查收本季度复盘。",
+  "contentHtml": null,
+  "attachments": [
+    { "id": 3, "fileName": "report.pdf", "mimeType": "application/pdf", "fileSize": 2048 }
+  ],
+  "requestedAt": "2026-12-07T09:00:00Z",
+  "decidedAt": null,
+  "rejectionReason": null,
+  "executionStatus": null,
+  "executionError": null,
+  "resultMailId": null
+}
+```
+
+状态包括 `PENDING`、`APPROVED`、`REJECTED`、`EXECUTING`、`SENT`、`FAILED`、`CANCELLED`。只有 `PENDING` 显示批准和拒绝操作；批准后的实际发送结果由 `status`、`executionStatus`、`executionError` 和 `resultMailId` 反馈。拒绝原因可显示在已拒绝的审批上。
+
 ## AI 设置与工作台
 
 | 方法与路径 | 用途 |
