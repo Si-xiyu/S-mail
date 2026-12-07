@@ -60,8 +60,9 @@ export interface Category {
 }
 
 // ============ Mail Accounts ============
-export type MailAccountProvider = 'GMAIL' | 'QQ' | 'PROJECT' | 'IMAP_SMTP'
+export type MailAccountProvider = 'GMAIL' | 'QQ' | 'PROJECT' | 'CUSTOM' | 'NATIVE'
 export type ImapSecurity = 'SSL' | 'STARTTLS' | 'NONE'
+export type MailboxType = 'ACCOUNT' | 'NATIVE'
 
 export interface MailAccount {
   id: number
@@ -70,17 +71,23 @@ export interface MailAccount {
   connected: boolean
   lastSyncedAt: string | null
   syncError: string | null
+  preset?: string | null
+  imapHost?: string | null
+  imapPort?: number | null
+  imapSecurity?: ImapSecurity | string | null
+  smtpHost?: string | null
+  smtpPort?: number | null
+  smtpSecurity?: ImapSecurity | string | null
   displayName?: string | null
   isNative?: boolean
   nativeMailboxId?: number | string | null
 }
 
 export interface ConnectMailAccountPayload {
-  provider: Exclude<MailAccountProvider, 'GMAIL'>
+  provider: Exclude<MailAccountProvider, 'GMAIL' | 'NATIVE'>
   email: string
   secret: string
-  displayName?: string
-  preset?: 'QQ' | 'CUSTOM'
+  preset?: 'QQ' | 'CUSTOM' | 'PROJECT'
   imapHost?: string
   imapPort?: number
   imapSecurity?: ImapSecurity
@@ -90,11 +97,10 @@ export interface ConnectMailAccountPayload {
 }
 
 export interface ImapSmtpTestPayload {
-  provider?: 'QQ' | 'IMAP_SMTP'
+  provider: 'QQ' | 'CUSTOM' | 'PROJECT'
   email: string
   secret: string
-  displayName?: string
-  preset?: 'QQ' | 'CUSTOM'
+  preset?: 'QQ' | 'CUSTOM' | 'PROJECT'
   imapHost?: string
   imapPort?: number
   imapSecurity?: ImapSecurity
@@ -103,18 +109,27 @@ export interface ImapSmtpTestPayload {
   smtpSecurity?: ImapSecurity
 }
 
+export interface ImapFolderTestResult {
+  remoteName: string
+  localFolder: string
+  messageCount: number
+  unreadCount: number
+}
+
 export interface ImapSmtpTestResponse {
   ok: boolean
   imapOk: boolean
   imapMessage: string
   smtpOk: boolean
   smtpMessage: string
-  resolvedPreset: string
+  preset: string
   imapHost: string
   imapPort: number
+  imapSecurity: string
   smtpHost: string
   smtpPort: number
-  discoveredFolders: string[]
+  smtpSecurity: string
+  folders: ImapFolderTestResult[]
 }
 
 export interface SyncMailAccountResponse {
@@ -126,7 +141,7 @@ export interface SyncMailAccountResponse {
 }
 
 // ============ API Keys ============
-export type SendPolicy = 'DISABLED' | 'APPROVAL' | 'ALLOWED'
+export type SendPolicy = 'FORBIDDEN' | 'APPROVAL_REQUIRED' | 'ALLOWED'
 export type ApiKeyStatus = 'ACTIVE' | 'REVOKED'
 
 export interface MailApiKey {
@@ -140,6 +155,7 @@ export interface MailApiKey {
   createdAt: string
   lastUsedAt?: string | null
   revokedAt?: string | null
+  revokedReason?: string | null
 }
 
 export interface IssueMailApiKeyPayload {
@@ -153,14 +169,44 @@ export interface IssueMailApiKeyResponse {
   plaintextKey: string
 }
 
+/** 后端 /mailboxes/{type}/{id}/agent-keys 的返回结构。 */
+export interface AgentKeyDto {
+  keyId: number
+  keyPrefix: string
+  name: string
+  mailbox: {
+    type: MailboxType
+    id: number
+    address: string
+    provider: string
+  }
+  permissions: {
+    read: boolean
+    sendPolicy: SendPolicy
+    canSendDirectly: boolean
+    requiresApproval: boolean
+  }
+  status: ApiKeyStatus
+  createdAt: string
+  lastUsedAt?: string | null
+  revokedAt?: string | null
+  revokedReason?: string | null
+}
+
+export interface IssuedAgentKeyDto {
+  key: string
+  agentKey: AgentKeyDto
+}
+
 // ============ Send Approvals ============
 export type SendApprovalStatus =
   | 'PENDING'
   | 'APPROVED'
-  | 'REJECTED'
-  | 'EXECUTING'
-  | 'SENT'
+  | 'SUBMITTING'
+  | 'SUBMITTED'
   | 'FAILED'
+  | 'UNKNOWN'
+  | 'REJECTED'
   | 'CANCELLED'
 
 export interface SendApprovalAttachment {
@@ -168,29 +214,90 @@ export interface SendApprovalAttachment {
   fileName: string
   mimeType?: string
   fileSize: number
+  downloadUrl?: string | null
+}
+
+export interface AgentRecipientsDto {
+  to: string[]
+  cc: string[]
+  bcc: string[]
+}
+
+export interface AgentApprovalSummaryDto {
+  requestId: string
+  mailboxId: number
+  mailboxEmail: string
+  keyId: string
+  subject: string
+  recipients: AgentRecipientsDto
+  status: SendApprovalStatus
+  attachmentCount: number
+  attempts: number
+  createdAt: string
+  updatedAt?: string | null
+  submittedAt?: string | null
+}
+
+export interface AgentApprovalDetailDto extends AgentApprovalSummaryDto {
+  mailboxKind: string
+  sendPolicy: SendPolicy
+  contentText: string
+  contentHtml?: string | null
+  attachments: Array<{
+    id: number
+    name: string
+    mimeType?: string
+    fileSize: number
+    sha256?: string
+    downloadUrl?: string | null
+  }>
+  result?: {
+    status: string
+    mailId?: number | null
+    messageNo?: string | null
+    submitted?: string[]
+    error?: string | null
+  } | null
+  errorMessage?: string | null
+  rejectReason?: string | null
+  cancelReason?: string | null
+  approvedAt?: string | null
+  rejectedAt?: string | null
+  cancelledAt?: string | null
+  submittingAt?: string | null
+  completedAt?: string | null
 }
 
 export interface SendApproval {
-  id: number
+  id: string
   status: SendApprovalStatus
   accountId: number
   accountEmail: string
-  apiKeyId?: number | null
-  apiKeyName?: string | null
+  apiKeyId?: string | null
   to: string[]
   cc?: string[]
   bcc?: string[]
   subject: string
-  contentText: string
+  contentText?: string
   contentHtml?: string | null
-  attachments: SendApprovalAttachment[]
+  attachments?: SendApprovalAttachment[]
+  attachmentCount: number
   requestedAt: string
+  updatedAt?: string | null
   decidedAt?: string | null
-  decidedByName?: string | null
   rejectionReason?: string | null
+  cancelReason?: string | null
+  attempts: number
   executionStatus?: string | null
   executionError?: string | null
   resultMailId?: number | null
+}
+
+export interface SendApprovalPage {
+  records: SendApproval[]
+  total: number
+  page: number
+  pageSize: number
 }
 
 export interface DecideSendApprovalPayload {

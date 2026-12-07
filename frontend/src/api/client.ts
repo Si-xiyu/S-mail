@@ -9,6 +9,9 @@ import type {
   AiComposeResponse,
   AiRewritePayload,
   AiRewriteResponse,
+  AgentApprovalDetailDto,
+  AgentApprovalSummaryDto,
+  AgentKeyDto,
   Category,
   CreateNativeMailboxPayload,
   DailyBriefingResponse,
@@ -16,6 +19,7 @@ import type {
   DecideSendApprovalPayload,
   ImapSmtpTestPayload,
   ImapSmtpTestResponse,
+  IssuedAgentKeyDto,
   IssueMailApiKeyPayload,
   IssueMailApiKeyResponse,
   MailAccount,
@@ -31,6 +35,7 @@ import type {
   PreSendCheckResponse,
   ReanalyzeRecentResponse,
   SendApproval,
+  SendApprovalPage,
   SendApprovalStatus,
   SendMailPayload,
   SyncMailAccountResponse,
@@ -217,7 +222,7 @@ export async function connectMailAccount(payload: ConnectMailAccountPayload): Pr
 }
 
 export async function testImapSmtpConnection(payload: ImapSmtpTestPayload): Promise<ImapSmtpTestResponse> {
-  const { data } = await http.post<ApiResponse<ImapSmtpTestResponse>>('/mail-accounts/imap/test', payload, {
+  const { data } = await http.post<ApiResponse<ImapSmtpTestResponse>>('/mail-accounts/test', payload, {
     timeout: 45000
   })
   if (data.code !== 0) throw new ApiError(data.message || '连接测试失败')
@@ -244,56 +249,131 @@ export async function disconnectMailAccount(accountId: number): Promise<void> {
 }
 
 // ============ 邮箱级 API Key ============
+const mapAgentKey = (dto: AgentKeyDto): MailApiKey => ({
+  id: dto.keyId,
+  accountId: dto.mailbox.id,
+  name: dto.name,
+  keyPrefix: dto.keyPrefix,
+  readEnabled: dto.permissions.read,
+  sendPolicy: dto.permissions.sendPolicy,
+  status: dto.status,
+  createdAt: dto.createdAt,
+  lastUsedAt: dto.lastUsedAt,
+  revokedAt: dto.revokedAt,
+  revokedReason: dto.revokedReason
+})
+
+const mailboxKeysPath = (accountId: number) => `/mailboxes/ACCOUNT/${accountId}/agent-keys`
+
 export async function listMailboxApiKeys(accountId: number): Promise<MailApiKey[]> {
-  const { data } = await http.get<ApiResponse<MailApiKey[]>>(`/mail-accounts/${accountId}/api-keys`)
+  const { data } = await http.get<ApiResponse<AgentKeyDto[]>>(mailboxKeysPath(accountId))
   if (data.code !== 0) throw new ApiError(data.message || '无法读取 API Key')
-  return data.data || []
+  return (data.data || []).map(mapAgentKey)
 }
 
 export async function issueMailboxApiKey(
   accountId: number,
   payload: IssueMailApiKeyPayload
 ): Promise<IssueMailApiKeyResponse> {
-  const { data } = await http.post<ApiResponse<IssueMailApiKeyResponse>>(
-    `/mail-accounts/${accountId}/api-keys`, payload
-  )
+  const { data } = await http.post<ApiResponse<IssuedAgentKeyDto>>(mailboxKeysPath(accountId), {
+    name: payload.name,
+    readAllowed: payload.readEnabled,
+    sendPolicy: payload.sendPolicy
+  })
   if (data.code !== 0) throw new ApiError(data.message || '签发 API Key 失败')
-  return data.data
+  return {
+    key: mapAgentKey(data.data.agentKey),
+    plaintextKey: data.data.key
+  }
 }
 
 export async function revokeMailboxApiKey(accountId: number, keyId: number): Promise<void> {
-  const { data } = await http.delete<ApiResponse<void>>(`/mail-accounts/${accountId}/api-keys/${keyId}`)
+  const { data } = await http.delete<ApiResponse<void>>(`${mailboxKeysPath(accountId)}/${keyId}`)
   if (data.code !== 0) throw new ApiError(data.message || '撤销 API Key 失败')
 }
 
 // ============ 发信审批 ============
+const mapApprovalSummary = (dto: AgentApprovalSummaryDto): SendApproval => ({
+  id: dto.requestId,
+  status: dto.status,
+  accountId: dto.mailboxId,
+  accountEmail: dto.mailboxEmail,
+  apiKeyId: dto.keyId,
+  to: dto.recipients?.to || [],
+  cc: dto.recipients?.cc || [],
+  bcc: dto.recipients?.bcc || [],
+  subject: dto.subject,
+  attachmentCount: dto.attachmentCount ?? 0,
+  requestedAt: dto.createdAt,
+  updatedAt: dto.updatedAt,
+  attempts: dto.attempts ?? 0
+})
+
+const mapApprovalDetail = (dto: AgentApprovalDetailDto): SendApproval => ({
+  ...mapApprovalSummary(dto),
+  contentText: dto.contentText,
+  contentHtml: dto.contentHtml,
+  attachments: (dto.attachments || []).map(item => ({
+    id: item.id,
+    fileName: item.name,
+    mimeType: item.mimeType,
+    fileSize: item.fileSize,
+    downloadUrl: item.downloadUrl
+  })),
+  decidedAt: dto.approvedAt || dto.rejectedAt || dto.cancelledAt || null,
+  rejectionReason: dto.rejectReason,
+  cancelReason: dto.cancelReason,
+  executionStatus: dto.result?.status || null,
+  executionError: dto.errorMessage || dto.result?.error || null,
+  resultMailId: dto.result?.mailId ?? null
+})
+
 export async function listSendApprovals(params: {
   status?: SendApprovalStatus | 'ALL'
   accountId?: number
-} = {}): Promise<SendApproval[]> {
-  const { data } = await http.get<ApiResponse<SendApproval[]>>('/send-approvals', {
+  page?: number
+  pageSize?: number
+} = {}): Promise<SendApprovalPage> {
+  const { data } = await http.get<ApiResponse<PageResponse<AgentApprovalSummaryDto>>>('/agent/approvals', {
     params: {
-      status: params.status || undefined,
-      accountId: params.accountId
+      mailboxId: params.accountId,
+      status: !params.status || params.status === 'ALL' ? undefined : params.status,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 20
     }
   })
   if (data.code !== 0) throw new ApiError(data.message || '无法读取发信审批')
-  return data.data || []
+  return {
+    records: (data.data.records || []).map(mapApprovalSummary),
+    total: data.data.total,
+    page: data.data.page,
+    pageSize: data.data.pageSize
+  }
 }
 
-export async function approveSendApproval(approvalId: number): Promise<SendApproval> {
-  const { data } = await http.post<ApiResponse<SendApproval>>(`/send-approvals/${approvalId}/approve`)
+export async function getSendApproval(approvalId: string): Promise<SendApproval> {
+  const { data } = await http.get<ApiResponse<AgentApprovalDetailDto>>(`/agent/approvals/${encodeURIComponent(approvalId)}`)
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取审批详情')
+  return mapApprovalDetail(data.data)
+}
+
+export async function approveSendApproval(approvalId: string): Promise<SendApproval> {
+  const { data } = await http.post<ApiResponse<AgentApprovalDetailDto>>(
+    `/agent/approvals/${encodeURIComponent(approvalId)}/approve`
+  )
   if (data.code !== 0) throw new ApiError(data.message || '批准发信失败')
-  return data.data
+  return mapApprovalDetail(data.data)
 }
 
 export async function rejectSendApproval(
-  approvalId: number,
+  approvalId: string,
   payload: DecideSendApprovalPayload = {}
 ): Promise<SendApproval> {
-  const { data } = await http.post<ApiResponse<SendApproval>>(`/send-approvals/${approvalId}/reject`, payload)
+  const { data } = await http.post<ApiResponse<AgentApprovalDetailDto>>(
+    `/agent/approvals/${encodeURIComponent(approvalId)}/reject`, payload
+  )
   if (data.code !== 0) throw new ApiError(data.message || '拒绝发信失败')
-  return data.data
+  return mapApprovalDetail(data.data)
 }
 
 // ============ 原生邮箱 ============

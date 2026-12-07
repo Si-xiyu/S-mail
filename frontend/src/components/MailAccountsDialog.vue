@@ -26,7 +26,8 @@ const providerLabels: Record<MailAccountProvider, string> = {
   GMAIL: 'Gmail',
   QQ: 'QQ 邮箱',
   PROJECT: '项目邮箱',
-  IMAP_SMTP: 'IMAP / SMTP'
+  CUSTOM: 'IMAP / SMTP',
+  NATIVE: '原生邮箱'
 }
 
 const connectedCount = computed(() => mailStore.mailAccounts.filter(account => account.connected).length)
@@ -45,6 +46,7 @@ const loadAccounts = async () => {
 
 watch(() => props.modelValue, open => {
   reconnectAccount.value = null
+  formBusy.value = false
   formKey.value += 1
   if (open) {
     syncFeedback.value = {}
@@ -65,31 +67,21 @@ const connectGmail = async () => {
 }
 
 const onConnected = async (accountId: number) => {
-  await loadAccounts()
-  const account = mailStore.mailAccounts.find(item => item.id === accountId)
-  if (account) {
-    await sync(account)
-    return
-  }
-  try {
-    await mailStore.refreshCurrent()
-  } catch {
-    // The account is connected even if the current view cannot refresh.
-  }
+  await syncById(accountId)
 }
 
-const sync = async (account: MailAccount) => {
+const syncById = async (accountId: number) => {
   if (syncingId.value !== null) return
-  syncingId.value = account.id
-  syncFeedback.value = { ...syncFeedback.value, [account.id]: '' }
+  syncingId.value = accountId
+  syncFeedback.value = { ...syncFeedback.value, [accountId]: '' }
   try {
-    const result = await apiClient.syncMailAccount(account.id)
+    const result = await apiClient.syncMailAccount(accountId)
     const imported = result.imported ?? 0
     syncFeedback.value = {
       ...syncFeedback.value,
-      [account.id]: imported === 0 ? '同步完成，未导入新邮件' : `同步完成，导入 ${imported} 封邮件`
+      [accountId]: imported === 0 ? '同步完成，未导入新邮件' : `同步完成，导入 ${imported} 封邮件`
     }
-    ElMessage.success(syncFeedback.value[account.id])
+    ElMessage.success(syncFeedback.value[accountId])
     try {
       await mailStore.refreshCurrent()
     } catch (error) {
@@ -97,13 +89,15 @@ const sync = async (account: MailAccount) => {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : '同步失败'
-    syncFeedback.value = { ...syncFeedback.value, [account.id]: message }
+    syncFeedback.value = { ...syncFeedback.value, [accountId]: message }
     ElMessage.error(message)
   } finally {
     await loadAccounts()
     syncingId.value = null
   }
 }
+
+const sync = (account: MailAccount) => syncById(account.id)
 
 const disconnect = async (account: MailAccount) => {
   try {
@@ -200,7 +194,7 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
       <h3>添加邮箱</h3>
       <p class="ai-data-notice">开启 AI 时，已同步的邮件可能由你在设置中配置的模型服务分析。</p>
       <div class="gmail-row">
-        <el-button :disabled="busy" @click="connectGmail">连接 Gmail（OAuth）</el-button>
+        <el-button :disabled="busy || formBusy" @click="connectGmail">连接 Gmail（OAuth）</el-button>
         <span class="gmail-hint">使用 Google 账号授权，SMail 不保存你的 Google 密码。</span>
       </div>
       <ImapSmtpConnectForm

@@ -36,7 +36,6 @@ const testResult = ref<ImapSmtpTestResponse | null>(null)
 const form = reactive({
   email: '',
   secret: '',
-  displayName: '',
   imapHost: QQ_IMAP_HOST,
   imapPort: QQ_IMAP_PORT,
   imapSecurity: 'SSL' as ImapSecurity,
@@ -70,13 +69,18 @@ const applyPreset = (target: Preset, manual: boolean) => {
 const resetFromAccount = (account: MailAccount | null) => {
   form.email = account?.email || ''
   form.secret = ''
-  form.displayName = account?.displayName || ''
   testResult.value = null
   presetTouched.value = Boolean(account)
   if (account?.provider === 'PROJECT') {
     applyPreset('PROJECT', false)
-  } else if (account?.provider === 'IMAP_SMTP') {
+  } else if (account?.provider === 'CUSTOM') {
     applyPreset('CUSTOM', false)
+    form.imapHost = account.imapHost || ''
+    form.imapPort = account.imapPort || 993
+    form.imapSecurity = (account.imapSecurity as ImapSecurity) || 'SSL'
+    form.smtpHost = account.smtpHost || ''
+    form.smtpPort = account.smtpPort || 465
+    form.smtpSecurity = (account.smtpSecurity as ImapSecurity) || 'SSL'
   } else {
     applyPreset('QQ', false)
   }
@@ -127,15 +131,14 @@ const validate = (): boolean => {
 }
 
 const buildPayload = (): ConnectMailAccountPayload => {
-  const provider = preset.value === 'QQ' ? 'QQ' : preset.value === 'PROJECT' ? 'PROJECT' : 'IMAP_SMTP'
+  const provider = preset.value === 'QQ' ? 'QQ' : preset.value === 'PROJECT' ? 'PROJECT' : 'CUSTOM'
   if (isProject.value) {
-    return { provider, email: form.email.trim(), secret: form.secret }
+    return { provider, email: form.email.trim(), secret: form.secret, preset: 'PROJECT' }
   }
   return {
     provider,
     email: form.email.trim(),
     secret: form.secret,
-    displayName: form.displayName.trim() || undefined,
     preset: isCustom.value ? 'CUSTOM' : 'QQ',
     imapHost: form.imapHost.trim() || undefined,
     imapPort: form.imapPort || undefined,
@@ -242,16 +245,6 @@ const handleConnect = async () => {
           required
         />
       </label>
-      <label v-if="!isProject">
-        <span>发件显示名称（可选）</span>
-        <input
-          v-model.trim="form.displayName"
-          type="text"
-          maxlength="64"
-          :disabled="isBusy"
-          placeholder="默认使用邮箱地址"
-        />
-      </label>
     </div>
 
     <p v-if="preset === 'QQ'" class="server-note">
@@ -296,8 +289,8 @@ const handleConnect = async () => {
     <div v-if="testResult" class="test-result" :class="testResult.ok ? 'ok' : 'error'" role="status">
       <div><strong>IMAP</strong> {{ testResult.imapOk ? '✓' : '✕' }} {{ testResult.imapMessage }}</div>
       <div><strong>SMTP</strong> {{ testResult.smtpOk ? '✓' : '✕' }} {{ testResult.smtpMessage }}</div>
-      <div v-if="testResult.discoveredFolders?.length" class="folder-list">
-        发现文件夹：{{ testResult.discoveredFolders.join('、') }}
+      <div v-if="testResult.folders?.length" class="folder-list">
+        发现文件夹：{{ testResult.folders.map(folder => folder.remoteName).join('、') }}
       </div>
     </div>
 

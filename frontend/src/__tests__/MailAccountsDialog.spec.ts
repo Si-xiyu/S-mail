@@ -86,12 +86,17 @@ describe('MailAccountsDialog', () => {
       imapMessage: 'IMAP 登录成功',
       smtpOk: true,
       smtpMessage: 'SMTP 登录成功',
-      resolvedPreset: 'CUSTOM',
+      preset: 'CUSTOM',
       imapHost: 'imap.example.com',
       imapPort: 993,
+      imapSecurity: 'SSL',
       smtpHost: 'smtp.example.com',
       smtpPort: 465,
-      discoveredFolders: ['INBOX', 'Sent']
+      smtpSecurity: 'SSL',
+      folders: [
+        { remoteName: 'INBOX', localFolder: 'INBOX', messageCount: 2, unreadCount: 1 },
+        { remoteName: 'Sent', localFolder: 'SENT', messageCount: 1, unreadCount: 0 }
+      ]
     })
     vi.mocked(apiClient.connectMailAccount).mockResolvedValue({ id: 50 })
 
@@ -108,7 +113,7 @@ describe('MailAccountsDialog', () => {
     await flushPromises()
 
     expect(apiClient.testImapSmtpConnection).toHaveBeenCalledWith(expect.objectContaining({
-      provider: 'IMAP_SMTP',
+      provider: 'CUSTOM',
       email: 'agent@example.com',
       secret: 'secret-code',
       preset: 'CUSTOM',
@@ -126,7 +131,7 @@ describe('MailAccountsDialog', () => {
     await flushPromises()
 
     expect(apiClient.connectMailAccount).toHaveBeenCalledWith(expect.objectContaining({
-      provider: 'IMAP_SMTP',
+      provider: 'CUSTOM',
       preset: 'CUSTOM',
       email: 'agent@example.com',
       imapHost: 'imap.example.com',
@@ -173,7 +178,8 @@ describe('MailAccountsDialog', () => {
     expect(apiClient.connectMailAccount).toHaveBeenCalledWith({
       provider: 'PROJECT',
       email: 'project@smail.local',
-      secret: 'project-secret'
+      secret: 'project-secret',
+      preset: 'PROJECT'
     })
   })
 
@@ -202,12 +208,14 @@ describe('MailAccountsDialog', () => {
       imapMessage: 'IMAP 登录成功',
       smtpOk: true,
       smtpMessage: 'SMTP 登录成功',
-      resolvedPreset: 'CUSTOM',
+      preset: 'CUSTOM',
       imapHost: 'imap.example.com',
       imapPort: 993,
+      imapSecurity: 'SSL',
       smtpHost: 'smtp.example.com',
       smtpPort: 465,
-      discoveredFolders: ['INBOX']
+      smtpSecurity: 'SSL',
+      folders: [{ remoteName: 'INBOX', localFolder: 'INBOX', messageCount: 1, unreadCount: 0 }]
     })
 
     const wrapper = mountDialog()

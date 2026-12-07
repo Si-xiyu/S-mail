@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import * as apiClient from '../api/client'
+import { useMailboxAdminStore } from './mailboxAdminStore'
 import type { Label, Mail, MailItem, User } from '../types'
 import type {
   AdvancedSearchParams,
@@ -223,6 +224,11 @@ export const useMailStore = defineStore('mail', () => {
     }
     localStorage.removeItem('smartmail_token')
     localStorage.removeItem('smartmail_user')
+    try {
+      useMailboxAdminStore().reset()
+    } catch {
+      // Logout must still clear local mail state if the admin store is unavailable.
+    }
     user.value = null
     mailboxItems.value = []
     selectedItemIds.value = []
@@ -453,6 +459,12 @@ export const useMailStore = defineStore('mail', () => {
     searchQuery.value = ''
     advancedFilters.value = {}
     await selectLabel(currentLabel.value)
+  }
+
+  const clearMailCaches = (): void => {
+    mailDetailCache.value.clear()
+    workspaceDetailCache.value.clear()
+    mailThreadCache.value.clear()
   }
 
   const refreshCurrent = async (): Promise<void> => {
@@ -945,6 +957,7 @@ export const useMailStore = defineStore('mail', () => {
     searchMailbox,
     clearSearch,
     refreshCurrent,
+    clearMailCaches,
     refreshWorkspaceViews,
     refreshAgentHealth,
     applyNotificationCounts,

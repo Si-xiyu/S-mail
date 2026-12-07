@@ -6,6 +6,11 @@ import NativeMailboxDialog from '../components/NativeMailboxDialog.vue'
 import type { NativeMailbox } from '../types/mail'
 
 vi.mock('../api/client', () => ({
+  ApiError: class ApiError extends Error {
+    constructor(message: string, public readonly status?: number) {
+      super(message)
+    }
+  },
   listNativeMailboxes: vi.fn(),
   createNativeMailbox: vi.fn(),
   deleteNativeMailbox: vi.fn()
@@ -151,6 +156,42 @@ describe('NativeMailboxDialog', () => {
 
     expect(apiClient.deleteNativeMailbox).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('删除结果')
+  })
+
+  it('allows retrying a mailbox left in DELETING with the same internal id', async () => {
+    vi.mocked(apiClient.listNativeMailboxes).mockResolvedValue([mailbox({ status: 'DELETING' })])
+    vi.mocked(apiClient.deleteNativeMailbox).mockResolvedValue({
+      id: 12,
+      address: 'review@smail.local',
+      status: 'DELETED',
+      alreadyDeleted: false,
+      deletedAt: '2026-12-07T09:00:00'
+    })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await buttonByText(wrapper, '继续删除').trigger('click')
+    await wrapper.find('input[aria-label="确认删除 review@smail.local"]').setValue('review@smail.local')
+    await buttonByText(wrapper, '确认永久删除').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.deleteNativeMailbox).toHaveBeenCalledWith(12, 'review@smail.local')
+  })
+
+  it('uses a stable message when the server returns an empty conflict body', async () => {
+    vi.mocked(apiClient.createNativeMailbox).mockRejectedValue(
+      new apiClient.ApiError('', 409)
+    )
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('input[aria-label="原生邮箱地址前缀"]').setValue('review')
+    await wrapper.find('form.create-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('该地址已被占用，请更换地址前缀')
   })
 
   it('surfaces duplicate address conflicts from the server', async () => {

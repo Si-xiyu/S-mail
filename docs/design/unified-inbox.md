@@ -17,7 +17,7 @@
 
 多账号统一收件箱的阶段记录中，Spring Boot 测试 45 项、前端测试 12 项、Agent 测试 45 项，且前端生产构建通过。回环 GreenMail 联调覆盖 SMTPS 提交、IMAPS 接收、中文正文与附件、重复同步去重、账号和附件隔离、远端已读更新。Gmail 接入有本地合约测试。
 
-本轮前端在原有 12 项测试上新增账号接入、Key/审批、原生邮箱、跨账号回归和竞态用例，共 35 项前端测试通过，`vue-tsc` 与生产构建通过。交互测试使用 API 替身覆盖 QQ 预设、自定义 IMAP/SMTP、连接测试、连接后同步、旧 PROJECT 重连、多把 Key、独立撤销、审批明细与决定、原生邮箱创建/地址确认删除/失败重试，以及来源筛选、分页、附件和回复账号。`npm run test:e2e` 另用真实 Chromium 加 API 替身跑通账号连接、PROJECT 重连、Key 签发、审批和原生邮箱创建/删除的浏览器链路。以上仍是前端替身级证据；真实 Gmail OAuth、QQ 授权、通用 IMAP/SMTP、Key/审批和原生邮箱后端链路仍需在后端合入后单独留证。
+本轮前端在原有 12 项测试上新增账号接入、Key/审批、原生邮箱、跨账号回归、会话隔离和竞态用例，共 42 项前端测试通过，`vue-tsc` 与生产构建通过。交互测试使用 API 替身覆盖 QQ 预设、自定义 IMAP/SMTP、连接测试、连接后同步、旧 PROJECT 重连、多把 Key、独立撤销、审批明细与决定、原生邮箱创建/地址确认删除/失败重试，以及来源筛选、分页、附件和回复账号。`npm run test:e2e` 另用真实 Chromium 加 API 替身跑通账号连接、PROJECT 重连、Key 签发、审批和原生邮箱创建/删除的浏览器链路。前端接口已按 `feature/v1-mail-providers`、`feature/v1-core-keys`、`feature/v1-send-approval`、`feature/v1-native-integration` 的最终契约对齐：`CUSTOM` provider、`/mail-accounts/test`、`/mailboxes/ACCOUNT/{id}/agent-keys`、`/agent/approvals` 和 `/native-mailboxes`。这些后端分支尚未合入 `dev/main`，因此真实 Gmail OAuth、QQ 授权、通用 IMAP/SMTP、Key/审批和原生邮箱浏览器链路仍需在合并后单独留证。
 
 ## 真实联调记录
 

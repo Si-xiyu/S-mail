@@ -63,121 +63,144 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 ## 邮箱账号与来源
 
-这里的邮箱账号指已连接的 Provider 账号。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。`QQ` 继续接受邮箱授权码并自动使用 QQ 预设服务器；`IMAP_SMTP` 用于任意服务器配置，连接前可以单独测试收信和发信。
+这里的邮箱账号指 `mail_account` 中的邮箱身份。`provider` 取 `GMAIL`、`QQ`、`PROJECT`、`CUSTOM` 或 `NATIVE`。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。`QQ` 继续接受邮箱授权码并自动使用 QQ 预设服务器；`CUSTOM` 用于任意 IMAP/SMTP 配置，连接前可以单独测试收信和发信；`NATIVE` 由原生邮箱创建接口产生。
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步及同步错误 |
-| `POST /mail-accounts` | 连接邮箱。`QQ`/`PROJECT` 保持原有 `provider`、`email`、`secret`；任意 IMAP/SMTP 使用 `provider=IMAP_SMTP` 并提交下面的服务器字段 |
-| `POST /mail-accounts/imap/test` | 使用与连接相同的字段测试 IMAP 登录、SMTP 登录和文件夹发现，不创建账号 |
+| `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步、同步错误和非敏感连接配置 |
+| `POST /mail-accounts/test` | 使用与连接相同的字段测试 IMAP 登录、SMTP 登录和文件夹发现，不创建账号 |
+| `POST /mail-accounts` | 连接邮箱，成功返回 `{ "id": 42 }`。`QQ`/`PROJECT` 保持原有三字段载荷；`CUSTOM` 提交服务器字段 |
 | `POST /mail-accounts/gmail/authorize` | 创建浏览器会话绑定的 OAuth 流程，返回跳转 URL |
 | `GET /mail-accounts/gmail/callback` | Google 回调，处理授权后进入邮箱工作台 |
-| `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号，返回 `imported` 等同步结果 |
+| `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号，返回 `{ "imported": n }` |
 | `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据。Gmail 连接还会尝试远端撤销授权 |
 
-IMAP/SMTP 连接与测试共用同一组字段，`preset=QQ` 时服务端使用 QQ 预设，`preset=CUSTOM` 时以前端提交的主机和端口为准。旧的 `PROJECT` 连接保留：重新连接时只提交 `provider=PROJECT`、`email`、`secret`，不携带 IMAP 字段。
+IMAP/SMTP 连接与测试共用同一组字段。`preset=QQ` 时服务端使用 QQ 预设，`preset=CUSTOM` 时以前端提交的主机和端口为准。旧的 `PROJECT` 连接保留：重新连接时提交 `provider=PROJECT`、`email`、`secret`（可带 `preset=PROJECT`），不携带 IMAP 字段。
 
 ```json
 {
-  "provider": "IMAP_SMTP",
+  "provider": "CUSTOM",
   "email": "agent@example.com",
-  "secret": "auth-code",
+  "secret": "app-password",
   "preset": "CUSTOM",
-  "displayName": "Agent",
   "imapHost": "imap.example.com",
-  "imapPort": 993,
-  "imapSecurity": "SSL",
+  "imapPort": 143,
+  "imapSecurity": "STARTTLS",
   "smtpHost": "smtp.example.com",
-  "smtpPort": 465,
-  "smtpSecurity": "SSL"
+  "smtpPort": 587,
+  "smtpSecurity": "STARTTLS"
 }
 ```
 
-`POST /mail-accounts/imap/test` 使用与 `POST /mail-accounts` 相同的 `provider`、`email`、`secret`、`displayName`、`preset` 和服务器字段，返回 `ok`、`imapOk`、`imapMessage`、`smtpOk`、`smtpMessage`、解析后的主机端口和 `discoveredFolders`。连接失败时前端保留表单并展示服务端原因；连接成功返回账号 `id`，前端随后调用 `POST /mail-accounts/{id}/sync` 并展示导入数量或错误，再刷新当前列表。账号对象可附带 `displayName`、`isNative`、`nativeMailboxId`。
+`POST /mail-accounts/test` 返回：
+
+```json
+{
+  "ok": true,
+  "imapOk": true,
+  "imapMessage": "IMAP 连接成功（发现 2 个邮件文件夹）",
+  "smtpOk": true,
+  "smtpMessage": "SMTP 连接成功",
+  "preset": "CUSTOM",
+  "imapHost": "imap.example.com",
+  "imapPort": 143,
+  "imapSecurity": "STARTTLS",
+  "smtpHost": "smtp.example.com",
+  "smtpPort": 587,
+  "smtpSecurity": "STARTTLS",
+  "folders": [
+    { "remoteName": "INBOX", "localFolder": "INBOX", "messageCount": 12, "unreadCount": 3 }
+  ]
+}
+```
+
+连接失败时前端保留表单并展示服务端原因；连接成功返回账号 `id`，前端随后调用 `POST /mail-accounts/{id}/sync` 并展示导入数量或错误，再刷新当前列表。账号列表返回 `preset`、`imapHost`、`imapPort`、`imapSecurity`、`smtpHost`、`smtpPort`、`smtpSecurity`，用于重连时恢复非敏感配置；`credential` 不返回。`GMAIL` 只走 OAuth，不使用密码/授权码连接接口。
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 
 ## 邮箱级 API Key
 
-每把 Key 绑定一个邮箱，读取权限和发信规则独立。同一邮箱可以签发多把 Key，撤销其中一把不影响其他 Key。
+每把 Key 绑定一个邮箱内部 ID，读取权限和发信规则独立。同一邮箱可以签发多把 Key，撤销其中一把不影响其他 Key。外部邮箱与原生邮箱都使用 `mail_account.id`；当前工作台统一以 `mailboxType=ACCOUNT` 访问。
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| `GET /mail-accounts/{accountId}/api-keys` | 列出该邮箱的 Key、状态、读取权限、发信规则和最近使用时间 |
-| `POST /mail-accounts/{accountId}/api-keys` | 签发 Key，提交 `name`、`readEnabled` 和 `sendPolicy` |
-| `DELETE /mail-accounts/{accountId}/api-keys/{keyId}` | 独立撤销一把 Key |
+| `GET /mailboxes/{mailboxType}/{mailboxId}/agent-keys` | 列出该邮箱的 Key、状态、读取权限、发信规则和最近使用时间 |
+| `POST /mailboxes/{mailboxType}/{mailboxId}/agent-keys` | 签发 Key，提交 `name`、`readAllowed` 和 `sendPolicy` |
+| `DELETE /mailboxes/{mailboxType}/{mailboxId}/agent-keys/{keyId}` | 独立撤销一把 Key |
+| `POST /mailboxes/{mailboxType}/{mailboxId}/agent-keys/revoke-all` | 撤销该邮箱全部 Key，供删除邮箱等运维流程使用 |
 
 签发请求与响应示例：
 
 ```json
 {
   "name": "review-agent",
-  "readEnabled": true,
-  "sendPolicy": "APPROVAL"
+  "readAllowed": true,
+  "sendPolicy": "APPROVAL_REQUIRED"
 }
 ```
 
 ```json
 {
-  "key": {
-    "id": 11,
-    "accountId": 3,
+  "key": "smk_ab12_full_secret_value",
+  "agentKey": {
+    "keyId": 11,
+    "keyPrefix": "smk_ab12",
     "name": "review-agent",
-    "keyPrefix": "smail_ab12",
-    "readEnabled": true,
-    "sendPolicy": "APPROVAL",
+    "mailbox": { "type": "ACCOUNT", "id": 3, "address": "agent@smail.example", "provider": "NATIVE" },
+    "permissions": {
+      "read": true,
+      "sendPolicy": "APPROVAL_REQUIRED",
+      "canSendDirectly": false,
+      "requiresApproval": true
+    },
     "status": "ACTIVE",
-    "createdAt": "2026-12-07T08:00:00Z",
+    "createdAt": "2026-12-07T08:00:00",
     "lastUsedAt": null,
-    "revokedAt": null
-  },
-  "plaintextKey": "smail_ab12_full_secret_value"
+    "revokedAt": null,
+    "revokedReason": null
+  }
 }
 ```
 
-`sendPolicy` 取 `DISABLED`（禁止发信）、`APPROVAL`（逐封审批）或 `ALLOWED`（允许直接发信）。`plaintextKey` 只在签发响应中出现一次；前端关闭提示后不再展示。撤销后 `status=REVOKED`，旧 Key 的请求必须被拒绝。
+`sendPolicy` 取 `FORBIDDEN`（禁止发信）、`APPROVAL_REQUIRED`（逐封审批）或 `ALLOWED`（允许直接发信）。`key` 只在签发响应中出现一次，之后的列表只返回 `keyPrefix`；前端关闭提示、切换邮箱或退出后不再展示。撤销后 `status=REVOKED`，旧 Key 的请求必须被拒绝。
 
 ## 发信审批
 
-审批绑定一封具体邮件和发起请求的 Key。列表展示发件邮箱、收件人、主题、正文、附件、请求时间、审批状态和执行结果。
+审批绑定一封具体邮件、发起请求的 Key 和邮箱。列表返回摘要并分页，展开详情时再读取正文、附件和结果。
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| `GET /send-approvals?status=PENDING&accountId=3` | 按状态和邮箱筛选审批；`status=ALL` 返回全部历史 |
-| `POST /send-approvals/{approvalId}/approve` | 批准并触发发送，返回更新后的审批 |
-| `POST /send-approvals/{approvalId}/reject` | 拒绝，可选提交 `reason`，返回更新后的审批 |
+| `GET /agent/approvals?mailboxId=3&status=PENDING&page=1&pageSize=20` | 按邮箱和状态筛选，返回 `PageResponse<AgentApprovalSummary>`；省略 `status` 表示全部 |
+| `GET /agent/approvals/{requestId}` | 读取具体邮件正文、附件、拒绝原因和执行结果 |
+| `POST /agent/approvals/{requestId}/approve` | 批准并触发提交，返回详情 |
+| `POST /agent/approvals/{requestId}/reject` | 拒绝，可选 `{ "reason": "..." }`，返回详情 |
+| `POST /agent/approvals/{requestId}/retry` | 对 `FAILED`/`UNKNOWN` 重试，需 `{ "confirmResubmit": true }` |
+| `GET /agent/approvals/{requestId}/attachments/{attachmentId}` | 下载审批附件 |
+
+列表摘要示例：
 
 ```json
 {
-  "id": 5,
-  "status": "PENDING",
-  "accountId": 3,
-  "accountEmail": "agent@smail.example",
-  "apiKeyId": 11,
-  "apiKeyName": "review-agent",
-  "to": ["alice@example.com"],
-  "cc": [],
-  "bcc": [],
+  "requestId": "req-5",
+  "mailboxId": 3,
+  "mailboxEmail": "agent@smail.example",
+  "keyId": "11",
   "subject": "季度复盘",
-  "contentText": "请查收本季度复盘。",
-  "contentHtml": null,
-  "attachments": [
-    { "id": 3, "fileName": "report.pdf", "mimeType": "application/pdf", "fileSize": 2048 }
-  ],
-  "requestedAt": "2026-12-07T09:00:00Z",
-  "decidedAt": null,
-  "rejectionReason": null,
-  "executionStatus": null,
-  "executionError": null,
-  "resultMailId": null
+  "recipients": { "to": ["alice@example.com"], "cc": [], "bcc": [] },
+  "status": "PENDING",
+  "attachmentCount": 1,
+  "attempts": 0,
+  "createdAt": "2026-12-07T09:00:00",
+  "updatedAt": "2026-12-07T09:00:00",
+  "submittedAt": null
 }
 ```
 
-状态包括 `PENDING`、`APPROVED`、`REJECTED`、`EXECUTING`、`SENT`、`FAILED`、`CANCELLED`。只有 `PENDING` 显示批准和拒绝操作；批准后的实际发送结果由 `status`、`executionStatus`、`executionError` 和 `resultMailId` 反馈。拒绝原因可显示在已拒绝的审批上。
+详情在此基础上增加 `mailboxKind`、`sendPolicy`、`contentText`、`contentHtml`、`attachments`、`result`、`errorMessage`、`rejectReason`、`cancelReason` 及各阶段时间。状态包括 `PENDING`、`APPROVED`、`SUBMITTING`、`SUBMITTED`、`FAILED`、`UNKNOWN`、`REJECTED`、`CANCELLED`。只有 `PENDING` 显示批准和拒绝操作；批准后的实际提交结果由 `status`、`result.status`、`result.mailId`、`errorMessage` 反馈。`SUBMITTING` 只是执行者已认领，不代表已经发送。
 
 ## 原生邮箱管理
 
-原生邮箱由 SMail Server 分配地址并存储邮件，用户可以不绑定 Gmail 或 QQ 直接创建。`accountId` 是 Core 中同一邮箱的账号 ID，创建后可直接用上述 Key 和审批接口管理；`id` 是原生邮箱内部 ID，删除时只按它定位，不能用地址替代。
+原生邮箱由 SMail Server 分配地址并存储邮件，用户可以不绑定 Gmail 或 QQ 直接创建。Core 为每个原生邮箱在 `mail_account` 中建立 `provider=NATIVE` 的账号行；当前实现中 `id` 与 `accountId` 相同，直接用于上述 Key 和审批接口。删除仍只按原生邮箱内部 ID 定位，不能用地址替代。
 
 | 方法与路径 | 用途 |
 | --- | --- |
@@ -226,7 +249,7 @@ Content-Type: application/json
 }
 ```
 
-`confirmAddress` 与邮箱地址不一致时服务端拒绝且不改变邮箱。删除成功后前端展示状态、撤销的 Key 数、取消的待审批数和清除的邮件数；删除中断时保留邮箱行并允许用同一内部 ID 重试。地址重新创建会得到新的 `id` 和 `accountId`，旧 Key 与旧审批继续失效。
+`confirmAddress` 与邮箱地址不一致时服务端拒绝且不改变邮箱。删除成功后前端展示状态、撤销的 Key 数、取消的待审批数和清除的邮件数；删除中断或刷新后行状态为 `DELETING` 时，前端继续显示“继续删除”，用同一内部 ID 重试。地址重新创建会得到新的 `id` 和 `accountId`，旧 Key 与旧审批继续失效。
 
 ## AI 设置与工作台
 

@@ -131,8 +131,23 @@ const openNativeMailboxes = () => {
   showNativeMailboxes.value = true
 }
 
-const manageNativeMailboxKeys = (accountId: number) => {
+const reloadAccountsAfterNative = async () => {
+  await mailStore.reloadMailAccounts().catch(() => {
+    // Key entry reloads the account list again before opening.
+  })
+  mailStore.clearMailCaches()
+  try {
+    await mailStore.refreshCurrent()
+  } catch {
+    // A refresh failure must not undo a completed native mailbox action.
+  }
+}
+
+const manageNativeMailboxKeys = async (accountId: number) => {
   showNativeMailboxes.value = false
+  await mailStore.reloadMailAccounts().catch(() => {
+    // Keep the requested account id; the dialog surfaces an empty account list.
+  })
   openAccessControl(accountId, 'keys')
 }
 </script>
@@ -168,7 +183,11 @@ const manageNativeMailboxKeys = (accountId: number) => {
       :initial-account-id="accessInitialAccountId"
       :initial-tab="accessInitialTab"
     />
-    <NativeMailboxDialog v-model="showNativeMailboxes" @manage-keys="manageNativeMailboxKeys" />
+    <NativeMailboxDialog
+      v-model="showNativeMailboxes"
+      @manage-keys="manageNativeMailboxKeys"
+      @accounts-changed="reloadAccountsAfterNative"
+    />
     <SettingsDialog
       v-model="showSettings"
       v-model:poll-interval="pollInterval"

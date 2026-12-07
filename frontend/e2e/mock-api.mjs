@@ -22,42 +22,52 @@ let nextNativeId = 20
 const initialAccounts = [
   { id: 1, provider: 'QQ', email: 'writer@qq.com', connected: true, lastSyncedAt: '2026-12-07T08:00:00', syncError: null },
   { id: 2, provider: 'GMAIL', email: 'owner@gmail.com', connected: true, lastSyncedAt: '2026-12-07T07:00:00', syncError: null },
-  { id: 3, provider: 'PROJECT', email: 'project@smail.local', connected: true, lastSyncedAt: '2026-12-07T06:00:00', syncError: null }
+  { id: 3, provider: 'PROJECT', email: 'project@smail.local', connected: true, lastSyncedAt: '2026-12-07T06:00:00', syncError: null },
+  { id: 34, provider: 'NATIVE', email: 'review@smail.local', connected: true, lastSyncedAt: '2026-12-07T05:00:00', syncError: null }
 ]
 
 const initialKeys = [{
-  id: 11,
-  accountId: 1,
+  keyId: 11,
+  keyPrefix: 'smk_ab12',
   name: 'review-agent',
-  keyPrefix: 'smail_ab12',
-  readEnabled: true,
-  sendPolicy: 'APPROVAL',
+  mailbox: { type: 'ACCOUNT', id: 1, address: 'writer@qq.com', provider: 'QQ' },
+  permissions: { read: true, sendPolicy: 'APPROVAL_REQUIRED', canSendDirectly: false, requiresApproval: true },
   status: 'ACTIVE',
   createdAt: '2026-12-07T08:00:00',
   lastUsedAt: null,
-  revokedAt: null
+  revokedAt: null,
+  revokedReason: null
 }]
 
 const initialApprovals = [{
-  id: 5,
-  status: 'PENDING',
-  accountId: 1,
-  accountEmail: 'writer@qq.com',
-  apiKeyId: 11,
-  apiKeyName: 'review-agent',
-  to: ['alice@example.com'],
-  cc: [],
-  bcc: [],
+  requestId: 'req-5',
+  mailboxId: 1,
+  mailboxEmail: 'writer@qq.com',
+  keyId: '11',
   subject: '季度复盘',
-  contentText: '请查收本季度复盘。',
-  contentHtml: null,
-  attachments: [{ id: 3, fileName: 'report.pdf', mimeType: 'application/pdf', fileSize: 2048 }],
-  requestedAt: '2026-12-07T09:00:00',
-  decidedAt: null,
-  rejectionReason: null,
-  executionStatus: null,
-  executionError: null,
-  resultMailId: null
+  recipients: { to: ['alice@example.com'], cc: [], bcc: [] },
+  status: 'PENDING',
+  attachmentCount: 1,
+  attempts: 0,
+  createdAt: '2026-12-07T09:00:00',
+  updatedAt: '2026-12-07T09:00:00',
+  submittedAt: null,
+  detail: {
+    mailboxKind: 'ACCOUNT',
+    sendPolicy: 'APPROVAL_REQUIRED',
+    contentText: '请查收本季度复盘。',
+    contentHtml: null,
+    attachments: [{ id: 3, name: 'report.pdf', mimeType: 'application/pdf', fileSize: 2048, sha256: 'x', downloadUrl: '/api/v1/agent/approvals/req-5/attachments/3' }],
+    result: null,
+    errorMessage: null,
+    rejectReason: null,
+    cancelReason: null,
+    approvedAt: null,
+    rejectedAt: null,
+    cancelledAt: null,
+    submittingAt: null,
+    completedAt: null
+  }
 }]
 
 const initialNativeMailboxes = [{
@@ -138,19 +148,24 @@ const server = http.createServer((req, res) => {
     if (req.method === 'GET' && requestPath === '/api/v1/mail-accounts') {
       return send(200, ok(accounts))
     }
-    if (req.method === 'POST' && requestPath === '/api/v1/mail-accounts/imap/test') {
+    if (req.method === 'POST' && requestPath === '/api/v1/mail-accounts/test') {
       return send(200, ok({
         ok: true,
         imapOk: true,
         imapMessage: 'IMAP 登录成功',
         smtpOk: true,
         smtpMessage: 'SMTP 登录成功',
-        resolvedPreset: body.preset || 'CUSTOM',
+        preset: body.preset || 'CUSTOM',
         imapHost: body.imapHost || 'imap.qq.com',
         imapPort: body.imapPort || 993,
+        imapSecurity: body.imapSecurity || 'SSL',
         smtpHost: body.smtpHost || 'smtp.qq.com',
         smtpPort: body.smtpPort || 465,
-        discoveredFolders: ['INBOX', 'Sent']
+        smtpSecurity: body.smtpSecurity || 'SSL',
+        folders: [
+          { remoteName: 'INBOX', localFolder: 'INBOX', messageCount: 2, unreadCount: 1 },
+          { remoteName: 'Sent', localFolder: 'SENT', messageCount: 1, unreadCount: 0 }
+        ]
       }))
     }
     if (req.method === 'POST' && requestPath === '/api/v1/mail-accounts') {
@@ -177,65 +192,76 @@ const server = http.createServer((req, res) => {
     if (req.method === 'POST' && syncMatch) {
       return send(200, ok({ imported: 2, accountId: Number(syncMatch[1]), syncStatus: 'OK' }))
     }
-    const keysMatch = requestPath.match(/^\/api\/v1\/mail-accounts\/(\d+)\/api-keys$/)
+    const keysMatch = requestPath.match(/^\/api\/v1\/mailboxes\/ACCOUNT\/(\d+)\/agent-keys$/)
     if (keysMatch) {
       const accountId = Number(keysMatch[1])
       if (req.method === 'GET') {
-        return send(200, ok(keys.filter(item => item.accountId === accountId)))
+        return send(200, ok(keys.filter(item => item.mailbox.id === accountId)))
       }
       if (req.method === 'POST') {
+        const policy = body.sendPolicy || 'FORBIDDEN'
         const key = {
-          id: nextKeyId++,
-          accountId,
+          keyId: nextKeyId++,
+          keyPrefix: 'smk_ef56',
           name: body.name,
-          keyPrefix: 'smail_ef56',
-          readEnabled: body.readEnabled,
-          sendPolicy: body.sendPolicy,
+          mailbox: { type: 'ACCOUNT', id: accountId, address: accounts.find(item => item.id === accountId)?.email || 'writer@qq.com', provider: 'QQ' },
+          permissions: {
+            read: body.readAllowed !== false,
+            sendPolicy: policy,
+            canSendDirectly: policy === 'ALLOWED',
+            requiresApproval: policy === 'APPROVAL_REQUIRED'
+          },
           status: 'ACTIVE',
           createdAt: new Date().toISOString(),
           lastUsedAt: null,
-          revokedAt: null
+          revokedAt: null,
+          revokedReason: null
         }
         keys.push(key)
-        return send(200, ok({ key, plaintextKey: 'smail_ef56_full_secret_browser' }))
+        return send(200, ok({ key: 'smk_ef56_full_secret_browser', agentKey: key }))
       }
     }
-    const revokeMatch = requestPath.match(/^\/api\/v1\/mail-accounts\/(\d+)\/api-keys\/(\d+)$/)
+    const revokeMatch = requestPath.match(/^\/api\/v1\/mailboxes\/ACCOUNT\/(\d+)\/agent-keys\/(\d+)$/)
     if (req.method === 'DELETE' && revokeMatch) {
-      const target = keys.find(item => item.id === Number(revokeMatch[2]))
+      const target = keys.find(item => item.keyId === Number(revokeMatch[2]))
       if (target) {
         target.status = 'REVOKED'
         target.revokedAt = new Date().toISOString()
       }
       return send(200, ok(null))
     }
-    if (req.method === 'GET' && requestPath === '/api/v1/send-approvals') {
+    if (req.method === 'GET' && requestPath === '/api/v1/agent/approvals') {
       const status = url.searchParams.get('status')
-      const list = !status || status === 'ALL'
+      const list = !status
         ? approvals
         : approvals.filter(item => item.status === status)
-      return send(200, ok(list))
+      return send(200, ok({ records: list, total: list.length, page: 1, pageSize: 20 }))
     }
-    const approveMatch = requestPath.match(/^\/api\/v1\/send-approvals\/(\d+)\/approve$/)
+    const approvalDetailMatch = requestPath.match(/^\/api\/v1\/agent\/approvals\/(req-[^/]+)$/)
+    if (req.method === 'GET' && approvalDetailMatch) {
+      const target = approvals.find(item => item.requestId === approvalDetailMatch[1])
+      if (!target) return send(404, fail('审批不存在', 404))
+      return send(200, ok({ ...target, ...target.detail }))
+    }
+    const approveMatch = requestPath.match(/^\/api\/v1\/agent\/approvals\/(req-[^/]+)\/approve$/)
     if (req.method === 'POST' && approveMatch) {
-      const target = approvals.find(item => item.id === Number(approveMatch[1]))
+      const target = approvals.find(item => item.requestId === approveMatch[1])
       if (target) {
-        target.status = 'SENT'
-        target.decidedAt = new Date().toISOString()
-        target.executionStatus = 'SUBMITTED'
-        target.resultMailId = 900
+        target.status = 'SUBMITTED'
+        target.submittedAt = new Date().toISOString()
+        target.detail.result = { status: 'SUBMITTED', mailId: 900, messageNo: 'mock-900', submitted: ['alice@example.com'], error: null }
       }
-      return send(200, ok(target))
+      return send(200, ok({ ...target, ...target.detail }))
     }
-    const rejectMatch = requestPath.match(/^\/api\/v1\/send-approvals\/(\d+)\/reject$/)
+    const rejectMatch = requestPath.match(/^\/api\/v1\/agent\/approvals\/(req-[^/]+)\/reject$/)
     if (req.method === 'POST' && rejectMatch) {
-      const target = approvals.find(item => item.id === Number(rejectMatch[1]))
+      const target = approvals.find(item => item.requestId === rejectMatch[1])
       if (target) {
         target.status = 'REJECTED'
-        target.decidedAt = new Date().toISOString()
-        target.rejectionReason = body.reason || null
+        target.detail.rejectedAt = new Date().toISOString()
+        target.detail.rejectReason = body.reason || null
       }
-      return send(200, ok(target))
+      return send(200, ok({ ...target, ...target.detail }))
     }
     if (req.method === 'GET' && requestPath === '/api/v1/native-mailboxes') {
       return send(200, ok(nativeMailboxes))

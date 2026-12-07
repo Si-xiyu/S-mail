@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { computed, ref, watch } from 'vue'
+import { ApiError } from '../api/client'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import type { NativeMailbox } from '../types/mail'
 
@@ -8,6 +9,7 @@ const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   manageKeys: [accountId: number]
+  accountsChanged: []
 }>()
 
 const adminStore = useMailboxAdminStore()
@@ -29,7 +31,7 @@ const deletingMailbox = computed(() =>
 
 const domain = computed(() => {
   const existing = nativeMailboxes.value.find(mailbox => mailbox.address.includes('@'))
-  return existing?.address.split('@')[1] || 'smail.local'
+  return existing?.address.split('@')[1] || ''
 })
 
 const validateLocalPart = (value: string): string => {
@@ -75,13 +77,19 @@ const createMailbox = async () => {
     })
     prefix.value = ''
     displayName.value = ''
+    emit('accountsChanged')
     ElMessage.success(`已创建 ${mailbox.address}`)
   } catch (error) {
-    createError.value = error instanceof Error ? error.message : '创建原生邮箱失败'
+    createError.value = error instanceof ApiError && error.status === 409
+      ? '该地址已被占用，请更换地址前缀'
+      : error instanceof Error ? error.message : '创建原生邮箱失败'
   }
 }
 
+const canDelete = (mailbox: NativeMailbox) => mailbox.status === 'ACTIVE' || mailbox.status === 'DELETING'
+
 const startDelete = (mailbox: NativeMailbox) => {
+  if (deleteBusyId.value !== null || !canDelete(mailbox)) return
   deletingId.value = mailbox.id
   deleteConfirm.value = ''
   deleteError.value = ''
@@ -105,11 +113,14 @@ const confirmDelete = async (mailbox: NativeMailbox) => {
     const result = await adminStore.deleteNativeMailbox(mailbox.id, deleteConfirm.value.trim())
     deletingId.value = null
     deleteConfirm.value = ''
+    emit('accountsChanged')
     ElMessage.success(result.alreadyDeleted
       ? `${result.address} 此前已完成删除`
       : `${result.address} 已永久删除`)
   } catch (error) {
-    deleteError.value = error instanceof Error ? error.message : '永久删除失败，可重试'
+    deleteError.value = error instanceof ApiError && error.status === 409
+      ? '删除仍在进行中，请保留本页并重试'
+      : error instanceof Error ? error.message : '永久删除失败，可重试'
   } finally {
     deleteBusyId.value = null
   }
@@ -154,7 +165,7 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
               aria-label="原生邮箱地址前缀"
               :disabled="adminStore.creatingNative"
             />
-            <span class="domain-suffix">@{{ domain }}</span>
+            <span class="domain-suffix">@{{ domain || '（域名由服务端配置）' }}</span>
           </div>
         </label>
         <label>
@@ -206,9 +217,9 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
               <button
                 type="button"
                 class="danger-btn"
-                :disabled="mailbox.status !== 'ACTIVE'"
+                :disabled="!canDelete(mailbox) || deleteBusyId !== null"
                 @click="startDelete(mailbox)"
-              >永久删除</button>
+              >{{ mailbox.status === 'DELETING' ? '继续删除' : '永久删除' }}</button>
             </div>
           </div>
           <div class="mailbox-meta">

@@ -12,6 +12,7 @@ vi.mock('../api/client', () => ({
   issueMailboxApiKey: vi.fn(),
   revokeMailboxApiKey: vi.fn(),
   listSendApprovals: vi.fn(),
+  getSendApproval: vi.fn(),
   approveSendApproval: vi.fn(),
   rejectSendApproval: vi.fn()
 }))
@@ -22,7 +23,7 @@ const key = (overrides: Partial<MailApiKey> = {}): MailApiKey => ({
   name: 'review-agent',
   keyPrefix: 'smail_ab12',
   readEnabled: true,
-  sendPolicy: 'APPROVAL',
+  sendPolicy: 'APPROVAL_REQUIRED',
   status: 'ACTIVE',
   createdAt: '2026-12-07T08:00:00',
   lastUsedAt: null,
@@ -30,20 +31,33 @@ const key = (overrides: Partial<MailApiKey> = {}): MailApiKey => ({
 })
 
 const approval = (overrides: Partial<SendApproval> = {}): SendApproval => ({
-  id: 5,
+  id: 'req-5',
   status: 'PENDING',
   accountId: 1,
   accountEmail: 'writer@qq.com',
-  apiKeyId: 11,
-  apiKeyName: 'review-agent',
+  apiKeyId: '11',
   to: ['alice@example.com'],
   cc: [],
   bcc: [],
   subject: '季度复盘',
+  attachmentCount: 1,
+  requestedAt: '2026-12-07T09:00:00',
+  attempts: 0,
+  ...overrides
+})
+
+const approvalDetail = (overrides: Partial<SendApproval> = {}): SendApproval => ({
+  ...approval(),
   contentText: '请查收本季度复盘。',
   attachments: [{ id: 3, fileName: 'report.pdf', fileSize: 2048 }],
-  requestedAt: '2026-12-07T09:00:00',
   ...overrides
+})
+
+const approvalPage = (records: SendApproval[] = [approval()]) => ({
+  records,
+  total: records.length,
+  page: 1,
+  pageSize: 20
 })
 
 const mountDialog = (props: Record<string, unknown> = {}) => mount(AccessControlDialog, {
@@ -73,7 +87,8 @@ describe('AccessControlDialog', () => {
       syncError: null
     }]
     vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([key()])
-    vi.mocked(apiClient.listSendApprovals).mockResolvedValue([approval()])
+    vi.mocked(apiClient.listSendApprovals).mockResolvedValue(approvalPage())
+    vi.mocked(apiClient.getSendApproval).mockResolvedValue(approvalDetail())
   })
 
   it('lists keys with per-key read and send permissions', async () => {
@@ -112,7 +127,7 @@ describe('AccessControlDialog', () => {
   it('revokes one key without touching the others', async () => {
     vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([
       key(),
-      key({ id: 13, name: 'reader-agent', readEnabled: true, sendPolicy: 'DISABLED' }),
+      key({ id: 13, name: 'reader-agent', readEnabled: true, sendPolicy: 'FORBIDDEN' }),
       key({ id: 14, name: 'admin-agent', sendPolicy: 'ALLOWED' })
     ])
     vi.mocked(apiClient.revokeMailboxApiKey).mockResolvedValue(undefined)
@@ -132,9 +147,11 @@ describe('AccessControlDialog', () => {
   })
 
   it('shows the concrete mail and approves it', async () => {
-    vi.mocked(apiClient.approveSendApproval).mockResolvedValue(approval({ status: 'SENT' }))
+    vi.mocked(apiClient.approveSendApproval).mockResolvedValue(approvalDetail({ status: 'SUBMITTED' }))
 
     const wrapper = mountDialog({ initialTab: 'approvals' })
+    await flushPromises()
+    await useMailboxAdminStore().loadApprovals('ALL')
     await flushPromises()
 
     expect(wrapper.text()).toContain('季度复盘')
@@ -142,30 +159,34 @@ describe('AccessControlDialog', () => {
     expect(wrapper.text()).toContain('待审批')
 
     await buttonByText(wrapper, '查看详情').trigger('click')
+    await flushPromises()
+    expect(apiClient.getSendApproval).toHaveBeenCalledWith('req-5')
     expect(wrapper.text()).toContain('请查收本季度复盘。')
     expect(wrapper.text()).toContain('report.pdf')
 
     await buttonByText(wrapper, '批准并发送').trigger('click')
     await flushPromises()
 
-    expect(apiClient.approveSendApproval).toHaveBeenCalledWith(5)
-    expect(wrapper.text()).toContain('已发送')
+    expect(apiClient.approveSendApproval).toHaveBeenCalledWith('req-5')
+    expect(wrapper.find('.status-chip').text()).toContain('已发送')
   })
 
   it('rejects a pending approval with an optional reason', async () => {
-    vi.mocked(apiClient.rejectSendApproval).mockResolvedValue(approval({
+    vi.mocked(apiClient.rejectSendApproval).mockResolvedValue(approvalDetail({
       status: 'REJECTED',
       rejectionReason: '语气需要调整'
     }))
 
     const wrapper = mountDialog({ initialTab: 'approvals' })
     await flushPromises()
+    await useMailboxAdminStore().loadApprovals('ALL')
+    await flushPromises()
 
     await wrapper.find('input[placeholder="拒绝原因（可选）"]').setValue('语气需要调整')
     await buttonByText(wrapper, '拒绝').trigger('click')
     await flushPromises()
 
-    expect(apiClient.rejectSendApproval).toHaveBeenCalledWith(5, { reason: '语气需要调整' })
+    expect(apiClient.rejectSendApproval).toHaveBeenCalledWith('req-5', { reason: '语气需要调整' })
     expect(wrapper.text()).toContain('已拒绝')
     expect(wrapper.text()).toContain('语气需要调整')
   })
@@ -193,5 +214,113 @@ describe('AccessControlDialog', () => {
 
     const adminStore = useMailboxAdminStore()
     expect(adminStore.pendingApprovalCount).toBe(1)
+  })
+
+  it('does not clear the pending badge when viewing another approval filter', async () => {
+    vi.mocked(apiClient.listSendApprovals).mockImplementation(async (params = {}) => {
+      if (params.status === 'SUBMITTED') return approvalPage([])
+      return approvalPage()
+    })
+
+    mountDialog()
+    await flushPromises()
+    const adminStore = useMailboxAdminStore()
+    expect(adminStore.pendingApprovalCount).toBe(1)
+
+    await adminStore.loadApprovals('SUBMITTED')
+    expect(adminStore.pendingApprovalCount).toBe(1)
+  })
+
+  it('does not show a late issued key on another mailbox', async () => {
+    const store = useMailStore()
+    store.mailAccounts.push({
+      id: 2,
+      provider: 'GMAIL',
+      email: 'owner@gmail.com',
+      connected: true,
+      lastSyncedAt: null,
+      syncError: null
+    })
+    let resolveIssue!: (value: Awaited<ReturnType<typeof apiClient.issueMailboxApiKey>>) => void
+    vi.mocked(apiClient.issueMailboxApiKey).mockReturnValue(new Promise(resolve => {
+      resolveIssue = resolve
+    }))
+
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('input[placeholder="例如 review-agent"]').setValue('late-agent')
+    await buttonByText(wrapper, '签发 Key').trigger('click')
+    await wrapper.find('select[aria-label="选择要管理 Key 的邮箱"]').setValue('2')
+
+    resolveIssue({
+      key: key({ id: 99, accountId: 1, name: 'late-agent' }),
+      plaintextKey: 'smk_late_secret'
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('smk_late_secret')
+  })
+
+  it('does not fall back to another mailbox when the requested target is missing', async () => {
+    const wrapper = mountDialog({ initialAccountId: 34 })
+    await flushPromises()
+
+    expect(apiClient.listMailboxApiKeys).not.toHaveBeenCalledWith(1)
+    expect(wrapper.text()).toContain('目标邮箱还没有出现在账号列表')
+  })
+
+  it('does not let a slow list overwrite an approval decision', async () => {
+    let resolveStale!: (value: Awaited<ReturnType<typeof apiClient.listSendApprovals>>) => void
+    vi.mocked(apiClient.listSendApprovals)
+      .mockResolvedValueOnce(approvalPage())
+      .mockReturnValueOnce(new Promise(resolve => { resolveStale = resolve }))
+    vi.mocked(apiClient.approveSendApproval).mockResolvedValue(approvalDetail({ status: 'SUBMITTED' }))
+
+    const adminStore = useMailboxAdminStore()
+    await adminStore.loadApprovals('PENDING')
+    const staleLoad = adminStore.loadApprovals('PENDING')
+    await adminStore.approve('req-5')
+
+    resolveStale(approvalPage())
+    await staleLoad
+
+    expect(adminStore.approvals).toEqual([])
+    expect(adminStore.pendingApprovalCount).toBe(0)
+  })
+
+  it('discards a late approval response after the session is reset', async () => {
+    let resolveList!: (value: Awaited<ReturnType<typeof apiClient.listSendApprovals>>) => void
+    vi.mocked(apiClient.listSendApprovals).mockReturnValue(new Promise(resolve => {
+      resolveList = resolve
+    }))
+    const adminStore = useMailboxAdminStore()
+    const pending = adminStore.loadApprovals('PENDING')
+    adminStore.reset()
+    resolveList(approvalPage())
+    await pending
+
+    expect(adminStore.approvals).toEqual([])
+    expect(adminStore.pendingApprovalCount).toBe(0)
+  })
+
+  it('selects the requested mailbox after the account list finishes loading', async () => {
+    const store = useMailStore()
+    store.mailAccounts = []
+
+    mountDialog({ initialAccountId: 2 })
+    await flushPromises()
+    expect(apiClient.listMailboxApiKeys).not.toHaveBeenCalled()
+
+    store.mailAccounts = [{
+      id: 2,
+      provider: 'GMAIL',
+      email: 'owner@gmail.com',
+      connected: true,
+      lastSyncedAt: null,
+      syncError: null
+    }]
+    await flushPromises()
+
+    expect(apiClient.listMailboxApiKeys).toHaveBeenCalledWith(2)
   })
 })
