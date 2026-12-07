@@ -282,5 +282,3 @@ Codex 失败日志在本机 `/tmp/codex-review-a0323*.log` 与 `/tmp/codex-revie
 - 原生邮箱适配后需用同一 Key 契约补 `NATIVE` 邮箱的签发、读取、撤销和删除联合验收；当前 `MailboxRef` 已保留 `NATIVE` 类型，账号目录只解析 `ACCOUNT`。
 - `/workspace/views` 导航计数仍是用户级汇总，不随 `accountId` 收敛；列表、搜索、详情、会话、路径和附件已收敛。
 - Codex 最终审查未完成，A03 的独立复核结论待补。
-
-

@@ -84,5 +84,3 @@ smartmail:
   agent-approval:
     submitting-timeout-seconds: ${SMARTMAIL_AGENT_SUBMITTING_TIMEOUT_SECONDS:600}
     max-attachment-total-bytes: ${SMARTMAIL_AGENT_MAX_ATTACHMENT_TOTAL_BYTES:20971520}
-
-

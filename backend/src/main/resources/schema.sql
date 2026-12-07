@@ -340,5 +340,3 @@ CREATE TABLE IF NOT EXISTS agent_send_attachment (
     FOREIGN KEY (request_id) REFERENCES agent_send_request(request_id) ON DELETE CASCADE
 );
 CREATE INDEX idx_agent_send_attachment_request ON agent_send_attachment(request_id);
-
-
