@@ -52,7 +52,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库先备份，再按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级，可重复执行）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`。每个增量脚本按注释执行一次，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库先备份，再按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`。各脚本按注释可重复执行，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
 ```bash
 cd backend

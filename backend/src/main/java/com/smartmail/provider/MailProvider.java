@@ -9,7 +9,11 @@ import java.util.Set;
 interface MailProvider {
     String type();
 
-    Batch sync(Account account, Set<String> newestCachedKeys) throws Exception;
+    default Batch sync(Account account, Set<String> newestCachedKeys) throws Exception {
+        return sync(account, newestCachedKeys, Set.of());
+    }
+
+    Batch sync(Account account, Set<String> newestCachedKeys, Set<String> retryKeys) throws Exception;
 
     void updateFlags(Account account, String key, Boolean read, Boolean starred) throws Exception;
 

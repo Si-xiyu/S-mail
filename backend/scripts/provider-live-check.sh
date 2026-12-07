@@ -14,17 +14,31 @@ need() {
   fi
 }
 
-auth() {
+AUTH_CONFIG=""
+cleanup() {
+  [ -n "$AUTH_CONFIG" ] && rm -f "$AUTH_CONFIG"
+}
+trap cleanup EXIT
+
+auth_config() {
   need TOKEN
-  printf 'Authorization: Bearer %s' "$TOKEN"
+  if [ -z "$AUTH_CONFIG" ]; then
+    AUTH_CONFIG="$(mktemp)"
+    chmod 600 "$AUTH_CONFIG"
+    printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$AUTH_CONFIG"
+  fi
+  printf '%s' "$AUTH_CONFIG"
 }
 
 call() {
   local method="$1" path="$2" body="${3:-}"
+  local config
+  config="$(auth_config)"
   if [ -n "$body" ]; then
-    curl -sS -X "$method" "$BASE_URL$path" -H "$(auth)" -H 'Content-Type: application/json' --data "$body"
+    printf '%s' "$body" | curl -sS -X "$method" "$BASE_URL$path" --config "$config" \
+      -H 'Content-Type: application/json' --data-binary @-
   else
-    curl -sS -X "$method" "$BASE_URL$path" -H "$(auth)"
+    curl -sS -X "$method" "$BASE_URL$path" --config "$config"
   fi
   printf '\n'
 }

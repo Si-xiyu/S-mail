@@ -29,6 +29,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -248,6 +249,78 @@ class ImapSmtpProviderSyncTest {
 
         assertThat(result.smtpOk()).isFalse();
         assertThat(result.smtpMessage()).contains("AUTH");
+    }
+
+    @Test
+    void retryKeysRefetchKnownUidAfterTheCursorAdvanced() throws Exception {
+        var fixture = fixture(100, 11, RAW);
+        when(fixture.message().getMimeStream())
+                .thenThrow(new MessagingException("transient body failure"))
+                .thenReturn(new ByteArrayInputStream(RAW.getBytes(StandardCharsets.UTF_8)));
+        when(connections.connectImap(any(), any(), any())).thenReturn(fixture.store());
+
+        var first = provider.sync(account(null), Set.of());
+        assertThat(first.changes()).singleElement().satisfies(change -> assertThat(change.retryBody()).isTrue());
+        String key = first.changes().get(0).key();
+
+        var retried = provider.sync(account(first.cursor()), Set.of(key), Set.of(key));
+
+        assertThat(retried.changes()).singleElement().satisfies(change -> {
+            assertThat(change.key()).isEqualTo(key);
+            assertThat(change.retryBody()).isFalse();
+            assertThat(change.mime()).isNotEmpty();
+        });
+    }
+
+    @Test
+    void failedBackfillMessageKeepsTheFloorForRetry() throws Exception {
+        int total = 15;
+        Map<Long, IMAPMessage> byUid = new HashMap<>();
+        for (long uid = 1; uid <= total; uid++) {
+            IMAPMessage message = mock(IMAPMessage.class);
+            when(message.getMessageNumber()).thenReturn((int) uid);
+            when(message.isExpunged()).thenReturn(false);
+            when(message.isSet(any(Flags.Flag.class))).thenReturn(false);
+            when(message.getReceivedDate()).thenReturn(Date.from(Instant.parse("2026-12-07T08:00:00Z")));
+            when(message.getSize()).thenReturn(RAW.length());
+            when(message.getMimeStream()).thenAnswer(inv -> new ByteArrayInputStream(RAW.getBytes(StandardCharsets.UTF_8)));
+            byUid.put(uid, message);
+        }
+        doThrow(new MessagingException("metadata failed")).when(byUid.get(3L)).getReceivedDate();
+        Store store = mock(Store.class);
+        Folder folder = mock(Folder.class, withSettings().extraInterfaces(UIDFolder.class));
+        Folder root = mock(Folder.class);
+        UIDFolder uids = (UIDFolder) folder;
+        when(store.getFolder("INBOX")).thenReturn(folder);
+        when(store.getDefaultFolder()).thenReturn(root);
+        when(root.list("*")).thenReturn(new Folder[0]);
+        when(folder.getFullName()).thenReturn("INBOX");
+        when(folder.getMessageCount()).thenReturn(total);
+        when(folder.getMessages(6, 15)).thenReturn(Arrays.copyOfRange(
+                byUid.values().toArray(new Message[0]), 5, 15));
+        when(uids.getUIDValidity()).thenReturn(100L);
+        when(uids.getUIDNext()).thenReturn(16L);
+        when(uids.getUID(any(Message.class))).thenAnswer(inv -> (long) ((Message) inv.getArgument(0)).getMessageNumber());
+        when(uids.getMessagesByUID(anyLong(), anyLong())).thenAnswer(inv -> {
+            long lower = inv.getArgument(0);
+            long upper = inv.getArgument(1);
+            return byUid.entrySet().stream().filter(e -> e.getKey() >= lower && e.getKey() <= upper)
+                    .map(Map.Entry::getValue).toArray(Message[]::new);
+        });
+        when(uids.getMessagesByUID(any(long[].class))).thenAnswer(inv -> {
+            long[] keys = inv.getArgument(0);
+            return Arrays.stream(keys).mapToObj(byUid::get).toArray(Message[]::new);
+        });
+        when(connections.connectImap(any(), any(), any())).thenReturn(store);
+
+        var first = provider.sync(account(null), Set.of());
+        assertThat(first.cursor()).endsWith(":15:6");
+        var second = provider.sync(account(first.cursor()), Set.of());
+        assertThat(second.cursor()).endsWith(":15:6");
+
+        doReturn(Date.from(Instant.parse("2026-12-07T08:00:00Z"))).when(byUid.get(3L)).getReceivedDate();
+        var third = provider.sync(account(second.cursor()), Set.of());
+        assertThat(third.cursor()).endsWith(":15:1");
     }
 
     private Fixture fixture(long uidValidity, long uid, String raw) throws Exception {

@@ -3,6 +3,10 @@ package com.smartmail.provider;
 import com.smartmail.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 
+import java.net.Inet6Address;
+import java.net.InetAddress;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -20,6 +24,17 @@ class ProviderHostPolicyTest {
         assertBlocked("0.0.0.0");
         assertBlocked("::1");
         assertBlocked("fc00::1");
+    }
+
+    @Test
+    void blocksIpv4MappedIpv6PrivateRanges() throws Exception {
+        assertThat(ProviderHostPolicy.isBlocked(mapped(127, 0, 0, 1))).isTrue();
+        assertThat(ProviderHostPolicy.isBlocked(mapped(10, 1, 2, 3))).isTrue();
+        assertThat(ProviderHostPolicy.isBlocked(mapped(172, 16, 0, 1))).isTrue();
+        assertThat(ProviderHostPolicy.isBlocked(mapped(192, 168, 1, 1))).isTrue();
+        assertThat(ProviderHostPolicy.isBlocked(mapped(169, 254, 169, 254))).isTrue();
+        assertThat(ProviderHostPolicy.isBlocked(mapped(100, 64, 0, 1))).isTrue();
+        assertThat(ProviderHostPolicy.isBlocked(mapped(8, 8, 8, 8))).isFalse();
     }
 
     @Test
@@ -53,6 +68,17 @@ class ProviderHostPolicyTest {
         assertThatThrownBy(() -> policy.check(settings("CUSTOM", host, host)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("不允许");
+    }
+
+    private InetAddress mapped(int a, int b, int c, int d) throws Exception {
+        byte[] bytes = new byte[16];
+        bytes[10] = (byte) 0xff;
+        bytes[11] = (byte) 0xff;
+        bytes[12] = (byte) a;
+        bytes[13] = (byte) b;
+        bytes[14] = (byte) c;
+        bytes[15] = (byte) d;
+        return Inet6Address.getByAddress(null, bytes, -1);
     }
 
     private ImapSmtpSettings settings(String preset, String imap, String smtp) {

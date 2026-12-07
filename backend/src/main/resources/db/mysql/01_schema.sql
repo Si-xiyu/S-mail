@@ -190,6 +190,7 @@ CREATE TABLE IF NOT EXISTS mail_provider_message (
     mail_id BIGINT NOT NULL,
     internet_message_id VARCHAR(512),
     thread_key VARCHAR(255),
+    needs_body TINYINT(1) NOT NULL DEFAULT 0,
     FOREIGN KEY (account_id) REFERENCES mail_account(id) ON DELETE CASCADE,
     FOREIGN KEY (mail_id) REFERENCES mail_message(id) ON DELETE CASCADE,
     PRIMARY KEY (account_id, remote_key),

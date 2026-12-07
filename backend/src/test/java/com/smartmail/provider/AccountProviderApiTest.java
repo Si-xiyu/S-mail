@@ -1,6 +1,7 @@
 package com.smartmail.provider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartmail.common.security.ApiKeyCryptoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +51,7 @@ class AccountProviderApiTest {
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ApiKeyCryptoService crypto;
     @MockBean GmailProvider gmail;
     @MockBean ImapSmtpProvider imap;
 
@@ -105,7 +107,7 @@ class AccountProviderApiTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
                         .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("app-password"))));
 
-        when(imap.sync(any(), any())).thenReturn(new MailProvider.Batch("INBOX=next", List.of()));
+        when(imap.sync(any(), any(), any())).thenReturn(new MailProvider.Batch("INBOX=next", List.of()));
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
         assertThat(jdbc.queryForObject("SELECT sync_cursor FROM mail_account WHERE id=?", String.class, account))
@@ -115,7 +117,7 @@ class AccountProviderApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(credentials)))
                 .andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT sync_cursor FROM mail_account WHERE id=?", String.class, account))
-                .isNull();
+                .isEqualTo("INBOX=next");
 
         http.perform(delete("/api/v1/mail-accounts/" + account).header("Authorization", owner))
                 .andExpect(status().isOk());
@@ -176,7 +178,7 @@ class AccountProviderApiTest {
 
         var change = new MailProvider.Change("INBOX/old-server:1", "thread", "INBOX", false, false,
                 java.time.Instant.now(), VALID_MIME, false);
-        when(imap.sync(any(), any())).thenReturn(new MailProvider.Batch("old-cursor", List.of(change)));
+        when(imap.sync(any(), any(), any())).thenReturn(new MailProvider.Batch("old-cursor", List.of(change)));
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
         long oldMail = jdbc.queryForObject(
@@ -191,6 +193,8 @@ class AccountProviderApiTest {
                 .andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT imap_host FROM mail_account WHERE id=?", String.class, account))
                 .isEqualTo("imap.other.example");
+        assertThat(jdbc.queryForObject("SELECT sync_cursor FROM mail_account WHERE id=?", String.class, account))
+                .isNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
                 Integer.class, account)).isZero();
         assertThat(jdbc.queryForObject("SELECT deleted_flag FROM mailbox_item WHERE account_id=? AND mail_id=?",
@@ -206,6 +210,29 @@ class AccountProviderApiTest {
                 Integer.class, oldMail, newMail)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=? AND deleted_flag=FALSE",
                 Integer.class, account)).isEqualTo(1);
+    }
+
+    @Test
+    void legacyRowWithoutSettingsIsPinnedToItsFirstSuccessfulEndpoints() throws Exception {
+        String owner = login("demo@smartmail.local");
+        long user = jdbc.queryForObject("SELECT id FROM sys_user WHERE email='demo@smartmail.local'", Long.class);
+        jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential) VALUES(?,?,?,?)",
+                user, "QQ", "legacy@qq.com", crypto.encryptExact("legacy-code"));
+        long account = jdbc.queryForObject("SELECT id FROM mail_account WHERE email='legacy@qq.com'", Long.class);
+        ImapSmtpSettings pinned = new ImapSmtpSettings("QQ", "imap.qq.com", 993, "SSL",
+                "smtp.qq.com", 465, "SSL");
+        when(imap.settings(any())).thenReturn(pinned);
+        when(imap.sync(any(), any(), any())).thenReturn(new MailProvider.Batch("legacy-cursor", List.of()));
+
+        http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
+
+        assertThat(jdbc.queryForObject("SELECT preset FROM mail_account WHERE id=?", String.class, account))
+                .isEqualTo("QQ");
+        assertThat(jdbc.queryForObject("SELECT imap_host FROM mail_account WHERE id=?", String.class, account))
+                .isEqualTo("imap.qq.com");
+        assertThat(jdbc.queryForObject("SELECT smtp_port FROM mail_account WHERE id=?", Integer.class, account))
+                .isEqualTo(465);
     }
 
     @Test

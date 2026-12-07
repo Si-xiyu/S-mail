@@ -73,7 +73,7 @@ class ProviderFailureWorkflowTest {
                 Instant.now(), MimeContentTest.INVALID_HEADER_MESSAGE, false);
         var recovered = new MailProvider.Change("broken-uid", "thread", "INBOX", false, false,
                 Instant.now(), RECOVERED_MIME, false);
-        when(imap.sync(any(), any())).thenReturn(
+        when(imap.sync(any(), any(), any())).thenReturn(
                 new MailProvider.Batch("cursor-1", List.of(broken)),
                 new MailProvider.Batch("cursor-2", List.of(recovered)),
                 new MailProvider.Batch("cursor-2", List.of(recovered)));
@@ -88,8 +88,8 @@ class ProviderFailureWorkflowTest {
                 .isEqualTo("(正文过大或邮件格式无法读取)");
         assertThat(jdbc.queryForObject("SELECT sender_email FROM mail_message WHERE id=?", String.class, mail))
                 .isEqualTo("(未知发件人)");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
-                Integer.class, account)).isZero();
+        assertThat(jdbc.queryForObject("SELECT needs_body FROM mail_provider_message WHERE account_id=? AND remote_key=?",
+                Boolean.class, account, "broken-uid")).isTrue();
 
         http.perform(get("/api/v1/mails/" + mail).header("Authorization", owner))
                 .andExpect(status().isOk())
@@ -101,8 +101,8 @@ class ProviderFailureWorkflowTest {
                 .isEqualTo("Recovered body");
         assertThat(jdbc.queryForObject("SELECT content_text FROM mail_message WHERE id=?", String.class, mail))
                 .contains("Recovered body.");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
-                Integer.class, account)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT needs_body FROM mail_provider_message WHERE account_id=? AND remote_key=?",
+                Boolean.class, account, "broken-uid")).isFalse();
 
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
@@ -117,14 +117,14 @@ class ProviderFailureWorkflowTest {
 
         var unreadable = new MailProvider.Change("unreadable-uid", null, "INBOX", false, false,
                 Instant.now(), null, false, true);
-        when(imap.sync(any(), any())).thenReturn(new MailProvider.Batch("cursor-2", List.of(unreadable)));
+        when(imap.sync(any(), any(), any())).thenReturn(new MailProvider.Batch("cursor-2", List.of(unreadable)));
 
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=?",
                 Integer.class, account)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_provider_message WHERE account_id=?",
-                Integer.class, account)).isZero();
+        assertThat(jdbc.queryForObject("SELECT needs_body FROM mail_provider_message WHERE account_id=? AND remote_key=?",
+                Boolean.class, account, "unreadable-uid")).isTrue();
     }
 
     @Test
@@ -134,7 +134,7 @@ class ProviderFailureWorkflowTest {
         var present = new MailProvider.Change("removed-uid", null, "INBOX", false, false,
                 Instant.now(), RECOVERED_MIME, false);
         var removed = new MailProvider.Change("removed-uid", null, null, false, false, null, null, true);
-        when(imap.sync(any(), any())).thenReturn(
+        when(imap.sync(any(), any(), any())).thenReturn(
                 new MailProvider.Batch("cursor-a", List.of(present)),
                 new MailProvider.Batch("cursor-b", List.of(removed)));
 

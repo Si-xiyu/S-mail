@@ -93,6 +93,10 @@ class ImapSmtpPresetTest {
                 null, "imap.example.net", 70000, null, "smtp.example.net", 465, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("端口");
+        assertThatThrownBy(() -> CONFIGURED.resolve(new AccountCredentials("CUSTOM", "me@example.net", "code",
+                null, "imap.example.net", 993, "TLS1.2", "smtp.example.net", 465, null)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("SSL");
     }
 
     @Test

@@ -65,7 +65,7 @@ class NativeMailProvider implements MailProvider {
     }
 
     @Override
-    public Batch sync(Account account, Set<String> newestCachedKeys) {
+    public Batch sync(Account account, Set<String> newestCachedKeys, Set<String> retryKeys) {
         NativeMailboxRepository.Row mailbox = nativeMailboxes.requireActiveAccount(account.id());
         if (mailbox.serverMailboxId() == null) {
             throw new BusinessException(409, "原生邮箱尚未完成创建，请稍后重试");

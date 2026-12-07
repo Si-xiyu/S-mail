@@ -93,7 +93,7 @@ class ProviderWorkflowTest {
 
         var received = new MailProvider.Change("incoming", "thread", "INBOX", false, false,
                 Instant.now(), RAW.getBytes(StandardCharsets.UTF_8), false);
-        when(gmail.sync(argThat(a -> a.cursor() == null), eq(Set.of())))
+        when(gmail.sync(argThat(a -> a.cursor() == null), eq(Set.of()), eq(Set.of())))
                 .thenReturn(new MailProvider.Batch("1", List.of(received)));
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
@@ -132,7 +132,7 @@ class ProviderWorkflowTest {
 
         var sentUpdate = new MailProvider.Change("sent", "thread", "SENT", true, false, Instant.now(), null, false);
         doReturn(new MailProvider.Batch("2", List.of(sentUpdate, received)))
-                .when(gmail).sync(any(), eq(Set.of("incoming", "sent")));
+                .when(gmail).sync(any(), eq(Set.of("incoming", "sent")), eq(Set.of()));
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_item WHERE account_id=? AND folder='SENT'",

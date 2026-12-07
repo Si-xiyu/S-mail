@@ -79,10 +79,12 @@ class ProviderHostPolicy {
     private static boolean isBlockedIpv4(byte[] bytes, int offset) {
         int first = bytes[offset] & 0xff;
         int second = bytes[offset + 1] & 0xff;
-        // 100.64.0.0/10 carrier-grade NAT, sometimes routed inside hosting networks.
-        if (first == 100 && second >= 64 && second <= 127) return true;
-        // 0.0.0.0/8 and 198.18.0.0/15 benchmarking ranges.
-        if (first == 0) return true;
-        return first == 198 && (second == 18 || second == 19);
+        // Loopback, RFC1918 private, link-local, 0.0.0.0/8, CGNAT and benchmarking ranges.
+        return first == 0 || first == 10 || first == 127
+                || (first == 172 && second >= 16 && second <= 31)
+                || (first == 192 && second == 168)
+                || (first == 169 && second == 254)
+                || (first == 100 && second >= 64 && second <= 127)
+                || (first == 198 && (second == 18 || second == 19));
     }
 }
