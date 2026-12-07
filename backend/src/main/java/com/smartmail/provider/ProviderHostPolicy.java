@@ -62,18 +62,27 @@ class ProviderHostPolicy {
                 || address.isSiteLocalAddress() || address.isMulticastAddress()) {
             return true;
         }
-        if (bytes.length == 4) {
-            int first = bytes[0] & 0xff;
-            int second = bytes[1] & 0xff;
-            // 100.64.0.0/10 carrier-grade NAT, sometimes routed inside hosting networks.
-            if (first == 100 && second >= 64 && second <= 127) return true;
-            // 0.0.0.0/8 and 198.18.0.0/15 benchmarking ranges.
-            if (first == 0) return true;
-            if (first == 198 && (second == 18 || second == 19)) return true;
-        } else if (bytes.length == 16) {
+        if (bytes.length == 4) return isBlockedIpv4(bytes, 0);
+        if (bytes.length == 16) {
+            if (isIpv4Mapped(bytes)) return isBlockedIpv4(bytes, 12);
             // fc00::/7 unique-local addressing.
             if ((bytes[0] & 0xfe) == 0xfc) return true;
         }
         return false;
+    }
+
+    private static boolean isIpv4Mapped(byte[] bytes) {
+        for (int i = 0; i < 10; i++) if (bytes[i] != 0) return false;
+        return (bytes[10] & 0xff) == 0xff && (bytes[11] & 0xff) == 0xff;
+    }
+
+    private static boolean isBlockedIpv4(byte[] bytes, int offset) {
+        int first = bytes[offset] & 0xff;
+        int second = bytes[offset + 1] & 0xff;
+        // 100.64.0.0/10 carrier-grade NAT, sometimes routed inside hosting networks.
+        if (first == 100 && second >= 64 && second <= 127) return true;
+        // 0.0.0.0/8 and 198.18.0.0/15 benchmarking ranges.
+        if (first == 0) return true;
+        return first == 198 && (second == 18 || second == 19);
     }
 }

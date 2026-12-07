@@ -127,6 +127,27 @@ class ProviderFailureWorkflowTest {
                 Integer.class, account)).isZero();
     }
 
+    @Test
+    void removedRemoteMessageMarksTheCachedItemDeletedWithoutANullTimestampFailure() throws Exception {
+        String owner = login("alice@smartmail.local");
+        long account = bindQq(owner, "third@qq.com");
+        var present = new MailProvider.Change("removed-uid", null, "INBOX", false, false,
+                Instant.now(), RECOVERED_MIME, false);
+        var removed = new MailProvider.Change("removed-uid", null, null, false, false, null, null, true);
+        when(imap.sync(any(), any())).thenReturn(
+                new MailProvider.Batch("cursor-a", List.of(present)),
+                new MailProvider.Batch("cursor-b", List.of(removed)));
+
+        http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(1));
+        long item = jdbc.queryForObject("SELECT id FROM mailbox_item WHERE account_id=?", Long.class, account);
+
+        http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.imported").value(0));
+        assertThat(jdbc.queryForObject("SELECT deleted_flag FROM mailbox_item WHERE id=?", Boolean.class, item))
+                .isTrue();
+    }
+
     private long bindQq(String owner) throws Exception {
         return bindQq(owner, "first@qq.com");
     }

@@ -197,7 +197,8 @@ public class ProviderMailService {
         var link = links.byKey(account.id(), change.key());
         MailMessage cached = link.isPresent() ? messages.selectById(link.get().mailId())
                 : messages.selectOne(new QueryWrapper<MailMessage>().eq("message_no", identity));
-        LocalDateTime when = change.receivedAt().atZone(ZoneId.systemDefault()).toLocalDateTime();
+        LocalDateTime when = change.receivedAt() == null ? LocalDateTime.now()
+                : change.receivedAt().atZone(ZoneId.systemDefault()).toLocalDateTime();
         MimeContent mime = null;
         boolean parseFailed = false;
         if (change.mime() != null) {
@@ -238,8 +239,12 @@ public class ProviderMailService {
         if (mime == null) {
             placeholderMessage(message, when);
         } else {
-            try { fillMessage(account, message, mime, when, change.threadKey()); }
-            catch (Exception ignored) { placeholderMessage(message, when); }
+            try {
+                fillMessage(account, message, mime, when, change.threadKey());
+            } catch (Exception ignored) {
+                placeholderMessage(message, when);
+                retryBody = true;
+            }
         }
         try {
             messages.insert(message);
