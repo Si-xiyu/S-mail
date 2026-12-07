@@ -35,3 +35,7 @@ smartmail:
     timeout-seconds: 30
   storage:
     attachment-path: ./storage/attachments
+  agent-keys:
+    stub:
+      enabled: ${SMARTMAIL_AGENT_KEY_STUB_ENABLED:true}
+      keys: []

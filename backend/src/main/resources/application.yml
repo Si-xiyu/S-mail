@@ -60,3 +60,7 @@ smartmail:
     encryption-secret: ${SMARTMAIL_ENCRYPTION_SECRET:${smartmail.auth.token-secret}}
   storage:
     attachment-path: ${SMARTMAIL_STORAGE_PATH:./storage/attachments}
+  agent-keys:
+    stub:
+      enabled: ${SMARTMAIL_AGENT_KEY_STUB_ENABLED:false}
+      keys: []

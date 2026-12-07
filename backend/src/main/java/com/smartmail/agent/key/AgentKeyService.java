@@ -1,0 +1,30 @@
+package com.smartmail.agent.key;
+
+import com.smartmail.common.exception.BusinessException;
+import org.springframework.stereotype.Service;
+
+/**
+ * 将请求头中的 Agent Key 解析为可信身份。缺失或无效 Key 统一返回 401。
+ */
+@Service
+public class AgentKeyService {
+
+    private final AgentKeyAuthorizer authorizer;
+
+    public AgentKeyService(AgentKeyAuthorizer authorizer) {
+        this.authorizer = authorizer;
+    }
+
+    public AgentKeyPrincipal authenticate(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) {
+            throw new BusinessException(401, "缺少 Agent Key，请在 X-SMail-Key 请求头中提供");
+        }
+        return authorizer.authenticate(rawKey)
+                .orElseThrow(() -> new BusinessException(401, "Agent Key 无效或已撤销"));
+    }
+
+    public AgentKeyPrincipal revalidate(String keyId) {
+        return authorizer.revalidate(keyId)
+                .orElseThrow(() -> new BusinessException(401, "Agent Key 已撤销或绑定邮箱已失效"));
+    }
+}
