@@ -78,7 +78,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 ## Agent Key 与外部读取
 
-面向外部 Agent 的邮箱级 Key、读取 REST API、审批校验和撤销入口见 [Agent Key 与外部读取 API](agent-api.md)。工作台通过 `/api/v1/mailboxes/{mailboxType}/{mailboxId}/agent-keys` 管理 Key；路径中的邮箱必须属于当前用户。
+面向外部 Agent 的邮箱级 Key、读取 REST API、审批校验和撤销入口见 [Agent Key 与外部读取 API](agent-api.md)。外部 Agent 读取路径使用 `/api/v1/agent-api`，避免与内置 Agent 的 `/api/v1/agent` 冲突。工作台通过 `/api/v1/mailboxes/{mailboxType}/{mailboxId}/agent-keys` 管理 Key；路径中的邮箱必须属于当前用户。
 
 ## AI 设置与工作台
 

@@ -21,6 +21,9 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+
 /**
  * Internal integration interface for the approval flow and native mailbox lifecycle.
  * Callers authenticate with the deployment's internal token.
@@ -47,15 +50,19 @@ public class InternalAgentKeyController {
      */
     @PostMapping("/agent-keys/verify")
     public ApiResponse<AgentKeyVerifyResponse> verify(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @Valid @RequestBody VerifyAgentKeyRequest request,
             HttpServletRequest httpRequest
     ) {
-        verifyToken(token);
+        String resource = "key:" + keyService.prefixOf(request.key());
+        if (!tokenMatches(token)) {
+            auditService.record(null, null, null, null, "internal", "KEY_VERIFY", resource,
+                    false, "INVALID_INTERNAL_TOKEN", httpRequest);
+            throw new BusinessException(403, "无效 internal token");
+        }
         AgentKeyVerification verification = keyService.verify(request.key());
         AgentKeyContext context = verification.context();
         String action = "KEY_VERIFY";
-        String resource = "key:" + keyService.prefixOf(request.key());
         if (context != null) {
             auditService.record(context, action, resource, verification.valid(),
                     verification.reason(), httpRequest);
@@ -67,7 +74,7 @@ public class InternalAgentKeyController {
         return ApiResponse.ok(new AgentKeyVerifyResponse(
                 verification.valid(),
                 verification.reason(),
-                context == null ? null : keyService.describe(context)
+                context == null ? null : keyService.describe(context, verification.valid())
         ));
     }
 
@@ -77,30 +84,48 @@ public class InternalAgentKeyController {
      */
     @PostMapping("/mailboxes/{mailboxType}/{mailboxId}/agent-keys/revoke-all")
     public ApiResponse<RevokeAgentKeysResponse> revokeAll(
-            @RequestHeader("X-Internal-Token") String token,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @PathVariable String mailboxType,
             @PathVariable Long mailboxId,
             @Valid @RequestBody(required = false) RevokeAgentKeysRequest request,
             HttpServletRequest httpRequest
     ) {
-        verifyToken(token);
-        MailboxRef mailbox = MailboxRef.of(mailboxType, mailboxId);
-        String reason = request == null ? "internal revoke all" : request.reason();
+        String resource = "mailbox:" + mailboxType + ":" + mailboxId;
+        if (!tokenMatches(token)) {
+            auditService.record(null, null, mailboxType, mailboxId, "internal", "KEY_REVOKE_ALL",
+                    resource, false, "INVALID_INTERNAL_TOKEN", httpRequest);
+            throw new BusinessException(403, "无效 internal token");
+        }
+        MailboxRef mailbox;
+        try {
+            mailbox = MailboxRef.of(mailboxType, mailboxId);
+        } catch (BusinessException ex) {
+            auditService.record(null, null, mailboxType, mailboxId, "internal", "KEY_REVOKE_ALL",
+                    resource, false, "INVALID_MAILBOX_REF", httpRequest);
+            throw ex;
+        }
+        String reason = request == null || request.reason() == null || request.reason().isBlank()
+                ? "internal revoke all"
+                : request.reason().trim();
         try {
             int revoked = keyService.revokeAllForMailbox(mailbox, reason);
             auditService.record(null, null, mailbox.type(), mailbox.id(), "internal",
-                    "KEY_REVOKE_ALL", "mailbox:" + mailbox.resource(), true, null, httpRequest);
+                    "KEY_REVOKE_ALL", "mailbox:" + mailbox.resource(), true, reason, httpRequest);
             return ApiResponse.ok(new RevokeAgentKeysResponse(revoked));
         } catch (BusinessException ex) {
             auditService.record(null, null, mailbox.type(), mailbox.id(), "internal",
-                    "KEY_REVOKE_ALL", "mailbox:" + mailbox.resource(), false, ex.getMessage(), httpRequest);
+                    "KEY_REVOKE_ALL", "mailbox:" + mailbox.resource(), false, "REVOKE_ALL_FAILED", httpRequest);
             throw ex;
         }
     }
 
-    private void verifyToken(String token) {
-        if (!internalToken.equals(token)) {
-            throw new BusinessException(403, "无效 internal token");
+    private boolean tokenMatches(String token) {
+        if (internalToken == null || internalToken.isBlank() || token == null || token.isBlank()) {
+            return false;
         }
+        return MessageDigest.isEqual(
+                internalToken.getBytes(StandardCharsets.UTF_8),
+                token.getBytes(StandardCharsets.UTF_8)
+        );
     }
 }

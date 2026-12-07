@@ -154,7 +154,7 @@ class MailServiceSecurityAndThreadTest {
         when(mailMapper.selectById(500L)).thenReturn(mail);
         when(recipientMapper.selectList(any())).thenReturn(List.of(to, bcc));
         when(aiResultMapper.listByMailAndUser(anyLong(), anyLong())).thenReturn(List.of());
-        when(attachmentService.getAttachmentsForMail(500L)).thenReturn(List.of());
+        when(attachmentService.getAttachmentsForMail(500L, null)).thenReturn(List.of());
 
         UserContext.set(new CurrentUser(2L, "alice@smartmail.local", "Alice"));
         when(mailboxMapper.findVisibleByUserAndMail(2L, 500L)).thenReturn(recipientItem);
@@ -198,6 +198,20 @@ class MailServiceSecurityAndThreadTest {
 
         assertThat(path).extracting(ThreadMessageResponse::mailId).containsExactly(11L);
         assertThatThrownBy(() -> service.getMailPath(11L, 10L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+    }
+
+    @Test
+    void unscopedPathKeepsStrictVisibilityForInvisibleParent() {
+        UserContext.set(new CurrentUser(1L, "user@smartmail.local", "User"));
+        MailMessage reply = message(11L, 10L, 10L, LocalDateTime.now(), "Reply");
+        MailboxItem replyItem = item(102L, 11L, 1L);
+        when(mailboxMapper.findVisibleByUserAndMail(1L, 11L)).thenReturn(replyItem);
+        when(mailboxMapper.findVisibleByUserAndMail(1L, 10L)).thenReturn(null);
+        when(mailMapper.selectById(11L)).thenReturn(reply);
+
+        assertThatThrownBy(() -> service.getMailPath(11L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code").isEqualTo(404);
     }

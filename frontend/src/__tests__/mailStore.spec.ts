@@ -147,6 +147,17 @@ describe('useMailStore', () => {
     expect(apiClient.listMailbox).toHaveBeenCalledWith('SENT', 1, 20)
   })
 
+  it('forwards the inbox account scope to detail reads when the item is not in the list', async () => {
+    const store = useMailStore()
+    store.currentLabel = 'INBOX'
+    store.inboxAccountId = 7
+    vi.mocked(apiClient.getMailDetailByItem).mockResolvedValue({} as never)
+
+    await store.getMailDetailByItem(99, true)
+
+    expect(apiClient.getMailDetailByItem).toHaveBeenCalledWith(99, 7)
+  })
+
   it('returns the accepted provider submission even if refreshing search results fails', async () => {
     const store = useMailStore()
     store.searchQuery = 'project'

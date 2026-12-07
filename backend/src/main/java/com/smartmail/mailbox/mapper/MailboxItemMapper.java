@@ -127,8 +127,8 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
                     AND mca.category_id = #{categoryId}
               )
               </if>
-              <if test="starred != null and starred">
-              AND mi.star_flag = TRUE
+              <if test="starred != null">
+              AND mi.star_flag = #{starred}
               </if>
               <if test="sender != null">
               AND LOWER(mm.sender_email) LIKE LOWER(#{sender})
@@ -193,8 +193,8 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
                     AND mca.category_id = #{categoryId}
               )
               </if>
-              <if test="starred != null and starred">
-              AND mi.star_flag = TRUE
+              <if test="starred != null">
+              AND mi.star_flag = #{starred}
               </if>
               <if test="sender != null">
               AND LOWER(mm.sender_email) LIKE LOWER(#{sender})
@@ -250,8 +250,8 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
                     AND mca.category_id = #{categoryId}
               )
               </if>
-              <if test="starred != null and starred">
-              AND mi.star_flag = TRUE
+              <if test="starred != null">
+              AND mi.star_flag = #{starred}
               </if>
             ORDER BY mi.received_at DESC, mi.id DESC
             LIMIT #{limit} OFFSET #{offset}
@@ -294,8 +294,8 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
                     AND mca.category_id = #{categoryId}
               )
               </if>
-              <if test="starred != null and starred">
-              AND mi.star_flag = TRUE
+              <if test="starred != null">
+              AND mi.star_flag = #{starred}
               </if>
             </script>
             """)

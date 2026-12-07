@@ -21,7 +21,7 @@ smartmail:
   auth:
     token-secret: ${SMARTMAIL_TOKEN_SECRET:smartmail-prod-secret-change-me}
     token-ttl-seconds: 86400
-  internal-token: ${SMARTMAIL_INTERNAL_TOKEN:smartmail-internal-dev-token}
+  internal-token: ${SMARTMAIL_INTERNAL_TOKEN:}
   demo-seed:
     enabled: ${SMARTMAIL_DEMO_SEED:false}
   ai:

@@ -465,7 +465,10 @@ export const useMailStore = defineStore('mail', () => {
     error.value = null
     try {
       const item = mailboxItems.value.find(m => m.itemId === itemId)
-      const detail = await apiClient.getMailDetailByItem(itemId, accountId ?? item?.accountId ?? undefined)
+      const scopedAccountId = accountId
+        ?? item?.accountId
+        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+      const detail = await apiClient.getMailDetailByItem(itemId, scopedAccountId)
       mailDetailCache.value.set(itemId, detail)
       return detail
     } catch (err) {
@@ -483,7 +486,9 @@ export const useMailStore = defineStore('mail', () => {
     }
     try {
       const item = mailboxItems.value.find(m => m.itemId === itemId)
-      const detail = await apiClient.getWorkspaceMailItemDetail(itemId, item?.accountId ?? undefined)
+      const scopedAccountId = item?.accountId
+        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+      const detail = await apiClient.getWorkspaceMailItemDetail(itemId, scopedAccountId)
       workspaceDetailCache.value.set(itemId, detail)
       return detail
     } catch {
@@ -511,10 +516,14 @@ export const useMailStore = defineStore('mail', () => {
       let thread: ThreadMessage[] = []
       try {
         const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
-        thread = await apiClient.getMailThread(mailId, matched?.accountId ?? undefined)
+        const scopedAccountId = matched?.accountId
+          ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        thread = await apiClient.getMailThread(mailId, scopedAccountId)
       } catch {
         const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
-        const current = await apiClient.getMailDetail(mailId, matched?.accountId ?? undefined)
+        const scopedAccountId = matched?.accountId
+          ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        const current = await apiClient.getMailDetail(mailId, scopedAccountId)
         thread = [{
           mailId: current.mailId,
           senderEmail: current.senderEmail,
@@ -538,7 +547,9 @@ export const useMailStore = defineStore('mail', () => {
     if (cached && !force) return cached
     try {
       const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
-      const path = await apiClient.getMailPath(mailId, matched?.accountId ?? undefined)
+      const scopedAccountId = matched?.accountId
+        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+      const path = await apiClient.getMailPath(mailId, scopedAccountId)
       path.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
       mailThreadCache.value.set(mailId, path)
       return path

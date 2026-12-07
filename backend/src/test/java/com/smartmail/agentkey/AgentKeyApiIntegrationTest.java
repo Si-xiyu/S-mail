@@ -11,6 +11,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,6 +20,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -42,6 +45,10 @@ class AgentKeyApiIntegrationTest {
     void mailboxScopedKeysReadOnlyAuditAndRevocation() throws Exception {
         String ownerToken = login("demo@smartmail.local");
         String otherToken = login("teacher@smartmail.local");
+        // The legacy built-in Agent API must keep working for session users and must not
+        // accept mailbox-scoped smk_ Keys after the external API moved to its own prefix.
+        http.perform(get("/api/v1/agent/health").header("Authorization", ownerToken))
+                .andExpect(status().isOk());
         long ownerId = userId("demo@smartmail.local");
         long otherId = userId("teacher@smartmail.local");
 
@@ -62,6 +69,9 @@ class AgentKeyApiIntegrationTest {
         long mailLocal = message(ownerId, "Local mail", "local body");
         long itemLocal = itemWithoutAccount(ownerId, mailLocal);
         long attachmentB = attachment(mailB);
+        Path attachmentAFile = Files.createTempFile("smail-agent-a-", ".txt");
+        Files.writeString(attachmentAFile, "agent attachment");
+        long attachmentA = attachment(mailA, attachmentAFile.toString());
 
         // The same mailbox can hold several Keys with different permission combinations.
         MvcResult firstIssue = http.perform(post("/api/v1/mailboxes/ACCOUNT/" + mailboxA + "/agent-keys")
@@ -78,6 +88,13 @@ class AgentKeyApiIntegrationTest {
         JsonNode first = json.readTree(firstIssue.getResponse().getContentAsString()).path("data");
         String firstRaw = first.path("key").asText();
         long firstKeyId = first.path("agentKey").path("keyId").asLong();
+        assertThat(jdbc.queryForObject("SELECT key_hash FROM agent_api_key WHERE id=?", String.class, firstKeyId))
+                .hasSize(64)
+                .doesNotContain(firstRaw);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_api_key WHERE key_hash=?", Integer.class, firstRaw))
+                .isZero();
+        http.perform(get("/api/v1/agent/health").header("X-SMail-Key", firstRaw))
+                .andExpect(status().isUnauthorized());
 
         MvcResult secondIssue = http.perform(post("/api/v1/mailboxes/ACCOUNT/" + mailboxA + "/agent-keys")
                         .header("Authorization", ownerToken)
@@ -121,7 +138,7 @@ class AgentKeyApiIntegrationTest {
                 .andExpect(status().isNotFound());
 
         // Self introspection exposes identity and permissions but never raw Key material.
-        http.perform(get("/api/v1/agent/key").header("X-SMail-Key", firstRaw))
+        http.perform(get("/api/v1/agent-api/key").header("X-SMail-Key", firstRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.keyId").value((int) firstKeyId))
                 .andExpect(jsonPath("$.data.mailbox.id").value((int) mailboxA))
@@ -131,63 +148,83 @@ class AgentKeyApiIntegrationTest {
                 .andExpect(jsonPath("$.data.key").doesNotExist());
 
         // A Key without read permission can introspect itself but cannot read mail.
-        http.perform(get("/api/v1/agent/key").header("X-SMail-Key", thirdRaw))
+        http.perform(get("/api/v1/agent-api/key").header("X-SMail-Key", thirdRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.permissions.read").value(false));
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/messages")
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/messages")
                         .header("X-SMail-Key", thirdRaw))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value("该 Agent Key 未被授予读取权限"));
 
         // Read scope follows the Key mailbox; another mailbox is denied and audited.
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/messages")
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/messages")
                         .header("Authorization", "Bearer " + firstRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(2))
                 .andExpect(jsonPath("$.data.records.length()").value(2))
                 .andExpect(jsonPath("$.data.records[0].accountId").value((int) mailboxA));
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/messages")
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/messages")
                         .param("page", "2")
                         .param("pageSize", "1")
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(2))
                 .andExpect(jsonPath("$.data.records.length()").value(1));
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxB + "/messages")
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxB + "/messages")
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/messages")
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/messages")
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records[0].read").value(false));
 
         // Detail and attachment lookups are scoped to the same mailbox and same user.
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/messages/" + itemA)
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/messages/" + itemA)
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.subject").value("Agent A mail"))
-                .andExpect(jsonPath("$.data.read").value(false));
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/messages/" + itemB)
+                .andExpect(jsonPath("$.data.read").value(false))
+                .andExpect(jsonPath("$.data.attachments[0].downloadUrl", containsString(
+                        "/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/attachments/" + attachmentA)));
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/attachments/" + attachmentA)
+                        .header("X-SMail-Key", firstRaw))
+                .andExpect(status().isOk())
+                .andExpect(content().string("agent attachment"));
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/messages/" + itemB)
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isNotFound());
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/messages/" + itemOther)
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/messages/" + itemOther)
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isNotFound());
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxB + "/attachments/" + attachmentB)
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxB + "/attachments/" + attachmentB)
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isForbidden());
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/attachments/" + attachmentB)
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/attachments/" + attachmentB)
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isNotFound());
 
         // Search stays inside the same mailbox.
-        http.perform(get("/api/v1/agent/mailboxes/ACCOUNT/" + mailboxA + "/search")
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/search")
                         .param("keyword", "first")
                         .header("X-SMail-Key", firstRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.records[0].itemId").value((int) itemA));
+
+        jdbc.update("UPDATE mailbox_item SET star_flag=TRUE WHERE id=?", itemA2);
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/search")
+                        .param("starred", "false")
+                        .header("X-SMail-Key", firstRaw))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].itemId").value((int) itemA));
+        http.perform(get("/api/v1/agent-api/mailboxes/ACCOUNT/" + mailboxA + "/search")
+                        .param("starred", "true")
+                        .header("X-SMail-Key", firstRaw))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].itemId").value((int) itemA2));
 
         // Reads never mark mail as read; the existing explicit workspace read path still works.
         assertThat(readFlag(itemA)).isFalse();
@@ -205,11 +242,27 @@ class AgentKeyApiIntegrationTest {
         http.perform(delete("/api/v1/mailboxes/ACCOUNT/" + mailboxA + "/agent-keys/" + firstKeyId)
                         .header("Authorization", ownerToken))
                 .andExpect(status().isOk());
-        http.perform(get("/api/v1/agent/key").header("X-SMail-Key", firstRaw))
+        http.perform(get("/api/v1/agent-api/key").header("X-SMail-Key", firstRaw))
                 .andExpect(status().isUnauthorized());
-        http.perform(get("/api/v1/agent/key").header("X-SMail-Key", secondRaw))
+        http.perform(get("/api/v1/agent-api/key").header("X-SMail-Key", secondRaw))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.permissions.canSendDirectly").value(true));
+
+        // Internal endpoints reject missing/wrong tokens and audit the attempt.
+        http.perform(post("/internal/v1/agent-keys/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("key", secondRaw))))
+                .andExpect(status().isForbidden());
+        http.perform(post("/internal/v1/agent-keys/verify")
+                        .header("X-Internal-Token", "wrong-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("key", secondRaw))))
+                .andExpect(status().isForbidden());
+        http.perform(post("/internal/v1/mailboxes/ACCOUNT/" + mailboxA + "/agent-keys/revoke-all")
+                        .header("X-Internal-Token", "wrong-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"should not run\"}"))
+                .andExpect(status().isForbidden());
 
         // Internal approval verification sees mailbox identity, read and send policy.
         http.perform(post("/internal/v1/agent-keys/verify")
@@ -237,7 +290,13 @@ class AgentKeyApiIntegrationTest {
                         .content("{\"reason\":\"native mailbox deleted\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.revoked").value(2));
-        http.perform(get("/api/v1/agent/key").header("X-SMail-Key", secondRaw))
+        http.perform(post("/internal/v1/mailboxes/ACCOUNT/" + mailboxA + "/agent-keys/revoke-all")
+                        .header("X-Internal-Token", INTERNAL_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"second call\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.revoked").value(0));
+        http.perform(get("/api/v1/agent-api/key").header("X-SMail-Key", secondRaw))
                 .andExpect(status().isUnauthorized());
         http.perform(post("/internal/v1/agent-keys/verify")
                         .header("X-Internal-Token", INTERNAL_TOKEN)
@@ -247,9 +306,13 @@ class AgentKeyApiIntegrationTest {
                 .andExpect(jsonPath("$.data.valid").value(false))
                 .andExpect(jsonPath("$.data.reason").value("KEY_REVOKED"));
 
-        // Unknown Keys are rejected and audited without storing the raw secret.
+        // Unknown and short malformed Keys are rejected and audited without storing the candidate.
+        String shortKey = "smk_abc";
+        http.perform(get("/api/v1/agent-api/key").header("X-SMail-Key", shortKey))
+                .andExpect(status().isUnauthorized());
+        assertThat(auditRowsContaining(shortKey)).isZero();
         String bogus = "smk_this-key-does-not-exist";
-        http.perform(get("/api/v1/agent/key").header("X-SMail-Key", bogus))
+        http.perform(get("/api/v1/agent-api/key").header("X-SMail-Key", bogus))
                 .andExpect(status().isUnauthorized());
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM agent_access_audit
@@ -273,6 +336,18 @@ class AgentKeyApiIntegrationTest {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM agent_access_audit WHERE mailbox_id=? AND decision='DENY'
                 """, Integer.class, mailboxB)).isGreaterThanOrEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE action='READ_LIST' AND decision='ALLOW' AND key_id=? AND mailbox_id=?
+                """, Integer.class, firstKeyId, mailboxA)).isGreaterThanOrEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE action IN ('KEY_ISSUE','KEY_LIST','KEY_REVOKE') AND decision='ALLOW'
+                """, Integer.class)).isGreaterThanOrEqualTo(3);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE decision='DENY' AND reason='INVALID_INTERNAL_TOKEN'
+                """, Integer.class)).isGreaterThanOrEqualTo(3);
         assertThat(firstRaw).isNotEqualTo(secondRaw);
 
         // A Key issued for one mailbox cannot be used through another mailbox path.
@@ -336,11 +411,15 @@ class AgentKeyApiIntegrationTest {
     }
 
     private long attachment(long mailId) {
+        return attachment(mailId, "/tmp/does-not-exist-b.txt");
+    }
+
+    private long attachment(long mailId, String storagePath) {
         jdbc.update("""
                 INSERT INTO mail_attachment(mail_id, uploader_id, original_name, storage_path, mime_type,
                                             file_size, sha256, created_at)
-                VALUES(?, 1, 'b.txt', '/tmp/does-not-exist-b.txt', 'text/plain', 1, 'x', CURRENT_TIMESTAMP)
-                """, mailId);
+                VALUES(?, 1, 'b.txt', ?, 'text/plain', 1, 'x', CURRENT_TIMESTAMP)
+                """, mailId, storagePath);
         return jdbc.queryForObject("SELECT id FROM mail_attachment WHERE mail_id=?", Long.class, mailId);
     }
 

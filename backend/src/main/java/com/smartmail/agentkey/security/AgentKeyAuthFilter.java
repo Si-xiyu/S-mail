@@ -19,14 +19,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 /**
- * Authenticates external Agent calls under /api/v1/agent with a mailbox-scoped Key.
+ * Authenticates external Agent calls under /api/v1/agent-api with a mailbox-scoped Key.
  * Accepts X-SMail-Key or Authorization: Bearer smk_... . Invalid and revoked Keys are
  * audited and rejected before any mailbox data is read.
  */
 @Component
 public class AgentKeyAuthFilter extends OncePerRequestFilter {
 
-    private static final String AGENT_PATH_PREFIX = "/api/v1/agent";
+    private static final String AGENT_PATH_PREFIX = "/api/v1/agent-api";
     private static final String KEY_PREFIX = "smk_";
 
     private final AgentKeyService keyService;
@@ -43,7 +43,11 @@ public class AgentKeyAuthFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
-        String path = request.getRequestURI();
+        // Use the decoded servlet path so encoded variants cannot skip authentication.
+        String path = request.getServletPath();
+        if (path == null || path.isBlank()) {
+            path = request.getRequestURI();
+        }
         return path == null || !(path.equals(AGENT_PATH_PREFIX) || path.startsWith(AGENT_PATH_PREFIX + "/"));
     }
 

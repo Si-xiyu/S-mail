@@ -217,6 +217,7 @@ CREATE TABLE agent_api_key (
     FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_agent_key_mailbox ON agent_api_key(user_id, mailbox_type, mailbox_id, status);
+CREATE INDEX idx_agent_key_mailbox_id ON agent_api_key(mailbox_type, mailbox_id, status);
 CREATE INDEX idx_agent_key_status ON agent_api_key(status);
 
 CREATE TABLE agent_access_audit (

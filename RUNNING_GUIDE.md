@@ -42,7 +42,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库执行一次 [03_mail_accounts.sql](./backend/src/main/resources/db/mysql/03_mail_accounts.sql)。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库依次执行一次 [03_mail_accounts.sql](./backend/src/main/resources/db/mysql/03_mail_accounts.sql) 和 [04_agent_keys.sql](./backend/src/main/resources/db/mysql/04_agent_keys.sql)。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
 ```bash
 cd backend
@@ -54,7 +54,7 @@ java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=m
 | `SMARTMAIL_DB_URL`、`SMARTMAIL_DB_USERNAME`、`SMARTMAIL_DB_PASSWORD` | MySQL 连接与应用专用账号 |
 | `SMARTMAIL_STORAGE_PATH` | 持久化附件目录的绝对路径，运行用户需有读写权限 |
 | `SMARTMAIL_TOKEN_SECRET` | 后端签名密钥，缺省也用作现有模型凭据的加密密钥来源。重启和升级应保留已有密钥配置 |
-| `SMARTMAIL_INTERNAL_TOKEN` | Agent 和后端共享的内部工具令牌 |
+| `SMARTMAIL_INTERNAL_TOKEN` | Agent、后端和内部 Key 校验/撤销接口共享的令牌；非 dev 环境不提供默认值，未配置时内部接口拒绝访问 |
 | `SMARTMAIL_AGENT_PLUGIN_TOKEN` | 后端和 Agent 共享的插件令牌 |
 | `SMARTMAIL_AGENT_BASE_URL`、`SMARTMAIL_BACKEND_BASE_URL` | 分别配置于后端和 Agent，指向对方的服务端地址 |
 | `SMARTMAIL_DEMO_SEED` | 线上设为 `false`，使用独立数据库 |

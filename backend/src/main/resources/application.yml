@@ -40,7 +40,7 @@ smartmail:
   auth:
     token-secret: ${SMARTMAIL_TOKEN_SECRET:smartmail-dev-secret-change-me}
     token-ttl-seconds: 86400
-  internal-token: ${SMARTMAIL_INTERNAL_TOKEN:smartmail-internal-dev-token}
+  internal-token: ${SMARTMAIL_INTERNAL_TOKEN:}
   ai:
     enabled: ${SMARTMAIL_AI_ENABLED:true}
     agent-base-url: ${SMARTMAIL_AGENT_BASE_URL:http://localhost:8000}

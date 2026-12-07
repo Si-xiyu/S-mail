@@ -32,7 +32,7 @@ import java.time.LocalDate;
  * smk_...; the Key's mailbox is part of the path and must match the Key binding.
  */
 @RestController
-@RequestMapping("/api/v1/agent")
+@RequestMapping("/api/v1/agent-api")
 public class AgentMailController {
 
     private final AgentMailReadService readService;

@@ -80,16 +80,17 @@ class AgentKeyServiceTest {
     }
 
     @Test
-    void revokingOneKeyLeavesAnotherKeyActive() {
+    void revokingOneKeyUsesConditionalUpdateAndLeavesAnotherKeyActive() {
         AgentApiKey first = key(1L, "first", true, "APPROVAL_REQUIRED", "ACTIVE");
         AgentApiKey second = key(2L, "second", true, "ALLOWED", "ACTIVE");
         when(keyMapper.selectById(1L)).thenReturn(first);
-        when(keyMapper.listByMailbox(1L, "ACCOUNT", 10L)).thenReturn(List.of(second, first));
+        when(keyMapper.revokeOne(eq(1L), eq(1L), eq("ACCOUNT"), eq(10L), any(LocalDateTime.class), eq("leak")))
+                .thenReturn(1);
+        when(keyMapper.listByMailbox(1L, "ACCOUNT", 10L)).thenReturn(List.of(second));
 
         service.revoke(1L, MailboxRef.account(10L), 1L, "leak");
 
-        assertThat(first.getStatus()).isEqualTo("REVOKED");
-        assertThat(first.getRevokedReason()).isEqualTo("leak");
+        verify(keyMapper).revokeOne(eq(1L), eq(1L), eq("ACCOUNT"), eq(10L), any(LocalDateTime.class), eq("leak"));
         assertThat(second.getStatus()).isEqualTo("ACTIVE");
     }
 
@@ -124,6 +125,30 @@ class AgentKeyServiceTest {
     }
 
     @Test
+    void prefixOfDoesNotEchoShortMalformedKeys() {
+        assertThat(service.prefixOf("smk_abc")).isEqualTo("invalid");
+        assertThat(service.prefixOf("not-a-key")).isEqualTo("invalid");
+        assertThat(service.prefixOf("smk_" + "x".repeat(43))).hasSize(16).startsWith("smk_");
+    }
+
+    @Test
+    void invalidVerificationDoesNotExposePermissiveDerivedFlags() {
+        AgentApiKey key = key(1L, "owner mismatch", true, "ALLOWED", "ACTIVE");
+        when(keyMapper.findByHash(anyString())).thenReturn(key);
+        when(mailboxDirectory.find(MailboxRef.account(10L)))
+                .thenReturn(Optional.of(new MailboxIdentity(MailboxRef.account(10L), 2L, "box@example.com", "PROJECT")));
+
+        var verification = service.verify("smk_owner-mismatch");
+
+        assertThat(verification.valid()).isFalse();
+        assertThat(verification.reason()).isEqualTo("MAILBOX_OWNER_MISMATCH");
+        var view = service.describe(verification.context(), false);
+        assertThat(view.permissions().read()).isFalse();
+        assertThat(view.permissions().canSendDirectly()).isFalse();
+        assertThat(view.permissions().requiresApproval()).isFalse();
+    }
+
+    @Test
     void verifyRejectsUnknownAndMalformedKeys() {
         when(keyMapper.findByHash(anyString())).thenReturn(null);
 
@@ -137,6 +162,15 @@ class AgentKeyServiceTest {
 
         assertThatThrownBy(() -> service.issue(2L, MailboxRef.account(10L),
                 new IssueAgentKeyRequest("other", true, "FORBIDDEN")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+    }
+
+    @Test
+    void revokeRejectsMailboxNoLongerOwnedByCaller() {
+        when(mailboxDirectory.findOwned(2L, MailboxRef.account(10L))).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.revoke(2L, MailboxRef.account(10L), 1L, "x"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code").isEqualTo(404);
     }
