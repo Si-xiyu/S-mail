@@ -81,11 +81,13 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
             UPDATE agent_send_request
             SET status = 'SUBMITTING', submitting_at = #{now}, updated_at = #{now},
                 attempts = attempts + 1, version = version + 1, error_message = NULL
-            WHERE request_id = #{requestId} AND user_id = #{userId} AND status = #{expectedStatus}
+            WHERE request_id = #{requestId} AND user_id = #{userId}
+              AND status = #{expectedStatus} AND version = #{expectedVersion}
             """)
     int claimForSubmission(@Param("requestId") String requestId,
                            @Param("userId") long userId,
                            @Param("expectedStatus") String expectedStatus,
+                           @Param("expectedVersion") long expectedVersion,
                            @Param("now") LocalDateTime now);
 
     /** 只有已认领 SUBMITTING 的请求才能写提交结果。 */
@@ -127,6 +129,20 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
                            @Param("reason") String reason,
                            @Param("now") LocalDateTime now);
 
+
+    /** 进程在提交中退出时，超时后转为 UNKNOWN，允许用户确认后重试。 */
+    @Update("""
+            UPDATE agent_send_request
+            SET status = 'UNKNOWN', error_message = #{reason},
+                completed_at = #{now}, updated_at = #{now}, version = version + 1
+            WHERE request_id = #{requestId} AND user_id = #{userId}
+              AND status = 'SUBMITTING' AND submitting_at < #{cutoff}
+            """)
+    int markStaleSubmittingUnknown(@Param("requestId") String requestId,
+                                   @Param("userId") long userId,
+                                   @Param("reason") String reason,
+                                   @Param("cutoff") LocalDateTime cutoff,
+                                   @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE agent_send_request

@@ -1,9 +1,12 @@
 package com.smartmail.agent.send;
 
 import com.smartmail.agent.key.AgentKeyPrincipal;
+import com.smartmail.agent.key.AgentKeyService;
 import com.smartmail.agent.key.MailboxKind;
+import com.smartmail.agent.key.SendPolicy;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.mail.dto.SendMailRequest;
+import com.smartmail.provider.MailSendException;
 import com.smartmail.provider.ProviderMailService;
 import org.springframework.stereotype.Component;
 
@@ -15,9 +18,11 @@ import org.springframework.stereotype.Component;
 public class ConnectedAgentMailboxGateway implements AgentMailboxGateway {
 
     private final ProviderMailService provider;
+    private final AgentKeyService keys;
 
-    public ConnectedAgentMailboxGateway(ProviderMailService provider) {
+    public ConnectedAgentMailboxGateway(ProviderMailService provider, AgentKeyService keys) {
         this.provider = provider;
+        this.keys = keys;
     }
 
     @Override
@@ -45,15 +50,31 @@ public class ConnectedAgentMailboxGateway implements AgentMailboxGateway {
         if (expectedFromEmail == null || !expectedFromEmail.equalsIgnoreCase(actualFrom)) {
             return AgentSubmission.failed("Key 绑定邮箱身份已变化，请重新发起审批请求");
         }
+        // 尽量缩短撤销与提交之间的窗口：真正调用 Provider 前再读取一次 Key 与绑定邮箱。
+        var current = keys.findRevalidated(principal.keyId());
+        if (current.isEmpty()
+                || current.get().sendPolicy() == SendPolicy.FORBIDDEN
+                || current.get().userId() != principal.userId()
+                || current.get().mailboxId() != principal.mailboxId()
+                || current.get().mailboxKind() != principal.mailboxKind()
+                || !current.get().mailboxEmail().equalsIgnoreCase(actualFrom)) {
+            return AgentSubmission.failed("Agent Key 已撤销或绑定邮箱已变化，邮件未提交");
+        }
         SendMailRequest request = new SendMailRequest(
                 message.to(), message.cc(), message.bcc(), message.subject(),
                 message.contentText(), message.contentHtml(), message.pendingAttachmentIds(), null,
                 principal.mailboxId());
         try {
             return AgentSubmission.submitted(provider.sendForUser(principal.userId(), principal.mailboxId(), request));
+        } catch (MailSendException ex) {
+            String reason = ex.getMessage() == null ? "邮件提交失败" : ex.getMessage();
+            if (ex.getOutcome() == MailSendException.Outcome.NOT_SUBMITTED) {
+                return AgentSubmission.failed(reason);
+            }
+            return AgentSubmission.unknown(reason + "，请先检查发件箱再决定是否重试");
         } catch (BusinessException ex) {
             String reason = ex.getMessage() == null ? "邮件提交失败" : ex.getMessage();
-            // Provider 明确表示“结果未知”时不能当作可安全重试的失败。
+            // 兼容尚未改为类型化异常的 Provider 路径。
             if (reason.contains("结果未知")) {
                 return AgentSubmission.unknown("邮件已发起提交但结果未知，请先检查发件箱再决定是否重试");
             }

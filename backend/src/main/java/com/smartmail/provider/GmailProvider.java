@@ -192,15 +192,34 @@ class GmailProvider implements MailProvider {
 
     public Submission send(Account account, MimeMessage message, String threadKey) throws Exception {
         var bytes = new ByteArrayOutputStream();
-        message.writeTo(bytes);
+        try {
+            message.writeTo(bytes);
+        } catch (Exception ex) {
+            throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                    "Gmail 邮件内容无法编码，邮件未提交", ex);
+        }
+        String accessToken;
+        try {
+            accessToken = access(account);
+        } catch (Exception ex) {
+            throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                    "Gmail 授权刷新失败，邮件未提交", ex);
+        }
         var request = new LinkedHashMap<String, String>();
         request.put("raw", Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray()));
         if (threadKey != null) request.put("threadId", threadKey);
-        JsonNode submitted = http.post().uri(API + "/messages/send")
-                .headers(headers -> headers.setBearerAuth(access(account)))
-                .contentType(MediaType.APPLICATION_JSON).body(request).retrieve().body(JsonNode.class);
+        JsonNode submitted;
+        try {
+            submitted = http.post().uri(API + "/messages/send")
+                    .headers(headers -> headers.setBearerAuth(accessToken))
+                    .contentType(MediaType.APPLICATION_JSON).body(request).retrieve().body(JsonNode.class);
+        } catch (Exception ex) {
+            throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                    "Gmail 提交失败或结果未知，请先检查发件箱", ex);
+        }
         if (submitted == null || !submitted.hasNonNull("id")) {
-            throw new IllegalStateException("Gmail submission has no remote message ID");
+            throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                    "Gmail 提交未返回消息 ID，结果未知");
         }
         return new Submission(submitted.path("id").asText(), submitted.path("threadId").asText(null));
     }

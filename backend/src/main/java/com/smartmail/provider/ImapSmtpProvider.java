@@ -247,8 +247,18 @@ class ImapSmtpProvider implements MailProvider {
     public Submission send(Account account, MimeMessage message, String threadKey) throws Exception {
         var transport = session("smtps").getTransport("smtps");
         try {
-            transport.connect(smtp(account), smtpPort(account), account.email(), account.secret());
-            transport.sendMessage(message, message.getAllRecipients());
+            try {
+                transport.connect(smtp(account), smtpPort(account), account.email(), account.secret());
+            } catch (Exception ex) {
+                throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                        "SMTP 连接或认证失败，邮件未提交", ex);
+            }
+            try {
+                transport.sendMessage(message, message.getAllRecipients());
+            } catch (Exception ex) {
+                throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                        "SMTP 提交失败或结果未知，请先检查发件箱", ex);
+            }
             return new Submission(null, null);
         } finally {
             try { transport.close(); } catch (jakarta.mail.MessagingException ignored) { }

@@ -133,7 +133,8 @@ public class AgentSendService {
         LocalDateTime now = LocalDateTime.now();
         String expected = ApprovalStatus.FAILED.equals(row.getStatus())
                 ? ApprovalStatus.FAILED : ApprovalStatus.APPROVED;
-        int claimed = requests.claimForSubmission(row.getRequestId(), row.getUserId(), expected, now);
+        long version = row.getVersion() == null ? 0L : row.getVersion();
+        int claimed = requests.claimForSubmission(row.getRequestId(), row.getUserId(), expected, version, now);
         if (claimed == 0) {
             AgentSendRequest current = requests.findByRequestIdAndUser(row.getRequestId(), row.getUserId());
             return responseFor(current, "请求已被其他执行者处理，返回当前状态");
@@ -154,12 +155,21 @@ public class AgentSendService {
     }
 
     AgentSubmission submitAndRecord(AgentKeyPrincipal principal, AgentSendRequest row, AgentOutgoingMessage message) {
+        String attachmentProblem = verifyAttachments(row);
         AgentSubmission result;
-        try {
-            result = gateway.submit(principal, row.getMailboxEmail(), message);
-        } catch (RuntimeException ex) {
-            result = AgentSubmission.unknown("邮件已发起提交但结果未知，请先检查发件箱再决定是否重试");
+        if (attachmentProblem != null) {
+            result = AgentSubmission.failed(attachmentProblem);
+        } else {
+            try {
+                result = gateway.submit(principal, row.getMailboxEmail(), message);
+            } catch (RuntimeException ex) {
+                result = AgentSubmission.unknown("邮件已发起提交但结果未知，请先检查发件箱再决定是否重试");
+            }
         }
+        return recordResult(row, result);
+    }
+
+    private AgentSubmission recordResult(AgentSendRequest row, AgentSubmission result) {
         LocalDateTime now = LocalDateTime.now();
         String resultJson;
         try {
@@ -171,6 +181,23 @@ public class AgentSendService {
         requests.completeSubmission(row.getRequestId(), row.getUserId(), result.status(), resultJson,
                 result.error(), submittedAt, now);
         return result;
+    }
+
+    private String verifyAttachments(AgentSendRequest row) {
+        List<AgentSendAttachment> snapshots = attachmentRows.listByRequestId(row.getRequestId());
+        int expected = row.getAttachmentCount() == null ? 0 : row.getAttachmentCount();
+        if (snapshots.size() != expected) {
+            return "审批附件数量与记录不一致，邮件未提交";
+        }
+        for (AgentSendAttachment snapshot : snapshots) {
+            if (snapshot.getPendingAttachmentId() == null
+                    || !attachmentService.verifyPendingForUser(snapshot.getPendingAttachmentId(), row.getUserId(),
+                    snapshot.getOriginalName(), snapshot.getFileSize() == null ? 0 : snapshot.getFileSize(),
+                    snapshot.getSha256())) {
+                return "审批附件已被移除或修改，邮件未提交";
+            }
+        }
+        return null;
     }
 
     private void persist(AgentSendRequest row, List<PendingAttachment> stored) {

@@ -23,6 +23,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -146,6 +147,29 @@ public class AttachmentService {
         entity.setUpdatedAt(entity.getCreatedAt());
         pendingMapper.insert(entity);
         return entity;
+    }
+
+    /**
+     * 校验待审批附件仍是创建时记录的文件：归属、文件名、大小和 SHA-256 都一致。
+     * 防止用户在批准前删除、替换或把附件绑定到其他邮件。
+     */
+    public boolean verifyPendingForUser(long pendingId, long userId, String expectedName,
+                                        long expectedSize, String expectedSha256) {
+        PendingAttachment pending = pendingMapper.findOwnedPending(pendingId, userId);
+        if (pending == null
+                || !Objects.equals(pending.getOriginalName(), expectedName)
+                || !Objects.equals(pending.getFileSize(), expectedSize)
+                || !Objects.equals(pending.getSha256(), expectedSha256)) {
+            return false;
+        }
+        Path path = Path.of(pending.getStoragePath());
+        try {
+            return Files.exists(path)
+                    && Files.size(path) == expectedSize
+                    && Objects.equals(expectedSha256, computeSha256(path));
+        } catch (IOException ex) {
+            return false;
+        }
     }
 
     /** 拒绝或取消未执行的审批时清理尚未绑定的附件文件与记录。 */

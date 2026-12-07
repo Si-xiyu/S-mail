@@ -64,3 +64,5 @@ smartmail:
     stub:
       enabled: ${SMARTMAIL_AGENT_KEY_STUB_ENABLED:false}
       keys: []
+  agent-approval:
+    submitting-timeout-seconds: ${SMARTMAIL_AGENT_SUBMITTING_TIMEOUT_SECONDS:600}

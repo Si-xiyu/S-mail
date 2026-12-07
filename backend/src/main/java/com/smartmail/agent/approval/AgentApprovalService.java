@@ -16,6 +16,7 @@ import com.smartmail.agent.send.AgentSubmission;
 import com.smartmail.attachment.service.AttachmentService;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.response.PageResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
@@ -43,16 +44,20 @@ public class AgentApprovalService {
     private final AgentSendService sends;
     private final AttachmentService attachmentService;
     private final ObjectMapper json;
+    private final long submittingTimeoutSeconds;
 
     public AgentApprovalService(AgentSendRequestMapper requests, AgentSendAttachmentMapper attachmentRows,
                                 AgentKeyService keys, AgentSendService sends,
-                                AttachmentService attachmentService, ObjectMapper json) {
+                                AttachmentService attachmentService, ObjectMapper json,
+                                @Value("${smartmail.agent-approval.submitting-timeout-seconds:600}")
+                                long submittingTimeoutSeconds) {
         this.requests = requests;
         this.attachmentRows = attachmentRows;
         this.keys = keys;
         this.sends = sends;
         this.attachmentService = attachmentService;
         this.json = json;
+        this.submittingTimeoutSeconds = submittingTimeoutSeconds;
     }
 
     public PageResponse<AgentApprovalSummary> list(long userId, Long mailboxId, String status,
@@ -83,8 +88,16 @@ public class AgentApprovalService {
      */
     public AgentApprovalDetail approve(long userId, String requestId) {
         AgentSendRequest row = requireApproval(userId, requestId);
-        if (ApprovalStatus.SUBMITTED.equals(row.getStatus())
-                || ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
+        if (ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
+            if (!recoverStaleSubmitting(row)) {
+                return detail(row);
+            }
+            row = requireApproval(userId, requestId);
+            if (ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
+                return detail(row);
+            }
+        }
+        if (ApprovalStatus.SUBMITTED.equals(row.getStatus())) {
             return detail(row);
         }
         if (ApprovalStatus.REJECTED.equals(row.getStatus()) || ApprovalStatus.CANCELLED.equals(row.getStatus())) {
@@ -148,7 +161,13 @@ public class AgentApprovalService {
             throw new BusinessException(409, "请求已批准，请调用批准接口执行");
         }
         if (ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
-            throw new BusinessException(409, "请求正在提交中，请稍后刷新");
+            if (!recoverStaleSubmitting(row)) {
+                throw new BusinessException(409, "请求正在提交中，请稍后刷新");
+            }
+            row = requireApproval(userId, requestId);
+            if (ApprovalStatus.SUBMITTING.equals(row.getStatus())) {
+                throw new BusinessException(409, "请求正在提交中，请稍后刷新");
+            }
         }
         if (ApprovalStatus.REJECTED.equals(row.getStatus()) || ApprovalStatus.CANCELLED.equals(row.getStatus())) {
             throw new BusinessException(409, "已拒绝或取消的请求不能重试");
@@ -162,14 +181,15 @@ public class AgentApprovalService {
 
         requireValidKey(row);
         String expected = row.getStatus();
-        int claimed = requests.claimForSubmission(requestId, userId, expected, LocalDateTime.now());
+        int claimed = requests.claimForSubmission(requestId, userId, expected,
+                row.getVersion() == null ? 0L : row.getVersion(), LocalDateTime.now());
         if (claimed == 0) {
             return detail(requireOwned(userId, requestId));
         }
         row = requireOwned(userId, requestId);
         AgentKeyPrincipal afterClaim = requireValidKeyOrCancelSubmitting(row);
         if (afterClaim == null) {
-            return detail(row);
+            throw executionWasCancelled(userId, requestId);
         }
         sends.submitApproved(afterClaim, row);
         return detail(requireOwned(userId, requestId));
@@ -216,14 +236,14 @@ public class AgentApprovalService {
     private AgentApprovalDetail execute(AgentSendRequest row) {
         requireValidKey(row);
         int claimed = requests.claimForSubmission(row.getRequestId(), row.getUserId(),
-                ApprovalStatus.APPROVED, LocalDateTime.now());
+                ApprovalStatus.APPROVED, row.getVersion() == null ? 0L : row.getVersion(), LocalDateTime.now());
         if (claimed == 0) {
             return detail(requireOwned(row.getUserId(), row.getRequestId()));
         }
         AgentSendRequest claimedRow = requireOwned(row.getUserId(), row.getRequestId());
         AgentKeyPrincipal afterClaim = requireValidKeyOrCancelSubmitting(claimedRow);
         if (afterClaim == null) {
-            return detail(claimedRow);
+            throw executionWasCancelled(row.getUserId(), row.getRequestId());
         }
         sends.submitApproved(afterClaim, claimedRow);
         return detail(requireOwned(row.getUserId(), row.getRequestId()));
@@ -264,6 +284,27 @@ public class AgentApprovalService {
             return null;
         }
         return found.get();
+    }
+
+    private BusinessException executionWasCancelled(long userId, String requestId) {
+        AgentSendRequest current = requireOwned(userId, requestId);
+        if (ApprovalStatus.CANCELLED.equals(current.getStatus())) {
+            return new BusinessException(409, "执行前授权重查失败，审批已取消");
+        }
+        return new BusinessException(409, "审批请求状态已变化，请刷新后重试");
+    }
+
+    private boolean recoverStaleSubmitting(AgentSendRequest row) {
+        if (row.getSubmittingAt() == null || submittingTimeoutSeconds <= 0) {
+            return false;
+        }
+        LocalDateTime cutoff = LocalDateTime.now().minusSeconds(submittingTimeoutSeconds);
+        if (!row.getSubmittingAt().isBefore(cutoff)) {
+            return false;
+        }
+        return requests.markStaleSubmittingUnknown(row.getRequestId(), row.getUserId(),
+                "提交过程超时，结果未知，请检查发件箱后再决定是否重试",
+                cutoff, LocalDateTime.now()) > 0;
     }
 
     private void cancelAndThrow(AgentSendRequest row, String reason) {

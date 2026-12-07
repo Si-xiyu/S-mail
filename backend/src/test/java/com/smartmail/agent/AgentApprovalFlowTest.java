@@ -6,6 +6,7 @@ import com.smartmail.agent.approval.AgentApprovalService;
 import com.smartmail.agent.key.AgentKeyAuthorizer;
 import com.smartmail.agent.key.SendPolicy;
 import com.smartmail.agent.key.StubAgentKeyAuthorizer;
+import com.smartmail.agent.mapper.AgentSendRequestMapper;
 import com.smartmail.agent.send.AgentMailboxGateway;
 import com.smartmail.agent.send.AgentSubmission;
 import com.smartmail.mail.dto.MailSendResponse;
@@ -19,6 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -80,6 +82,7 @@ class AgentApprovalFlowTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired AgentApprovalService approvals;
     @Autowired AgentKeyAuthorizer authorizer;
+    @Autowired AgentSendRequestMapper requestMapper;
     @MockBean AgentMailboxGateway gateway;
 
     @BeforeEach
@@ -339,6 +342,80 @@ class AgentApprovalFlowTest {
     }
 
     @Test
+    void internalCancelByMailboxOnlyAffectsThatMailboxAndRequiresToken() throws Exception {
+        String mailbox22 = createPending("smk_approval", "internal-1", null);
+        String mailbox25 = createPending("smk_policy", "internal-2", null);
+
+        http.perform(post("/internal/v1/agent/send-requests/cancel-by-mailbox")
+                        .header("X-Internal-Token", "wrong")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("userId", 1, "mailboxId", 22))))
+                .andExpect(status().isForbidden());
+        http.perform(post("/internal/v1/agent/send-requests/cancel-by-mailbox")
+                        .header("X-Internal-Token", "smartmail-internal-dev-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("userId", 1, "mailboxId", 22, "reason", "删除邮箱"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cancelled").value(1));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM agent_send_request WHERE request_id=?",
+                String.class, mailbox22)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT status FROM agent_send_request WHERE request_id=?",
+                String.class, mailbox25)).isEqualTo("PENDING");
+        verify(gateway, never()).submit(any(), anyString(), any());
+    }
+
+    @Test
+    void staleSubmittingIsRecoveredToUnknownBeforeRetry() throws Exception {
+        String requestId = createPending("smk_approval", "stale-1", null);
+        jdbc.update("UPDATE agent_send_request SET status='SUBMITTING', submitting_at=?, version=2 WHERE request_id=?",
+                LocalDateTime.now().minusHours(1), requestId);
+        String token = login("demo@smartmail.local");
+
+        http.perform(post("/api/v1/agent/approvals/" + requestId + "/approve")
+                        .header("Authorization", token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("重试")));
+        assertThat(jdbc.queryForObject("SELECT status FROM agent_send_request WHERE request_id=?",
+                String.class, requestId)).isEqualTo("UNKNOWN");
+
+        http.perform(post("/api/v1/agent/approvals/" + requestId + "/retry")
+                        .header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmResubmit\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUBMITTED"));
+        verify(gateway, times(1)).submit(any(), anyString(), any());
+    }
+
+    @Test
+    void conditionalClaimRejectsAReplayedVersionToken() {
+        String requestId = createPendingWithoutException("smk_approval", "version-1");
+        jdbc.update("UPDATE agent_send_request SET status='FAILED', version=7, submitting_at=NULL WHERE request_id=?",
+                requestId);
+        LocalDateTime now = LocalDateTime.now();
+        assertThat(requestMapper.claimForSubmission(requestId, 1L, "FAILED", 6L, now)).isZero();
+        assertThat(requestMapper.claimForSubmission(requestId, 1L, "FAILED", 7L, now)).isEqualTo(1);
+        assertThat(requestMapper.claimForSubmission(requestId, 1L, "FAILED", 7L, now)).isZero();
+    }
+
+    @Test
+    void tamperedAttachmentIsNotSubmitted() throws Exception {
+        String requestId = createPending("smk_approval", "tamper-1", "aGVsbG8=");
+        String storagePath = jdbc.queryForObject(
+                "SELECT storage_path FROM agent_send_attachment WHERE request_id=?", String.class, requestId);
+        java.nio.file.Files.writeString(java.nio.file.Path.of(storagePath), "tampered");
+        String token = login("demo@smartmail.local");
+
+        http.perform(post("/api/v1/agent/approvals/" + requestId + "/approve")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.result.error")
+                        .value(org.hamcrest.Matchers.containsString("附件")));
+        verify(gateway, never()).submit(any(), anyString(), any());
+    }
+
+    @Test
     void anotherUserCannotInspectOrApproveTheRequest() throws Exception {
         String requestId = createPending("smk_approval", "owner-1", null);
         String other = login("teacher@smartmail.local");
@@ -347,6 +424,14 @@ class AgentApprovalFlowTest {
         http.perform(post("/api/v1/agent/approvals/" + requestId + "/approve").header("Authorization", other))
                 .andExpect(status().isNotFound());
         verify(gateway, never()).submit(any(), anyString(), any());
+    }
+
+    private String createPendingWithoutException(String key, String clientRequestId) {
+        try {
+            return createPending(key, clientRequestId, null);
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
     }
 
     private String createPending(String key, String clientRequestId, String attachmentBase64) throws Exception {

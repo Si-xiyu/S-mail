@@ -323,9 +323,11 @@ public class ProviderMailService {
         }
         message.setSentAt(now);
         message.setCreatedAt(now);
-        messages.insert(message);
-        attachmentService.bindToMail(message.getId(), request.pendingAttachmentIds());
+        boolean providerCallStarted = false;
         try {
+            messages.insert(message);
+            // 使用邮箱所属用户显式绑定，Agent 的纯 Key 请求没有 Web 会话。
+            attachmentService.bindPendingAttachments(account.userId(), message.getId(), request.pendingAttachmentIds());
             var outgoing = new MimeMessage(Session.getInstance(new Properties()));
             outgoing.setFrom(new InternetAddress(account.email(), true));
             outgoing.setSubject(request.subject(), "UTF-8");
@@ -367,6 +369,7 @@ public class ProviderMailService {
             for (var type : List.of(Message.RecipientType.TO, Message.RecipientType.CC, Message.RecipientType.BCC)) {
                 saveRecipients(message.getId(), type.toString(), outgoing.getRecipients(type), "SUBMITTED");
             }
+            providerCallStarted = true;
             var submitted = provider(account).send(account, outgoing,
                     parentRef.map(ProviderMessageRepository.Link::threadKey).orElse(null));
             String internetId = MimeContent.messageId(outgoing.getMessageID());
@@ -375,8 +378,17 @@ public class ProviderMailService {
             accounts.bumpRevision(account.id());
             return new MailSendResponse(message.getId(), message.getMessageNo(), List.of(), List.of(),
                     Arrays.stream(outgoing.getAllRecipients()).map(MimeContent::address).toList());
+        } catch (MailSendException ex) {
+            throw ex;
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (Exception ex) {
-            throw new BusinessException(400, "邮件提交失败或结果未知，请先检查发件箱再重试");
+            if (providerCallStarted) {
+                throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                        "邮件提交失败或结果未知，请先检查发件箱再重试", ex);
+            }
+            throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                    "邮件内容或附件无效，邮件未提交", ex);
         }
     }
 

@@ -1,6 +1,7 @@
 package com.smartmail.agent.key;
 
 import com.smartmail.common.exception.BusinessException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 /**
@@ -11,8 +12,9 @@ public class AgentKeyService {
 
     private final AgentKeyAuthorizer authorizer;
 
-    public AgentKeyService(AgentKeyAuthorizer authorizer) {
-        this.authorizer = authorizer;
+    public AgentKeyService(ObjectProvider<AgentKeyAuthorizer> authorizers) {
+        // A03 接入前没有 Authorizer 时不能让整个后端启动失败，降级为拒绝所有 Key。
+        this.authorizer = authorizers.getIfAvailable(DenyAllAgentKeyAuthorizer::new);
     }
 
     public AgentKeyPrincipal authenticate(String rawKey) {
