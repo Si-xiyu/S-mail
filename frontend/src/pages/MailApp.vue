@@ -151,6 +151,7 @@ const manageNativeMailboxKeys = (accountId: number) => {
         @compose-click="showCompose = true"
         @draft-click="showCompose = true"
         @accounts-click="showMailAccounts = true"
+        @native-click="openNativeMailboxes"
         @access-click="openAccessControl()"
         @settings-click="showSettings = true"
         @global-agent-click="showGlobalAgent = true"

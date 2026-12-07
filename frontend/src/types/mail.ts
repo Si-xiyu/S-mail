@@ -90,8 +90,10 @@ export interface ConnectMailAccountPayload {
 }
 
 export interface ImapSmtpTestPayload {
+  provider?: 'QQ' | 'IMAP_SMTP'
   email: string
   secret: string
+  displayName?: string
   preset?: 'QQ' | 'CUSTOM'
   imapHost?: string
   imapPort?: number

@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
-import type { MailboxItem } from '../types/mail'
+import type { MailAccount, MailboxItem } from '../types/mail'
 
 vi.mock('../api/client', () => ({
   login: vi.fn(),
@@ -29,7 +29,8 @@ vi.mock('../api/client', () => ({
   batchMove: vi.fn(),
   listCategories: vi.fn(),
   pollNotifications: vi.fn(),
-  getAgentHealth: vi.fn()
+  getAgentHealth: vi.fn(),
+  listMailAccounts: vi.fn()
 }))
 
 function sampleItem(itemId: number, mailId: number, starred = false): MailboxItem {
@@ -159,6 +160,50 @@ describe('useMailStore', () => {
 
     await expect(store.sendMessage(payload)).resolves.toEqual(submitted)
     expect(store.error).toBe('refresh failure')
+  })
+
+  it('ignores a stale account refresh that resolves after a newer one', async () => {
+    const store = useMailStore()
+    store.user = { id: '7', email: 'owner@smartmail.local', name: 'Owner' }
+    store.inboxAccountId = 9
+    let resolveOld!: (value: MailAccount[]) => void
+    let resolveNew!: (value: MailAccount[]) => void
+    vi.mocked(apiClient.listMailAccounts)
+      .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { resolveNew = resolve }))
+
+    const oldRequest = store.reloadMailAccounts()
+    const newRequest = store.reloadMailAccounts()
+
+    resolveNew([{ id: 9, provider: 'QQ', email: 'new@qq.com', connected: true, lastSyncedAt: null, syncError: null }])
+    await newRequest
+    resolveOld([{ id: 8, provider: 'GMAIL', email: 'old@gmail.com', connected: true, lastSyncedAt: null, syncError: null }])
+    await oldRequest
+
+    expect(store.mailAccounts.map(account => account.email)).toEqual(['new@qq.com'])
+    expect(store.inboxAccountId).toBe(9)
+  })
+
+  it('keeps only the latest mailbox response when the user switches views', async () => {
+    const store = useMailStore()
+    let resolveInbox!: (value: { records: MailboxItem[]; total: number; page: number; pageSize: number }) => void
+    let resolveSent!: (value: { records: MailboxItem[]; total: number; page: number; pageSize: number }) => void
+    vi.mocked(apiClient.listWorkspaceMailItems)
+      .mockReturnValueOnce(new Promise(resolve => { resolveInbox = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { resolveSent = resolve }))
+
+    const inboxRequest = store.loadMailbox('INBOX', 1, 20)
+    const sentRequest = store.loadMailbox('SENT', 2, 20)
+
+    resolveSent({ records: [sampleItem(30, 300)], total: 21, page: 2, pageSize: 20 })
+    await sentRequest
+    resolveInbox({ records: [sampleItem(20, 200)], total: 20, page: 1, pageSize: 20 })
+    await inboxRequest
+
+    expect(store.currentLabel).toBe('SENT')
+    expect(store.page).toBe(2)
+    expect(store.mailboxItems.map(item => item.itemId)).toEqual([30])
+    expect(store.isLoading).toBe(false)
   })
 
   it('batchMarkRead forwards selected itemIds and clears selection', async () => {

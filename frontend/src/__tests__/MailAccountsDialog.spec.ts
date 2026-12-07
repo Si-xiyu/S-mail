@@ -93,7 +93,7 @@ describe('MailAccountsDialog', () => {
       smtpPort: 465,
       discoveredFolders: ['INBOX', 'Sent']
     })
-    vi.mocked(apiClient.connectMailAccount).mockResolvedValue(undefined)
+    vi.mocked(apiClient.connectMailAccount).mockResolvedValue({ id: 50 })
 
     const wrapper = mountDialog()
     await flushPromises()
@@ -108,6 +108,7 @@ describe('MailAccountsDialog', () => {
     await flushPromises()
 
     expect(apiClient.testImapSmtpConnection).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'IMAP_SMTP',
       email: 'agent@example.com',
       secret: 'secret-code',
       preset: 'CUSTOM',
@@ -134,7 +135,7 @@ describe('MailAccountsDialog', () => {
   })
 
   it('keeps the QQ preset on the existing provider contract', async () => {
-    vi.mocked(apiClient.connectMailAccount).mockResolvedValue(undefined)
+    vi.mocked(apiClient.connectMailAccount).mockResolvedValue({ id: 50 })
 
     const wrapper = mountDialog()
     await flushPromises()
@@ -152,5 +153,77 @@ describe('MailAccountsDialog', () => {
       imapHost: 'imap.qq.com',
       smtpHost: 'smtp.qq.com'
     }))
+  })
+
+  it('restores the legacy PROJECT reconnect payload without sending IMAP fields', async () => {
+    vi.mocked(apiClient.listMailAccounts).mockResolvedValue([
+      account({ id: 3, provider: 'PROJECT', email: 'project@smail.local' })
+    ])
+    vi.mocked(apiClient.connectMailAccount).mockResolvedValue({ id: 3 })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const row = wrapper.findAll('.account-row').find(item => item.text().includes('project@smail.local'))!
+    await row.findAll('button').find(button => button.text().includes('重新连接'))!.trigger('click')
+    await wrapper.find('input[type="password"]').setValue('project-secret')
+    await buttonByText(wrapper, '连接邮箱').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.connectMailAccount).toHaveBeenCalledWith({
+      provider: 'PROJECT',
+      email: 'project@smail.local',
+      secret: 'project-secret'
+    })
+  })
+
+  it('clears the previous credential when reconnecting another mailbox', async () => {
+    vi.mocked(apiClient.listMailAccounts).mockResolvedValue([
+      account({ id: 1, provider: 'QQ', email: 'writer@qq.com' }),
+      account({ id: 3, provider: 'PROJECT', email: 'project@smail.local' })
+    ])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('input[type="password"]').setValue('typed-for-writer')
+    const projectRow = wrapper.findAll('.account-row').find(item => item.text().includes('project@smail.local'))!
+    await projectRow.findAll('button').find(button => button.text().includes('重新连接'))!.trigger('click')
+
+    const password = wrapper.find('input[type="password"]').element as HTMLInputElement
+    expect(password.value).toBe('')
+    expect(wrapper.find('input[type="email"]').element as HTMLInputElement).toHaveProperty('value', 'project@smail.local')
+  })
+
+  it('clears an old test result after the configuration changes', async () => {
+    vi.mocked(apiClient.testImapSmtpConnection).mockResolvedValue({
+      ok: true,
+      imapOk: true,
+      imapMessage: 'IMAP 登录成功',
+      smtpOk: true,
+      smtpMessage: 'SMTP 登录成功',
+      resolvedPreset: 'CUSTOM',
+      imapHost: 'imap.example.com',
+      imapPort: 993,
+      smtpHost: 'smtp.example.com',
+      smtpPort: 465,
+      discoveredFolders: ['INBOX']
+    })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await buttonByText(wrapper, '自定义 IMAP / SMTP').trigger('click')
+    await wrapper.find('input[type="email"]').setValue('agent@example.com')
+    await wrapper.find('input[type="password"]').setValue('secret-code')
+    await wrapper.find('input[placeholder="imap.example.com"]').setValue('imap.example.com')
+    await wrapper.find('input[placeholder="smtp.example.com"]').setValue('smtp.example.com')
+    await buttonByText(wrapper, '测试连接').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('IMAP 登录成功')
+
+    await wrapper.find('input[placeholder="imap.example.com"]').setValue('imap.changed.example')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('IMAP 登录成功')
   })
 })

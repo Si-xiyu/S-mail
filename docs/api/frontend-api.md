@@ -75,7 +75,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号，返回 `imported` 等同步结果 |
 | `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据。Gmail 连接还会尝试远端撤销授权 |
 
-IMAP/SMTP 连接与测试共用以下可选字段，`preset=QQ` 时服务端使用 QQ 预设，`preset=CUSTOM` 时以前端提交的主机和端口为准：
+IMAP/SMTP 连接与测试共用同一组字段，`preset=QQ` 时服务端使用 QQ 预设，`preset=CUSTOM` 时以前端提交的主机和端口为准。旧的 `PROJECT` 连接保留：重新连接时只提交 `provider=PROJECT`、`email`、`secret`，不携带 IMAP 字段。
 
 ```json
 {
@@ -93,7 +93,7 @@ IMAP/SMTP 连接与测试共用以下可选字段，`preset=QQ` 时服务端使�
 }
 ```
 
-`POST /mail-accounts/imap/test` 返回 `ok`、`imapOk`、`imapMessage`、`smtpOk`、`smtpMessage`、解析后的主机端口和 `discoveredFolders`。连接失败时前端保留表单并展示服务端原因；连接成功后触发账号刷新和当前列表刷新。同步结果在账号行内展示导入数量或错误，账号对象可附带 `displayName`、`isNative`、`nativeMailboxId`。
+`POST /mail-accounts/imap/test` 使用与 `POST /mail-accounts` 相同的 `provider`、`email`、`secret`、`displayName`、`preset` 和服务器字段，返回 `ok`、`imapOk`、`imapMessage`、`smtpOk`、`smtpMessage`、解析后的主机端口和 `discoveredFolders`。连接失败时前端保留表单并展示服务端原因；连接成功返回账号 `id`，前端随后调用 `POST /mail-accounts/{id}/sync` 并展示导入数量或错误，再刷新当前列表。账号对象可附带 `displayName`、`isNative`、`nativeMailboxId`。
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 

@@ -16,7 +16,9 @@ const mailStore = useMailStore()
 const busy = ref(false)
 const loading = ref(false)
 const loadError = ref('')
-const reconnectingEmail = ref('')
+const reconnectAccount = ref<MailAccount | null>(null)
+const formKey = ref(0)
+const formBusy = ref(false)
 const syncingId = ref<number | null>(null)
 const syncFeedback = ref<Record<number, string>>({})
 
@@ -42,8 +44,9 @@ const loadAccounts = async () => {
 }
 
 watch(() => props.modelValue, open => {
+  reconnectAccount.value = null
+  formKey.value += 1
   if (open) {
-    reconnectingEmail.value = ''
     syncFeedback.value = {}
     void loadAccounts()
   }
@@ -61,8 +64,13 @@ const connectGmail = async () => {
   }
 }
 
-const onConnected = async () => {
+const onConnected = async (accountId: number) => {
   await loadAccounts()
+  const account = mailStore.mailAccounts.find(item => item.id === accountId)
+  if (account) {
+    await sync(account)
+    return
+  }
   try {
     await mailStore.refreshCurrent()
   } catch {
@@ -124,7 +132,8 @@ const selectReconnectAccount = (account: MailAccount) => {
   if (account.provider === 'GMAIL') {
     void connectGmail()
   } else {
-    reconnectingEmail.value = account.email
+    reconnectAccount.value = account
+    formKey.value += 1
   }
 }
 
@@ -162,12 +171,18 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
           </div>
           <div class="account-actions">
             <template v-if="account.connected">
-              <el-button size="small" :disabled="busy || syncingId !== null" @click="sync(account)">
+              <el-button size="small" :disabled="busy || formBusy || syncingId !== null" @click="sync(account)">
                 {{ syncingId === account.id ? '同步中…' : '同步' }}
               </el-button>
-              <el-button size="small" :disabled="busy || syncingId !== null" @click="disconnect(account)">断开</el-button>
+              <el-button
+                v-if="account.provider !== 'GMAIL'"
+                size="small"
+                :disabled="busy || formBusy || syncingId !== null"
+                @click="selectReconnectAccount(account)"
+              >重新连接</el-button>
+              <el-button size="small" :disabled="busy || formBusy || syncingId !== null" @click="disconnect(account)">断开</el-button>
             </template>
-            <el-button v-else size="small" :disabled="busy" @click="selectReconnectAccount(account)">重新连接</el-button>
+            <el-button v-else size="small" :disabled="busy || formBusy" @click="selectReconnectAccount(account)">重新连接</el-button>
           </div>
         </li>
       </ul>
@@ -189,9 +204,11 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
         <span class="gmail-hint">使用 Google 账号授权，SMail 不保存你的 Google 密码。</span>
       </div>
       <ImapSmtpConnectForm
-        :busy="busy"
-        :initial-email="reconnectingEmail"
+        :key="formKey"
+        :busy="busy || syncingId !== null"
+        :initial-account="reconnectAccount"
         @connected="onConnected"
+        @busy-change="formBusy = $event"
       />
     </section>
   </el-dialog>

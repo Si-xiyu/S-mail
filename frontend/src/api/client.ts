@@ -210,9 +210,10 @@ export async function listMailAccounts(): Promise<MailAccount[]> {
   return data.data
 }
 
-export async function connectMailAccount(payload: ConnectMailAccountPayload): Promise<void> {
+export async function connectMailAccount(payload: ConnectMailAccountPayload): Promise<{ id: number }> {
   const { data } = await http.post<ApiResponse<{ id: number }>>('/mail-accounts', payload, { timeout: 45000 })
   if (data.code !== 0) throw new ApiError(data.message)
+  return data.data
 }
 
 export async function testImapSmtpConnection(payload: ImapSmtpTestPayload): Promise<ImapSmtpTestResponse> {

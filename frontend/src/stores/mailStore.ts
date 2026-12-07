@@ -79,6 +79,8 @@ export const useMailStore = defineStore('mail', () => {
   const advancedFilters = ref<AdvancedSearchParams>({})
   const unreadCount = ref(0)
   const localDraftCount = ref(0)
+  let listRequestSeq = 0
+  let accountsRequestSeq = 0
 
   // ============ 计算属性 ============
   const aiEnabled = computed(() => userSettings.value.aiEnabled)
@@ -214,6 +216,8 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   const logout = (callServer: boolean = false): void => {
+    listRequestSeq += 1
+    accountsRequestSeq += 1
     if (callServer && localStorage.getItem('smartmail_token')) {
       void apiClient.logoutServer()
     }
@@ -288,6 +292,7 @@ export const useMailStore = defineStore('mail', () => {
     requestedPageSize: number = 20,
     propagateError: boolean = false
   ): Promise<void> => {
+    const requestId = ++listRequestSeq
     isLoading.value = true
     error.value = null
     selectedItemIds.value = []
@@ -319,22 +324,25 @@ export const useMailStore = defineStore('mail', () => {
         labelOrView = target
       }
 
+      if (requestId !== listRequestSeq) return
       mailboxItems.value = result.records
       total.value = result.total
       pageSize.value = result.pageSize
       page.value = result.page
       currentLabel.value = labelOrView
     } catch (err) {
+      if (requestId !== listRequestSeq) return
       error.value = err instanceof Error ? err.message : '加载邮箱失败'
       if (propagateError) {
         throw err
       }
     } finally {
-      isLoading.value = false
+      if (requestId === listRequestSeq) isLoading.value = false
     }
   }
 
   const loadStarredMails = async (requestedPage: number = 1): Promise<void> => {
+    const requestId = ++listRequestSeq
     isLoading.value = true
     error.value = null
     selectedItemIds.value = []
@@ -342,15 +350,17 @@ export const useMailStore = defineStore('mail', () => {
       const result = aiEnabled.value
         ? await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, pageSize.value)
         : await apiClient.searchMailbox({ starred: true, page: requestedPage, pageSize: pageSize.value })
+      if (requestId !== listRequestSeq) return
       mailboxItems.value = result.records
       total.value = result.total
       page.value = result.page
       pageSize.value = result.pageSize
       currentLabel.value = 'STARRED'
     } catch (err) {
+      if (requestId !== listRequestSeq) return
       error.value = err instanceof Error ? err.message : '加载星标邮件失败'
     } finally {
-      isLoading.value = false
+      if (requestId === listRequestSeq) isLoading.value = false
     }
   }
 
@@ -380,6 +390,7 @@ export const useMailStore = defineStore('mail', () => {
       return
     }
 
+    const requestId = ++listRequestSeq
     isLoading.value = true
     error.value = null
     selectedItemIds.value = []
@@ -404,21 +415,25 @@ export const useMailStore = defineStore('mail', () => {
         page: requestedPage,
         pageSize: pageSize.value
       })
+      if (requestId !== listRequestSeq) return
       mailboxItems.value = result.records
       total.value = result.total
       page.value = result.page
     } catch (err) {
+      if (requestId !== listRequestSeq) return
       error.value = err instanceof Error ? err.message : '搜索邮件失败'
       throw err
     } finally {
-      isLoading.value = false
+      if (requestId === listRequestSeq) isLoading.value = false
     }
   }
 
   const reloadMailAccounts = async (): Promise<void> => {
     const userId = user.value?.id
     if (userId === undefined) return
+    const requestId = ++accountsRequestSeq
     const accounts = await apiClient.listMailAccounts()
+    if (requestId !== accountsRequestSeq) return
     if (user.value?.id === userId) {
       mailAccounts.value = accounts
       if (!accounts.some(account => account.id === inboxAccountId.value)) inboxAccountId.value = undefined

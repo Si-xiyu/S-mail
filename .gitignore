@@ -36,3 +36,9 @@ doc/周报/
 backend/storage/
 storage/attachments/*
 !storage/attachments/.gitkeep
+
+# Browser regression artifacts
+frontend/e2e/.artifacts/
+
+# Local code-review notes
+.review/
