@@ -1,0 +1,131 @@
+package com.smartmail.server.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@ConfigurationProperties(prefix = "smartmail.server")
+public class NativeServerProperties {
+    /**
+     * Shared secret expected in X-SMail-Server-Token for every internal API call.
+     */
+    private String token = "smartmail-server-dev-token";
+
+    /**
+     * Domain used for every native mailbox address.
+     */
+    private String domain = "smail.local";
+
+    /**
+     * Absolute or working-directory-relative root for raw mail and attachments.
+     */
+    private String storagePath = "./storage/native";
+
+    /**
+     * Maximum accepted message size in bytes, including DATA and submitted attachments.
+     */
+    private long maxMessageBytes = 25L * 1024 * 1024;
+
+    /**
+     * Maximum number of attachments accepted from one message.
+     */
+    private int maxAttachments = 50;
+
+    private final Smtp smtp = new Smtp();
+    private final Delivery delivery = new Delivery();
+
+    public String getToken() { return token; }
+    public void setToken(String token) { this.token = token; }
+    public String getDomain() { return domain; }
+    public void setDomain(String domain) { this.domain = domain; }
+    public String getStoragePath() { return storagePath; }
+    public void setStoragePath(String storagePath) { this.storagePath = storagePath; }
+    public long getMaxMessageBytes() { return maxMessageBytes; }
+    public void setMaxMessageBytes(long maxMessageBytes) { this.maxMessageBytes = maxMessageBytes; }
+    public int getMaxAttachments() { return maxAttachments; }
+    public void setMaxAttachments(int maxAttachments) { this.maxAttachments = maxAttachments; }
+    public Smtp getSmtp() { return smtp; }
+    public Delivery getDelivery() { return delivery; }
+
+    public static class Smtp {
+        private boolean enabled = true;
+        private String host = "0.0.0.0";
+        private int port = 2525;
+        private String hostname = "mx.smail.local";
+        private int maxConnections = 50;
+        private int timeoutMs = 300_000;
+        private int maxRecipients = 100;
+        private int maxCommandLineBytes = 4096;
+        private final Tls tls = new Tls();
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public String getHost() { return host; }
+        public void setHost(String host) { this.host = host; }
+        public int getPort() { return port; }
+        public void setPort(int port) { this.port = port; }
+        public String getHostname() { return hostname; }
+        public void setHostname(String hostname) { this.hostname = hostname; }
+        public int getMaxConnections() { return maxConnections; }
+        public void setMaxConnections(int maxConnections) { this.maxConnections = maxConnections; }
+        public int getTimeoutMs() { return timeoutMs; }
+        public void setTimeoutMs(int timeoutMs) { this.timeoutMs = timeoutMs; }
+        public int getMaxRecipients() { return maxRecipients; }
+        public void setMaxRecipients(int maxRecipients) { this.maxRecipients = maxRecipients; }
+        public int getMaxCommandLineBytes() { return maxCommandLineBytes; }
+        public void setMaxCommandLineBytes(int maxCommandLineBytes) { this.maxCommandLineBytes = maxCommandLineBytes; }
+        public Tls getTls() { return tls; }
+    }
+
+    public static class Tls {
+        private boolean enabled = false;
+        private String keystore = "";
+        private String keystorePassword = "";
+        private String keystoreType = "PKCS12";
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public String getKeystore() { return keystore; }
+        public void setKeystore(String keystore) { this.keystore = keystore; }
+        public String getKeystorePassword() { return keystorePassword; }
+        public void setKeystorePassword(String keystorePassword) { this.keystorePassword = keystorePassword; }
+        public String getKeystoreType() { return keystoreType; }
+        public void setKeystoreType(String keystoreType) { this.keystoreType = keystoreType; }
+    }
+
+    public static class Delivery {
+        /**
+         * direct: resolve MX and connect to port 25; relay: authenticated/plain upstream SMTP;
+         * disabled: accept submissions but leave them queued (useful for API-only environments).
+         */
+        private String mode = "direct";
+        private long pollMs = 3000;
+        private int maxAttempts = 5;
+        private String relayHost = "";
+        private int relayPort = 587;
+        private String relayUsername = "";
+        private String relayPassword = "";
+        private boolean relayStarttls = true;
+        private int connectionTimeoutMs = 10_000;
+        private int timeoutMs = 30_000;
+
+        public String getMode() { return mode; }
+        public void setMode(String mode) { this.mode = mode; }
+        public long getPollMs() { return pollMs; }
+        public void setPollMs(long pollMs) { this.pollMs = pollMs; }
+        public int getMaxAttempts() { return maxAttempts; }
+        public void setMaxAttempts(int maxAttempts) { this.maxAttempts = maxAttempts; }
+        public String getRelayHost() { return relayHost; }
+        public void setRelayHost(String relayHost) { this.relayHost = relayHost; }
+        public int getRelayPort() { return relayPort; }
+        public void setRelayPort(int relayPort) { this.relayPort = relayPort; }
+        public String getRelayUsername() { return relayUsername; }
+        public void setRelayUsername(String relayUsername) { this.relayUsername = relayUsername; }
+        public String getRelayPassword() { return relayPassword; }
+        public void setRelayPassword(String relayPassword) { this.relayPassword = relayPassword; }
+        public boolean isRelayStarttls() { return relayStarttls; }
+        public void setRelayStarttls(boolean relayStarttls) { this.relayStarttls = relayStarttls; }
+        public int getConnectionTimeoutMs() { return connectionTimeoutMs; }
+        public void setConnectionTimeoutMs(int connectionTimeoutMs) { this.connectionTimeoutMs = connectionTimeoutMs; }
+        public int getTimeoutMs() { return timeoutMs; }
+        public void setTimeoutMs(int timeoutMs) { this.timeoutMs = timeoutMs; }
+    }
+}

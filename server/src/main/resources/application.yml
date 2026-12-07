@@ -1,0 +1,66 @@
+server:
+  port: ${SMARTMAIL_SERVER_PORT:8090}
+  shutdown: graceful
+
+spring:
+  application:
+    name: smartmail-server
+  datasource:
+    url: ${SMARTMAIL_SERVER_DB_URL:jdbc:h2:file:./storage/native-db;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_ON_EXIT=FALSE}
+    username: ${SMARTMAIL_SERVER_DB_USERNAME:sa}
+    password: ${SMARTMAIL_SERVER_DB_PASSWORD:}
+    driver-class-name: ${SMARTMAIL_SERVER_DB_DRIVER:org.h2.Driver}
+    hikari:
+      maximum-pool-size: 8
+  sql:
+    init:
+      mode: ${SMARTMAIL_SERVER_SQL_INIT:always}
+  mvc:
+    problemdetails:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.smartmail.server: INFO
+
+smartmail:
+  server:
+    token: ${SMARTMAIL_NATIVE_SERVER_TOKEN:smartmail-server-dev-token}
+    domain: ${SMARTMAIL_NATIVE_MAIL_DOMAIN:smail.local}
+    storage-path: ${SMARTMAIL_NATIVE_STORAGE_PATH:./storage/native}
+    max-message-bytes: ${SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES:26214400}
+    max-attachments: ${SMARTMAIL_NATIVE_MAX_ATTACHMENTS:50}
+    smtp:
+      enabled: ${SMARTMAIL_NATIVE_SMTP_ENABLED:true}
+      host: ${SMARTMAIL_NATIVE_SMTP_BIND:0.0.0.0}
+      port: ${SMARTMAIL_NATIVE_SMTP_PORT:2525}
+      hostname: ${SMARTMAIL_NATIVE_SMTP_HOSTNAME:mx.smail.local}
+      max-connections: ${SMARTMAIL_NATIVE_SMTP_MAX_CONNECTIONS:50}
+      timeout-ms: ${SMARTMAIL_NATIVE_SMTP_TIMEOUT_MS:300000}
+      max-recipients: ${SMARTMAIL_NATIVE_SMTP_MAX_RECIPIENTS:100}
+      tls:
+        enabled: ${SMARTMAIL_NATIVE_SMTP_TLS_ENABLED:false}
+        keystore: ${SMARTMAIL_NATIVE_SMTP_TLS_KEYSTORE:}
+        keystore-password: ${SMARTMAIL_NATIVE_SMTP_TLS_KEYSTORE_PASSWORD:}
+        keystore-type: ${SMARTMAIL_NATIVE_SMTP_TLS_KEYSTORE_TYPE:PKCS12}
+    delivery:
+      mode: ${SMARTMAIL_NATIVE_DELIVERY_MODE:direct}
+      poll-ms: ${SMARTMAIL_NATIVE_DELIVERY_POLL_MS:3000}
+      max-attempts: ${SMARTMAIL_NATIVE_DELIVERY_MAX_ATTEMPTS:5}
+      relay-host: ${SMARTMAIL_NATIVE_RELAY_HOST:}
+      relay-port: ${SMARTMAIL_NATIVE_RELAY_PORT:587}
+      relay-username: ${SMARTMAIL_NATIVE_RELAY_USERNAME:}
+      relay-password: ${SMARTMAIL_NATIVE_RELAY_PASSWORD:}
+      relay-starttls: ${SMARTMAIL_NATIVE_RELAY_STARTTLS:true}
+      connection-timeout-ms: ${SMARTMAIL_NATIVE_CONNECTION_TIMEOUT_MS:10000}
+      timeout-ms: ${SMARTMAIL_NATIVE_TIMEOUT_MS:30000}
