@@ -2,6 +2,8 @@ package com.smartmail.internal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smartmail.account.entity.MailAccount;
+import com.smartmail.account.entity.MailAccountFolder;
+import com.smartmail.account.mapper.MailAccountFolderMapper;
 import com.smartmail.account.mapper.MailAccountMapper;
 import com.smartmail.ai.entity.MailAiResult;
 import com.smartmail.ai.mapper.MailAiResultMapper;
@@ -18,10 +20,14 @@ import com.smartmail.mail.mapper.MailMessageMapper;
 import com.smartmail.mail.mapper.MailRecipientMapper;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.mailbox.service.MailboxService;
+import com.smartmail.provider.model.MessageUpdate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -30,7 +36,7 @@ import java.util.Set;
 
 @Service
 public class InternalToolService {
-    private static final Set<String> VALID_MOVE_TARGETS = Set.of("INBOX", "JUNK", "TRASH");
+    private static final Set<String> VALID_MOVE_TARGETS = Set.of("INBOX", "JUNK", "ARCHIVE");
 
     private final MailMessageMapper mailMapper;
     private final MailRecipientMapper recipientMapper;
@@ -38,6 +44,8 @@ public class InternalToolService {
     private final MailAiResultMapper aiResultMapper;
     private final CategoryService categoryService;
     private final MailAccountMapper mailAccountMapper;
+    private final MailAccountFolderMapper folderMapper;
+    private final MailboxService mailboxService;
 
     public InternalToolService(
             MailMessageMapper mailMapper,
@@ -46,7 +54,19 @@ public class InternalToolService {
             MailAiResultMapper aiResultMapper,
             CategoryService categoryService
     ) {
-        this(mailMapper, recipientMapper, mailboxMapper, aiResultMapper, categoryService, null);
+        this(mailMapper, recipientMapper, mailboxMapper, aiResultMapper, categoryService, null, null, null);
+    }
+
+    public InternalToolService(
+            MailMessageMapper mailMapper,
+            MailRecipientMapper recipientMapper,
+            MailboxItemMapper mailboxMapper,
+            MailAiResultMapper aiResultMapper,
+            CategoryService categoryService,
+            MailAccountMapper mailAccountMapper
+    ) {
+        this(mailMapper, recipientMapper, mailboxMapper, aiResultMapper, categoryService,
+                mailAccountMapper, null, null);
     }
 
     @Autowired
@@ -56,7 +76,9 @@ public class InternalToolService {
             MailboxItemMapper mailboxMapper,
             MailAiResultMapper aiResultMapper,
             CategoryService categoryService,
-            MailAccountMapper mailAccountMapper
+            MailAccountMapper mailAccountMapper,
+            MailAccountFolderMapper folderMapper,
+            MailboxService mailboxService
     ) {
         this.mailMapper = mailMapper;
         this.recipientMapper = recipientMapper;
@@ -64,6 +86,8 @@ public class InternalToolService {
         this.aiResultMapper = aiResultMapper;
         this.categoryService = categoryService;
         this.mailAccountMapper = mailAccountMapper;
+        this.folderMapper = folderMapper;
+        this.mailboxService = mailboxService;
     }
 
     public List<Map<String, Object>> listAccounts(Long userId) {
@@ -78,6 +102,81 @@ public class InternalToolService {
                     row.put("emailAddress", acc.getEmailAddress());
                     row.put("displayName", acc.getDisplayName());
                     row.put("status", acc.getStatus());
+                    return row;
+                })
+                .toList();
+    }
+
+    public List<Map<String, Object>> listFolders(Long userId, Long accountId) {
+        if (mailAccountMapper == null || folderMapper == null) {
+            return List.of();
+        }
+        MailAccount account = mailAccountMapper.findByIdAndUser(accountId, userId);
+        if (account == null) {
+            throw new BusinessException(404, "邮箱账户不存在或无权访问");
+        }
+        return folderMapper.listByAccount(accountId).stream()
+                .map(f -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("folderId", f.getId());
+                    row.put("remoteFolderName", f.getRemoteFolderName());
+                    row.put("localFolder", f.getLocalFolder());
+                    row.put("messageCount", f.getMessageCount());
+                    row.put("unreadCount", f.getUnreadCount());
+                    row.put("syncStatus", f.getSyncStatus());
+                    return row;
+                })
+                .toList();
+    }
+
+    public List<InternalMailSearchResponse> listMessages(
+            Long userId,
+            Long accountId,
+            String folder,
+            Boolean unreadOnly,
+            long limit
+    ) {
+        if (accountId != null && mailAccountMapper != null
+                && mailAccountMapper.findByIdAndUser(accountId, userId) == null) {
+            throw new BusinessException(404, "邮箱账户不存在或无权访问");
+        }
+        String normalizedFolder = folder == null || folder.isBlank() ? null : folder.trim().toUpperCase(Locale.ROOT);
+        long safeLimit = Math.min(Math.max(limit, 1), 30);
+        return mailboxMapper.listVisibleByUser(userId).stream()
+                .filter(item -> accountId == null || accountId.equals(item.getAccountId()))
+                .filter(item -> normalizedFolder == null || normalizedFolder.equals(item.getFolder()))
+                .filter(item -> !Boolean.TRUE.equals(unreadOnly) || !Boolean.TRUE.equals(item.getReadFlag()))
+                .limit(safeLimit)
+                .map(this::toSearchResponse)
+                .toList();
+    }
+
+    public List<Map<String, Object>> getThread(Long mailId, Long userId) {
+        MailboxItem owned = mailboxMapper.findVisibleByUserAndMail(userId, mailId);
+        if (owned == null) {
+            throw new BusinessException(404, "邮件不存在或用户无权访问");
+        }
+        MailMessage requested = mailMapper.selectById(mailId);
+        if (requested == null) {
+            throw new BusinessException(404, "邮件不存在");
+        }
+        Long rootId = requested.getThreadId() != null ? requested.getThreadId() : requested.getId();
+        List<MailMessage> thread = new ArrayList<>(mailMapper.findByThreadId(rootId));
+        MailMessage root = mailMapper.selectById(rootId);
+        if (root != null && thread.stream().noneMatch(m -> m.getId().equals(rootId))) {
+            thread.add(root);
+        }
+        return thread.stream()
+                .filter(m -> mailboxMapper.findVisibleByUserAndMail(userId, m.getId()) != null)
+                .sorted(Comparator.comparing(MailMessage::getSentAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(m -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("mailId", m.getId());
+                    row.put("senderEmail", m.getSenderEmail());
+                    row.put("subject", m.getSubject());
+                    row.put("contentText", m.getContentText());
+                    row.put("sentAt", m.getSentAt() != null ? m.getSentAt().toString() : null);
+                    row.put("parentMailId", m.getParentMailId());
                     return row;
                 })
                 .toList();
@@ -171,20 +270,75 @@ public class InternalToolService {
         }
         MailboxItem item = requireOwnedItem(request.userId(), request.resolvedItemId());
         String action = request.resolvedAction().trim().toUpperCase(Locale.ROOT);
+        MessageUpdate remoteUpdate = null;
         switch (action) {
-            case "MARK_READ" -> item.setReadFlag(true);
-            case "MARK_UNREAD" -> item.setReadFlag(false);
-            case "SET_READ" -> item.setReadFlag(Boolean.TRUE.equals(request.read()));
-            case "STAR" -> item.setStarFlag(true);
-            case "UNSTAR" -> item.setStarFlag(false);
-            case "MOVE_TO_JUNK" -> item.setFolder("JUNK");
+            case "MARK_READ" -> {
+                item.setReadFlag(true);
+                remoteUpdate = new MessageUpdate(true, null, null, null);
+            }
+            case "MARK_UNREAD" -> {
+                item.setReadFlag(false);
+                remoteUpdate = new MessageUpdate(false, null, null, null);
+            }
+            case "SET_READ" -> {
+                boolean readVal = Boolean.TRUE.equals(request.read());
+                item.setReadFlag(readVal);
+                remoteUpdate = new MessageUpdate(readVal, null, null, null);
+            }
+            case "STAR" -> {
+                item.setStarFlag(true);
+                remoteUpdate = new MessageUpdate(null, true, null, null);
+            }
+            case "UNSTAR" -> {
+                item.setStarFlag(false);
+                remoteUpdate = new MessageUpdate(null, false, null, null);
+            }
+            case "MOVE_TO_JUNK" -> {
+                if ("SENT".equals(item.getFolder())) {
+                    throw new BusinessException(400, "Sent items cannot be moved to junk");
+                }
+                item.setFolder("JUNK");
+                item.setOriginalFolder(null);
+            }
+            case "ARCHIVE" -> {
+                if ("SENT".equals(item.getFolder())) {
+                    throw new BusinessException(400, "Sent items cannot be archived");
+                }
+                item.setFolder("ARCHIVE");
+                item.setOriginalFolder(null);
+            }
+            case "RESTORE" -> {
+                if (!"TRASH".equals(item.getFolder())) {
+                    throw new BusinessException(400, "Only items in trash can be restored");
+                }
+                item.setFolder(item.getOriginalFolder() != null ? item.getOriginalFolder() : "INBOX");
+                item.setOriginalFolder(null);
+            }
+            case "DELETE" -> {
+                if ("TRASH".equals(item.getFolder())) {
+                    item.setDeletedFlag(true);
+                } else {
+                    item.setOriginalFolder(item.getFolder());
+                    item.setFolder("TRASH");
+                }
+            }
+            case "DELETE_PERMANENT" -> item.setDeletedFlag(true);
             case "MOVE" -> {
                 String target = request.folder() != null ? request.folder() : request.value();
                 target = target == null ? "" : target.trim().toUpperCase(Locale.ROOT);
-                if (!VALID_MOVE_TARGETS.contains(target)) {
-                    throw new BusinessException(400, "Unsupported move target");
+                if ("TRASH".equals(target)) {
+                    item.setOriginalFolder(item.getFolder());
+                    item.setFolder("TRASH");
+                } else {
+                    if (!VALID_MOVE_TARGETS.contains(target)) {
+                        throw new BusinessException(400, "Unsupported move target");
+                    }
+                    if ("SENT".equals(item.getFolder())) {
+                        throw new BusinessException(400, "Sent items cannot be moved");
+                    }
+                    item.setFolder(target);
+                    item.setOriginalFolder(null);
                 }
-                item.setFolder(target);
             }
             case "SET_PRIORITY" -> {
                 String priority = request.priority() != null ? request.priority() : request.value();
@@ -204,6 +358,9 @@ public class InternalToolService {
         }
         item.setUpdatedAt(LocalDateTime.now());
         mailboxMapper.updateById(item);
+        if (remoteUpdate != null && mailboxService != null) {
+            mailboxService.propagateRemoteUpdateIfApplicable(item, remoteUpdate);
+        }
     }
 
     public void setPriority(Long mailId, SetPriorityRequest request) {

@@ -509,10 +509,10 @@ class PluginApiTests(unittest.TestCase):
             "/plugin/v1/agent/actions/execute",
             headers=PLUGIN_HEADERS,
             json={
-                "actionId": "s1:88:DELETE",
+                "actionId": "s1:88:DROP_MAILBOX",
                 "userId": 1,
                 "confirmed": True,
-                "type": "DELETE",
+                "type": "DROP_MAILBOX",
                 "payload": {"mailItemId": 88},
             },
         )

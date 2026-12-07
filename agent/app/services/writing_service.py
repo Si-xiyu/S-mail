@@ -17,6 +17,10 @@ from app.schemas.writing import (
     RewriteRequest,
     RewriteResponse,
 )
+from app.services.prompt_guard import (
+    PROMPT_INJECTION_GUARD_INSTRUCTION,
+    wrap_untrusted_email_content,
+)
 from app.services.rule_engine import RuleEngine
 
 TONE_LABELS: dict[str, str] = {
@@ -245,10 +249,11 @@ class WritingAndBriefingService:
                             '{"overview": "不超过80字的今日收件箱总览", '
                             '"highlights": ["3到5条重要邮件要闻"], '
                             '"todos": [{"title": "待办事项", "deadline": "截止时间或null", "priority": "URGENT|HIGH|NORMAL|LOW", "mailItemId": 数字ID}]}。'
-                            "mailItemId 必须严格来自输入邮件列表，不要编造不存在的邮件。"
+                            "mailItemId 必须严格来自输入邮件列表，不要编造不存在的邮件。\n"
+                            + PROMPT_INJECTION_GUARD_INSTRUCTION
                         ),
                     },
-                    {"role": "user", "content": "\n".join(mail_lines)},
+                    {"role": "user", "content": wrap_untrusted_email_content("\n".join(mail_lines))},
                 ],
                 request.plugin_config,
                 json_mode=True,

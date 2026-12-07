@@ -344,10 +344,12 @@ export interface AgentHealthResponse {
 
 export interface AgentPendingAction {
   actionId: string
-  type: 'SET_PRIORITY' | 'SET_CATEGORY' | 'MOVE_TO_JUNK' | 'MARK_READ' | string
+  type: 'SET_PRIORITY' | 'SET_CATEGORY' | 'MOVE_TO_JUNK' | 'MARK_READ' | 'MARK_UNREAD' | 'STAR' | 'UNSTAR' | 'ARCHIVE' | 'RESTORE' | 'DELETE' | string
   label: string
   payload: Record<string, unknown>
   reason: string
+  riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | string
+  expiresAt?: string
   status: 'PENDING' | 'EXECUTED' | 'CANCELLED' | 'FAILED' | string
   execution?: string
 }

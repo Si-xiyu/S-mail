@@ -62,6 +62,39 @@ public class InternalToolController {
         return ApiResponse.ok(internalToolService.listAccounts(userId));
     }
 
+    @GetMapping("/accounts/{accountId}/folders")
+    public ApiResponse<List<Map<String, Object>>> listFolders(
+            @RequestHeader("X-Internal-Token") String token,
+            @PathVariable Long accountId,
+            @RequestParam Long userId
+    ) {
+        verify(token);
+        return ApiResponse.ok(internalToolService.listFolders(userId, accountId));
+    }
+
+    @GetMapping("/mail-items")
+    public ApiResponse<List<InternalMailSearchResponse>> listMessages(
+            @RequestHeader("X-Internal-Token") String token,
+            @RequestParam Long userId,
+            @RequestParam(required = false) Long accountId,
+            @RequestParam(required = false) String folder,
+            @RequestParam(required = false) Boolean unreadOnly,
+            @RequestParam(defaultValue = "10") long limit
+    ) {
+        verify(token);
+        return ApiResponse.ok(internalToolService.listMessages(userId, accountId, folder, unreadOnly, limit));
+    }
+
+    @GetMapping("/mails/{mailId}/thread")
+    public ApiResponse<List<Map<String, Object>>> getThread(
+            @RequestHeader("X-Internal-Token") String token,
+            @PathVariable Long mailId,
+            @RequestParam Long userId
+    ) {
+        verify(token);
+        return ApiResponse.ok(internalToolService.getThread(mailId, userId));
+    }
+
     @GetMapping("/mail-search")
     public ApiResponse<List<InternalMailSearchResponse>> search(
             @RequestHeader("X-Internal-Token") String token,

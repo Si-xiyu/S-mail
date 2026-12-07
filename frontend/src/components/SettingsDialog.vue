@@ -229,7 +229,7 @@ const clearLlmKey = async () => {
 const reanalyzeRecent = async () => {
   reanalyzing.value = true
   try {
-    const res = await apiClient.reanalyzeRecentMails(10)
+    const res = await apiClient.reanalyzeRecentMails(10, mailStore.activeAccountId)
     if (res.status === 'DISABLED') {
       ElMessage.info('AI 插件当前已关闭')
       return
@@ -507,6 +507,15 @@ const confirmDisconnect = async () => {
             规则引擎降级模式 (RULES · 未配置 API Key)
           </span>
         </div>
+      </div>
+
+      <div class="privacy-box">
+        <strong>AI 数据隐私与安全边界说明</strong>
+        <ul>
+          <li>SmartMail 服务端仅在本地数据库保留已同步邮件元数据、正文索引与加密存储的账号凭证/API Key。</li>
+          <li>启用外部 LLM（BYOK）并触发分析或问答时，当前邮件/检索摘要片段将作为受隔离上下文发送至你配置的模型接口。</li>
+          <li>随时可关闭上方「启用 AI Plugin 工作台」停止外部 LLM 请求，或在解绑外部邮箱时勾选彻底清除缓存数据。</li>
+        </ul>
       </div>
     </section>
 
@@ -1098,5 +1107,29 @@ h4 {
   font-size: 12px;
   color: var(--danger-text);
   cursor: pointer;
+}
+
+.privacy-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.privacy-box strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-primary);
+}
+
+.privacy-box ul {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 3px;
+  line-height: 1.5;
 }
 </style>

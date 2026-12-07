@@ -7,7 +7,18 @@ from pydantic import BaseModel, Field
 
 PluginScope = Literal["CURRENT_MAIL", "GLOBAL"]
 PluginStatus = Literal["SUCCEEDED", "DISABLED", "PARTIAL", "FAILED"]
-MailActionType = Literal["SET_PRIORITY", "SET_CATEGORY", "MOVE_TO_JUNK", "MARK_READ"]
+MailActionType = Literal[
+    "SET_PRIORITY",
+    "SET_CATEGORY",
+    "MOVE_TO_JUNK",
+    "MARK_READ",
+    "MARK_UNREAD",
+    "STAR",
+    "UNSTAR",
+    "ARCHIVE",
+    "RESTORE",
+    "DELETE",
+]
 ActionExecutionStatus = Literal["DELEGATED", "DISABLED", "REJECTED", "FAILED"]
 ActionExecutionMode = Literal["BACKEND_REQUIRED", "NONE"]
 
@@ -39,6 +50,7 @@ class PendingAction(BaseModel):
     label: str
     payload: dict[str, Any] = Field(default_factory=dict)
     reason: str
+    risk_level: str | None = Field(default=None, alias="riskLevel")
     status: str = "PENDING"
     execution: str = "BACKEND_REQUIRED"
 

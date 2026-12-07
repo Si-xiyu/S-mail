@@ -785,7 +785,16 @@ const cancelAction = (action: AgentPendingAction) => {
                   <div v-if="msg.pendingActions && msg.pendingActions.length" class="action-cards">
                     <div v-for="act in msg.pendingActions" :key="act.actionId" class="action-card">
                       <div class="action-info">
-                        <strong>{{ act.label }}</strong>
+                        <strong>
+                          {{ act.label }}
+                          <span
+                            v-if="act.riskLevel"
+                            class="action-risk-badge"
+                            :class="act.riskLevel.toLowerCase()"
+                          >
+                            {{ act.riskLevel === 'HIGH' ? '高风险' : act.riskLevel === 'MEDIUM' ? '中风险' : '低风险' }}
+                          </span>
+                        </strong>
                         <small>{{ act.reason }}</small>
                       </div>
                       <div v-if="act.status === 'PENDING'" class="action-btns">
@@ -1504,6 +1513,31 @@ h1 {
   font-size: 11px;
   font-weight: 600;
   color: var(--success-text);
+}
+
+.action-risk-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.action-risk-badge.low {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.action-risk-badge.medium {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.action-risk-badge.high {
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .agent-input-row {

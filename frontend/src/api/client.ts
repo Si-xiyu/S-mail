@@ -186,9 +186,9 @@ export async function testLlmSettings(payload: TestLlmPayload): Promise<TestLlmR
   return data.data
 }
 
-export async function reanalyzeRecentMails(limit: number = 10): Promise<ReanalyzeRecentResponse> {
+export async function reanalyzeRecentMails(limit: number = 10, accountId?: number | null): Promise<ReanalyzeRecentResponse> {
   const { data } = await http.post<ApiResponse<ReanalyzeRecentResponse>>('/analysis/reanalyze-recent', null, {
-    params: { limit }
+    params: accountId ? { limit, accountId } : { limit }
   })
   if (data.code !== 0) {
     throw new Error(data.message || '提交重新分析失败')

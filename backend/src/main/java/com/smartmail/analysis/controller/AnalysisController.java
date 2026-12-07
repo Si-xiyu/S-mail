@@ -27,7 +27,10 @@ public class AnalysisController {
     }
 
     @PostMapping("/reanalyze-recent")
-    public ApiResponse<Map<String, Object>> reanalyzeRecent(@RequestParam(defaultValue = "10") int limit) {
-        return ApiResponse.ok(analysisService.reanalyzeRecent(limit));
+    public ApiResponse<Map<String, Object>> reanalyzeRecent(
+            @RequestParam(defaultValue = "10") int limit,
+            @RequestParam(required = false) Long accountId
+    ) {
+        return ApiResponse.ok(analysisService.reanalyzeRecent(limit, accountId));
     }
 }

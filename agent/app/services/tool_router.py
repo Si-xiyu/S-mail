@@ -12,6 +12,10 @@ from app.schemas.plugin import (
     PluginChatResponse,
     ToolCallRecord,
 )
+from app.services.prompt_guard import (
+    PROMPT_INJECTION_GUARD_INSTRUCTION,
+    wrap_untrusted_email_content,
+)
 from app.services.rag_tool import RagTool
 from app.services.rule_engine import RuleEngine, contains_cjk
 from app.tools.backend_tools import BackendToolClient, to_mail_context
@@ -20,10 +24,17 @@ from app.tools.backend_tools import BackendToolClient, to_mail_context
 BACKEND_ACTION_EXECUTE_PATH = "/internal/v1/tools/mail-actions/execute"
 ACTION_KEYWORDS: dict[str, tuple[str, dict[str, Any], str]] = {
     "MOVE_TO_JUNK": ("MOVE_TO_JUNK", {}, "移至垃圾邮件"),
+    "ARCHIVE": ("ARCHIVE", {}, "归档邮件"),
+    "RESTORE": ("RESTORE", {}, "从垃圾箱恢复"),
+    "DELETE": ("DELETE", {}, "移入垃圾箱"),
     "MARK_READ": ("MARK_READ", {"read": True}, "标记为已读"),
+    "MARK_UNREAD": ("MARK_UNREAD", {"read": False}, "标记为未读"),
+    "STAR": ("STAR", {}, "添加星标"),
+    "UNSTAR": ("UNSTAR", {}, "取消星标"),
     "SET_PRIORITY": ("SET_PRIORITY", {"priority": "HIGH"}, "设置优先级: HIGH"),
     "SET_CATEGORY": ("SET_CATEGORY", {}, "设置分类"),
 }
+LOW_RISK_ACTIONS = {"MARK_READ", "MARK_UNREAD", "STAR", "UNSTAR", "SET_PRIORITY", "SET_CATEGORY"}
 
 
 class ToolRouter:
@@ -149,8 +160,30 @@ class ToolRouter:
             )
 
         mail = to_mail_context(mail_result.data)
+        tool_calls = [tool_call]
+        thread_context = ""
+        if _wants_thread_context(request.message):
+            thread_res = self.backend_tools.get_thread(mail.mail_id, int(request.user_id))
+            tool_calls.append(
+                ToolCallRecord(
+                    tool="get_thread",
+                    status="SUCCESS" if thread_res.ok else "FAILED",
+                    input={"mailId": mail.mail_id},
+                    output=thread_res.data or {},
+                    source="BACKEND" if thread_res.ok else None,
+                    error=thread_res.error,
+                )
+            )
+            messages = (thread_res.data or {}).get("messages") or []
+            if messages:
+                thread_lines = [
+                    f"- [{m.get('sentAt')}] {m.get('senderEmail')}: {(m.get('contentText') or '')[:160]}"
+                    for m in messages[-5:]
+                ]
+                thread_context = "\n往来线索摘要：\n" + "\n".join(thread_lines)
+
         answer, mode, provider, model, fallback_reason = self._answer_current_mail_with_llm(
-            request, mail.subject, mail.sender_email, mail.content_text
+            request, mail.subject, mail.sender_email, mail.content_text + thread_context
         )
         return PluginChatResponse(
             status="SUCCEEDED",
@@ -159,10 +192,42 @@ class ToolRouter:
             provider=provider,
             model=model,
             fallbackReason=fallback_reason,
-            tool_calls=[tool_call],
+            tool_calls=tool_calls,
         )
 
     def _handle_global(self, request: PluginChatRequest) -> PluginChatResponse:
+        if _wants_account_list(request.message):
+            uid = int(request.user_id) if str(request.user_id).isdigit() else 0
+            acc_res = self.backend_tools.list_accounts(uid)
+            records = (acc_res.data or {}).get("records") or []
+            tc = ToolCallRecord(
+                tool="list_accounts",
+                status="SUCCESS" if acc_res.ok else "FAILED",
+                input={"userId": uid},
+                output={"records": records},
+                source="BACKEND" if acc_res.ok else None,
+                error=acc_res.error,
+            )
+            if acc_res.ok:
+                if not records:
+                    answer = "当前尚未绑定任何邮箱账户，可在“设置 → 邮箱账户”中添加或开通。"
+                else:
+                    lines = [f"当前共绑定 {len(records)} 个邮箱账户："]
+                    for idx, acc in enumerate(records, 1):
+                        lines.append(
+                            f"{idx}. {acc.get('displayName') or acc.get('emailAddress')} "
+                            f"<{acc.get('emailAddress')}> [{acc.get('providerType')} · {acc.get('status')}]"
+                        )
+                    answer = "\n".join(lines)
+                return PluginChatResponse(
+                    status="SUCCEEDED",
+                    answer=answer,
+                    mode="tools",
+                    provider="BACKEND",
+                    model="structured-tools-v1",
+                    tool_calls=[tc],
+                )
+
         keywords = _extract_search_query(request.message)
         records, tool_call, source = self.rag_tool.search(request.user_id, keywords, request.context)
 
@@ -176,13 +241,19 @@ class ToolRouter:
                     model="deterministic-rules-v2",
                     tool_calls=[tool_call],
                 )
-            context_block = "\n".join(
-                f"- 主题：{r.get('subject')} | 发件人：{r.get('senderEmail')} | 文件夹：{r.get('folder')} | 摘要：{r.get('snippet')}"
-                for r in records
+            context_block = wrap_untrusted_email_content(
+                "\n".join(
+                    f"- 主题：{r.get('subject')} | 发件人：{r.get('senderEmail')} | 文件夹：{r.get('folder')} | 摘要：{r.get('snippet')}"
+                    for r in records
+                )
             )
             creds = self.llm.credentials(request.plugin_config)
             llm_answer = self.llm.answer(
-                system="你是 SmartMail 全局邮箱助手。请严格基于检索到的邮件片段回答用户问题，明确指出涉及的邮件主题与发件人，不要编造信息。",
+                system=(
+                    "你是 SmartMail 全局邮箱助手。请严格基于检索到的邮件片段回答用户问题，"
+                    "明确指出涉及的邮件主题与发件人，不要编造信息。\n"
+                    + PROMPT_INJECTION_GUARD_INSTRUCTION
+                ),
                 question=request.message,
                 context=context_block,
                 plugin_config=request.plugin_config,
@@ -226,10 +297,14 @@ class ToolRouter:
         content: str,
     ) -> tuple[str, str, str, str, str | None]:
         creds = self.llm.credentials(request.plugin_config)
+        safe_context = wrap_untrusted_email_content(f"发件人：{sender}\n主题：{subject}\n正文：\n{content}")
         llm_answer = self.llm.answer(
-            system="你是 SmartMail 当前邮件智能助手。请严格依据当前邮件内容回答用户问题，保持简洁准确，不要编造邮件中没有的信息。",
+            system=(
+                "你是 SmartMail 当前邮件智能助手。请严格依据当前邮件内容回答用户问题，保持简洁准确，不要编造邮件中没有的信息。\n"
+                + PROMPT_INJECTION_GUARD_INSTRUCTION
+            ),
             question=request.message,
-            context=f"发件人：{sender}\n主题：{subject}\n正文：\n{content}",
+            context=safe_context,
             plugin_config=request.plugin_config,
         )
         if llm_answer and creds is not None:
@@ -267,6 +342,7 @@ class ToolRouter:
             if category_name:
                 label = f"分类到 {category_name}"
         full_payload["userId"] = request.user_id
+        risk_level = "LOW" if action_type in LOW_RISK_ACTIONS else "MEDIUM"
         return [
             PendingAction(
                 actionId=_action_id(request.session_id, action_type, mail_item_id),
@@ -274,6 +350,7 @@ class ToolRouter:
                 label=label or action_type,
                 payload=full_payload,
                 reason=reason,
+                riskLevel=risk_level,
                 status="PENDING",
                 execution="BACKEND_REQUIRED",
             )
@@ -295,6 +372,18 @@ def _detect_action(message: str) -> tuple[Any, dict[str, Any], str | None]:
     text = message.lower()
     if any(word in text for word in ("垃圾", "junk", "spam")) and any(word in text for word in ("移", "move", "标为", "mark", "放")):
         return ACTION_KEYWORDS["MOVE_TO_JUNK"]
+    if any(word in text for word in ("归档", "archive")):
+        return ACTION_KEYWORDS["ARCHIVE"]
+    if any(word in text for word in ("恢复", "restore")) and any(word in text for word in ("邮件", "垃圾", "mail", "trash")):
+        return ACTION_KEYWORDS["RESTORE"]
+    if any(word in text for word in ("删除", "删掉", "移入垃圾箱", "delete", "trash")):
+        return ACTION_KEYWORDS["DELETE"]
+    if any(word in text for word in ("取消星标", "去星", "unstar")):
+        return ACTION_KEYWORDS["UNSTAR"]
+    if any(word in text for word in ("标星", "星标", "加星", "star")) and any(word in text for word in ("标", "加", "设", "mark", "set", "star")):
+        return ACTION_KEYWORDS["STAR"]
+    if any(word in text for word in ("未读", "unread")) and any(word in text for word in ("标", "mark", "设", "set")):
+        return ACTION_KEYWORDS["MARK_UNREAD"]
     if any(word in text for word in ("已读", "read")) and any(word in text for word in ("标", "mark", "设", "set")):
         return ACTION_KEYWORDS["MARK_READ"]
     if any(word in text for word in ("优先级", "priority", "重要", "urgent", "高优", "紧急")) and any(word in text for word in ("设", "set", "标", "mark", "改", "调")):
@@ -302,6 +391,16 @@ def _detect_action(message: str) -> tuple[Any, dict[str, Any], str | None]:
     if any(word in text for word in ("分类", "category", "标签", "label")) and any(word in text for word in ("设", "set", "标", "mark", "加", "add", "归类", "移到", "移至", "分到", "分类到", "归到", "放")):
         return ACTION_KEYWORDS["SET_CATEGORY"]
     return None, {}, None
+
+
+def _wants_account_list(message: str) -> bool:
+    text = message.lower()
+    return any(cue in text for cue in ("绑定了哪些邮箱", "哪些邮箱账户", "邮箱账户状态", "我的邮箱账户", "list accounts", "which accounts"))
+
+
+def _wants_thread_context(message: str) -> bool:
+    text = message.lower()
+    return any(cue in text for cue in ("往来", "上下文", "之前聊过", "历史消息", "thread", "conversation history"))
 
 
 def _detect_priority_level(message: str) -> str:

@@ -62,11 +62,99 @@ class BackendToolClient:
         except Exception as exc:
             return ToolResult(ok=False, error=str(exc))
 
-    def search_mails(self, user_id: int, query: str, limit: int = 5) -> ToolResult:
+    def list_accounts(self, user_id: int) -> ToolResult:
         try:
             response = httpx.get(
+                f"{self.base_url}/internal/v1/tools/accounts",
+                params={"userId": user_id},
+                headers=self.headers,
+                timeout=settings.timeout_seconds,
+            )
+            response.raise_for_status()
+            return ToolResult(ok=True, data={"records": response.json().get("data") or []})
+        except Exception as exc:
+            return ToolResult(ok=False, error=str(exc))
+
+    def list_folders(self, user_id: int, account_id: int) -> ToolResult:
+        try:
+            response = httpx.get(
+                f"{self.base_url}/internal/v1/tools/accounts/{account_id}/folders",
+                params={"userId": user_id},
+                headers=self.headers,
+                timeout=settings.timeout_seconds,
+            )
+            response.raise_for_status()
+            return ToolResult(ok=True, data={"records": response.json().get("data") or []})
+        except Exception as exc:
+            return ToolResult(ok=False, error=str(exc))
+
+    def list_messages(
+        self,
+        user_id: int,
+        account_id: int | None = None,
+        folder: str | None = None,
+        unread_only: bool | None = None,
+        limit: int = 10,
+    ) -> ToolResult:
+        try:
+            params: dict[str, Any] = {"userId": user_id, "limit": limit}
+            if account_id is not None:
+                params["accountId"] = account_id
+            if folder:
+                params["folder"] = folder
+            if unread_only is not None:
+                params["unreadOnly"] = unread_only
+            response = httpx.get(
+                f"{self.base_url}/internal/v1/tools/mail-items",
+                params=params,
+                headers=self.headers,
+                timeout=settings.timeout_seconds,
+            )
+            response.raise_for_status()
+            return ToolResult(ok=True, data={"records": response.json().get("data") or []})
+        except Exception as exc:
+            return ToolResult(ok=False, error=str(exc))
+
+    def get_thread(self, mail_id: int, user_id: int) -> ToolResult:
+        try:
+            response = httpx.get(
+                f"{self.base_url}/internal/v1/tools/mails/{mail_id}/thread",
+                params={"userId": user_id},
+                headers=self.headers,
+                timeout=settings.timeout_seconds,
+            )
+            response.raise_for_status()
+            return ToolResult(ok=True, data={"messages": response.json().get("data") or []})
+        except Exception as exc:
+            return ToolResult(ok=False, error=str(exc))
+
+    def search_mails(
+        self,
+        user_id: int,
+        query: str,
+        limit: int = 5,
+        *,
+        account_id: int | None = None,
+        folder: str | None = None,
+        sender: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> ToolResult:
+        try:
+            params: dict[str, Any] = {"userId": user_id, "keyword": query, "limit": limit}
+            if account_id is not None:
+                params["accountId"] = account_id
+            if folder:
+                params["folder"] = folder
+            if sender:
+                params["sender"] = sender
+            if date_from:
+                params["dateFrom"] = date_from
+            if date_to:
+                params["dateTo"] = date_to
+            response = httpx.get(
                 f"{self.base_url}/internal/v1/tools/mail-search",
-                params={"userId": user_id, "keyword": query, "limit": limit},
+                params=params,
                 headers=self.headers,
                 timeout=settings.timeout_seconds,
             )

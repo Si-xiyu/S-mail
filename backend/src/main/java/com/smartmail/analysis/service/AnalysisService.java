@@ -109,6 +109,10 @@ public class AnalysisService {
     }
 
     public void createTask(Long itemId, Long mailId, Long userId, Long accountId) {
+        AiAnalysisTask existing = taskMapper.findLatestByItemAndUser(itemId, userId);
+        if (existing != null && "PENDING".equals(existing.getStatus())) {
+            return;
+        }
         AiAnalysisTask task = new AiAnalysisTask();
         task.setItemId(itemId);
         task.setMailId(mailId);
@@ -210,6 +214,10 @@ public class AnalysisService {
     }
 
     public Map<String, Object> reanalyzeRecent(int limit) {
+        return reanalyzeRecent(limit, null);
+    }
+
+    public Map<String, Object> reanalyzeRecent(int limit, Long accountId) {
         Long userId = UserContext.requireUserId();
         int safeLimit = Math.max(1, Math.min(limit, 20));
         if (!aiService.isGloballyEnabled() || !isUserAiEnabled(userId)) {
@@ -221,6 +229,7 @@ public class AnalysisService {
         }
         List<MailboxItem> candidates = visible.stream()
                 .filter(i -> "INBOX".equals(i.getFolder()) || "JUNK".equals(i.getFolder()))
+                .filter(i -> accountId == null || accountId.equals(i.getAccountId()))
                 .sorted(Comparator.comparing(MailboxItem::getReceivedAt, Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(MailboxItem::getId, Comparator.nullsLast(Comparator.reverseOrder())))
                 .limit(safeLimit)
@@ -229,7 +238,7 @@ public class AnalysisService {
         for (MailboxItem item : candidates) {
             AiAnalysisTask latest = taskMapper.findLatestByItemAndUser(item.getId(), userId);
             if (latest == null || !"PENDING".equals(latest.getStatus())) {
-                createTask(item.getId(), item.getMailId(), userId);
+                createTask(item.getId(), item.getMailId(), userId, item.getAccountId());
                 queued++;
             }
         }
