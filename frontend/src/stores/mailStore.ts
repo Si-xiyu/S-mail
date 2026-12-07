@@ -6,6 +6,7 @@ import type {
   AdvancedSearchParams,
   AgentHealthResponse,
   DailyBriefingResponse,
+  MailAccount,
   MailboxItem,
   MailDetail,
   MailSendResponse,
@@ -18,7 +19,7 @@ import type {
   WorkspaceView
 } from '../types/mail'
 
-export const STANDARD_FOLDER_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'TRASH', 'JUNK']
+export const STANDARD_FOLDER_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'ARCHIVE', 'TRASH', 'JUNK']
 export const SMART_VIEW_IDS = ['VIEW_TODAY', 'VIEW_IMPORTANT', 'VIEW_UNREAD', 'VIEW_JUNK']
 
 const SMART_VIEW_MAP: Record<string, string> = {
@@ -41,12 +42,17 @@ export const useMailStore = defineStore('mail', () => {
   const briefingLoading = ref(false)
 
   const currentLabel = ref<string>('INBOX')
+  const mailAccounts = ref<MailAccount[]>([])
+  const inboxAccountId = ref<number>()
+  const connectedMailAccounts = computed(() => mailAccounts.value.filter(account => account.connected))
+
 
   const labels = ref<Label[]>([
     { id: 'INBOX', name: '收件箱', count: 0, color: '#1f2937' },
     { id: 'STARRED', name: '标星', count: 0, color: '#f59e0b' },
     { id: 'SENT', name: '已发送', count: 0, color: '#10b981' },
-    { id: 'DRAFTS', name: '草稿', count: 0, color: '#8b5cf6' },
+    { id: 'DRAFTS', name: '邮箱草稿', count: 0, color: '#8b5cf6' },
+    { id: 'ARCHIVE', name: '归档', count: 0, color: '#64748b' },
     { id: 'TRASH', name: '垃圾箱', count: 0, color: '#ef4444' },
     { id: 'JUNK', name: '垃圾邮件', count: 0, color: '#6b7280' }
   ])
@@ -72,6 +78,7 @@ export const useMailStore = defineStore('mail', () => {
   const searchQuery = ref('')
   const advancedFilters = ref<AdvancedSearchParams>({})
   const unreadCount = ref(0)
+  const localDraftCount = ref(0)
 
   // ============ 计算属性 ============
   const aiEnabled = computed(() => userSettings.value.aiEnabled)
@@ -220,6 +227,9 @@ export const useMailStore = defineStore('mail', () => {
     mailThreadCache.value.clear()
     dailyBriefing.value = null
     currentLabel.value = 'INBOX'
+    mailAccounts.value = []
+    inboxAccountId.value = undefined
+    localDraftCount.value = 0
     searchQuery.value = ''
     advancedFilters.value = {}
     error.value = null
@@ -283,7 +293,13 @@ export const useMailStore = defineStore('mail', () => {
     selectedItemIds.value = []
     try {
       let result: apiClient.PageResponse<MailboxItem>
-      if (aiEnabled.value) {
+      if (labelOrView === 'INBOX' && inboxAccountId.value !== undefined) {
+        result = aiEnabled.value
+          ? await apiClient.listWorkspaceMailItems('inbox', undefined, undefined, requestedPage, requestedPageSize, inboxAccountId.value)
+          : await apiClient.searchMailbox({
+            folder: 'INBOX', accountId: inboxAccountId.value, page: requestedPage, pageSize: requestedPageSize
+          })
+      } else if (aiEnabled.value) {
         if (labelOrView in SMART_VIEW_MAP) {
           result = await apiClient.listWorkspaceMailItems(
             SMART_VIEW_MAP[labelOrView], undefined, undefined, requestedPage, requestedPageSize
@@ -374,7 +390,9 @@ export const useMailStore = defineStore('mail', () => {
       const fallbackCategoryId = params.categoryId ?? (/^\d+$/.test(currentLabel.value) ? Number(currentLabel.value) : undefined)
       const fallbackStarred = params.starred ?? (currentLabel.value === 'STARRED' ? true : undefined)
 
+      const accountId = currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined
       const result = await apiClient.searchMailbox({
+        ...(accountId !== undefined ? { accountId } : {}),
         keyword: searchQuery.value,
         folder: fallbackFolder,
         categoryId: fallbackCategoryId,
@@ -394,6 +412,25 @@ export const useMailStore = defineStore('mail', () => {
       throw err
     } finally {
       isLoading.value = false
+    }
+  }
+
+  const reloadMailAccounts = async (): Promise<void> => {
+    const userId = user.value?.id
+    if (userId === undefined) return
+    const accounts = await apiClient.listMailAccounts()
+    if (user.value?.id === userId) {
+      mailAccounts.value = accounts
+      if (!accounts.some(account => account.id === inboxAccountId.value)) inboxAccountId.value = undefined
+    }
+  }
+
+  const selectInboxAccount = async (accountId: number | undefined): Promise<void> => {
+    inboxAccountId.value = accountId
+    if (hasActiveFilters.value) {
+      await searchMailbox({ ...advancedFilters.value, keyword: searchQuery.value })
+    } else {
+      await loadMailbox('INBOX')
     }
   }
 
@@ -510,7 +547,11 @@ export const useMailStore = defineStore('mail', () => {
       mailThreadCache.value.clear()
       mailDetailCache.value.clear()
       workspaceDetailCache.value.clear()
-      await refreshCurrent()
+      try {
+        await refreshCurrent()
+      } catch {
+        // A refresh failure must not turn an accepted submission into a retry.
+      }
       return result
     } catch (err) {
       error.value = err instanceof Error ? err.message : '发送邮件失败'
@@ -705,9 +746,7 @@ export const useMailStore = defineStore('mail', () => {
   const applyNotificationCounts = (notification: NotificationPollResponse): void => {
     unreadCount.value = notification.unreadCount
     for (const label of labels.value) {
-      if (label.id !== 'DRAFTS') {
-        label.count = notification.unreadByLabel[label.id] ?? 0
-      }
+      label.count = notification.unreadByLabel[label.id] ?? 0
     }
   }
 
@@ -720,12 +759,10 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   const refreshDraftCount = (): void => {
-    const draft = labels.value.find(label => label.id === 'DRAFTS')
-    if (!draft) return
     const key = `smartmail_draft_${user.value?.id || 'anonymous'}`
     const raw = localStorage.getItem(key)
     if (!raw) {
-      draft.count = 0
+      localDraftCount.value = 0
       return
     }
     try {
@@ -733,10 +770,10 @@ export const useMailStore = defineStore('mail', () => {
       const hasText = ['to', 'cc', 'bcc', 'subject', 'content']
         .some(field => typeof value[field] === 'string' && value[field].trim().length > 0)
       const hasAttachments = Array.isArray(value.attachments) && value.attachments.length > 0
-      draft.count = hasText || hasAttachments ? 1 : 0
+      localDraftCount.value = hasText || hasAttachments ? 1 : 0
     } catch {
       localStorage.removeItem(key)
-      draft.count = 0
+      localDraftCount.value = 0
     }
   }
 
@@ -853,6 +890,11 @@ export const useMailStore = defineStore('mail', () => {
     aiEnabled,
     agentHealth,
     currentLabel,
+    mailAccounts,
+    connectedMailAccounts,
+    inboxAccountId,
+    reloadMailAccounts,
+    selectInboxAccount,
     labels,
     workspaceViews,
     mailboxItems,
@@ -869,6 +911,7 @@ export const useMailStore = defineStore('mail', () => {
     advancedFilters,
     hasActiveFilters,
     unreadCount,
+    localDraftCount,
     currentMailItems,
     mailItems,
     login,

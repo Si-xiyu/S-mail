@@ -142,6 +142,8 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
               <option value="">全部</option>
               <option value="INBOX">收件箱</option>
               <option value="SENT">已发送</option>
+              <option value="DRAFTS">邮箱草稿</option>
+              <option value="ARCHIVE">归档</option>
               <option value="JUNK">垃圾邮件</option>
               <option value="TRASH">垃圾箱</option>
             </select>

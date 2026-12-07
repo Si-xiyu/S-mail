@@ -73,11 +73,11 @@ class ToolRouterTest(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(response.status, "SUCCEEDED")
-        self.assertIn("mock retrieval", response.answer)
+        self.assertEqual(response.status, "FAILED")
+        self.assertIn("暂时无法检索真实邮件", response.answer)
         self.assertEqual(response.tool_calls[0].tool, "rag_tool")
-        self.assertEqual(response.tool_calls[0].source, "MOCK")
-        self.assertEqual(response.tool_calls[0].output["records"][0]["source"], "MOCK")
+        self.assertEqual(response.tool_calls[0].source, "UNAVAILABLE")
+        self.assertEqual(response.tool_calls[0].output["records"], [])
 
     def test_current_mail_write_request_becomes_pending_action(self) -> None:
         response = self.router.chat(

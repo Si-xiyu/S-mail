@@ -11,6 +11,8 @@ import com.smartmail.mailbox.dto.MailboxItemResponse;
 import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import com.smartmail.workspace.dto.MailItemBriefResponse;
+import com.smartmail.provider.ProviderMailService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,9 +27,17 @@ public class MailboxService {
     private final MailboxItemMapper mailboxMapper;
     private final MailMessageMapper mailMapper;
     private final CategoryService categoryService;
+    private final ProviderMailService providerMail;
 
     public MailboxService(MailboxItemMapper mailboxMapper, MailMessageMapper mailMapper,
                           CategoryService categoryService) {
+        this(mailboxMapper, mailMapper, categoryService, null);
+    }
+
+    @Autowired
+    public MailboxService(MailboxItemMapper mailboxMapper, MailMessageMapper mailMapper,
+                          CategoryService categoryService, ProviderMailService providerMail) {
+        this.providerMail = providerMail;
         this.mailboxMapper = mailboxMapper;
         this.mailMapper = mailMapper;
         this.categoryService = categoryService;
@@ -71,6 +81,9 @@ public class MailboxService {
 
     public void markRead(Long itemId, boolean read) {
         MailboxItem item = requireOwnedItem(itemId);
+        if (item.getAccountId() != null && providerMail != null && providerMail.updateFlags(itemId, read, null)) {
+            return;
+        }
         item.setReadFlag(read);
         item.setUpdatedAt(LocalDateTime.now());
         mailboxMapper.updateById(item);
@@ -78,6 +91,9 @@ public class MailboxService {
 
     public void star(Long itemId, boolean starred) {
         MailboxItem item = requireOwnedItem(itemId);
+        if (item.getAccountId() != null && providerMail != null && providerMail.updateFlags(itemId, null, starred)) {
+            return;
+        }
         item.setStarFlag(starred);
         item.setUpdatedAt(LocalDateTime.now());
         mailboxMapper.updateById(item);
@@ -203,7 +219,9 @@ public class MailboxService {
                 item.getPriority(),
                 message.getHasAttachment(),
                 item.getReceivedAt(),
-                categories
+                categories,
+                item.getAccountId(),
+                item.getAccountEmail()
         );
     }
 

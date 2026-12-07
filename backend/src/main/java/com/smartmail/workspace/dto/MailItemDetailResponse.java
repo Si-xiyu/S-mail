@@ -20,7 +20,10 @@ public record MailItemDetailResponse(
         AnalysisSummary analysis,
         List<AttachmentResponse> attachments,
         AgentAvailability agent,
-        LocalDateTime sentAt
+        LocalDateTime sentAt,
+        Long accountId,
+        String accountEmail,
+        String replyTo
 ) {
     public record AnalysisSummary(
             String status,

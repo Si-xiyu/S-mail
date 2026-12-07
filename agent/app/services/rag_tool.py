@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.config import settings
 from app.schemas.plugin import ToolCallRecord
 from app.tools.backend_tools import BackendToolClient
 
@@ -23,7 +24,11 @@ class RagTool:
         uid = _coerce_positive_int(user_id, default=0)
 
         if uid > 0:
-            result = self.backend_tools.search_mails(uid, query, limit=limit)
+            filters = {
+                key: context[key] for key in ("accountId", "sender", "dateFrom", "dateTo")
+                if isinstance(context.get(key), (str, int))
+            }
+            result = self.backend_tools.search_mails(uid, query, limit=limit, **filters)
             if result.ok and result.data is not None:
                 raw_records = result.data.get("records") or []
                 normalized = [
@@ -51,6 +56,20 @@ class RagTool:
                     ),
                     "BACKEND",
                 )
+
+        if not settings.mock_on_tool_error:
+            return (
+                [],
+                ToolCallRecord(
+                    tool="rag_tool",
+                    status="FAILED",
+                    input={"query": query, "limit": limit},
+                    output={"records": []},
+                    source="UNAVAILABLE",
+                    error="Mail search unavailable",
+                ),
+                "UNAVAILABLE",
+            )
 
         mock_records = [
             {

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ElMessage, ElNotification } from 'element-plus'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import * as apiClient from '../api/client'
 import ComposeDialog from '../components/ComposeDialog.vue'
 import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import HelpDialog from '../components/HelpDialog.vue'
+import MailAccountsDialog from '../components/MailAccountsDialog.vue'
 import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import MailList from '../components/MailList.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
@@ -15,9 +16,11 @@ import { useMailStore } from '../stores/mailStore'
 
 const mailStore = useMailStore()
 const router = useRouter()
+const route = useRoute()
 const selectedItemId = ref<number | null>(null)
 const showCompose = ref(false)
 const showSettings = ref(false)
+const showMailAccounts = ref(false)
 const showGlobalAgent = ref(false)
 const showHelp = ref(false)
 const syncing = ref(false)
@@ -69,6 +72,16 @@ onMounted(() => {
   window.addEventListener('smartmail:unauthorized', handleUnauthorized)
   window.addEventListener('smartmail:draft-changed', handleDraftChanged)
   mailStore.refreshDraftCount()
+  void mailStore.reloadMailAccounts().catch(() => {
+    // The account dialog offers explicit retry without blocking inbox loading.
+  })
+  const { gmail, ...query } = route.query
+  if (gmail === 'connected' || gmail === 'failed') {
+    showMailAccounts.value = true
+    if (gmail === 'connected') ElMessage.success('Gmail 已连接')
+    else ElMessage.error('Gmail 授权未完成，请重新连接')
+    void router.replace({ query })
+  }
   void pollMailbox(false)
   schedulePolling()
 })
@@ -109,6 +122,7 @@ const handleSelectMail = (itemId: number) => {
       <Sidebar
         @compose-click="showCompose = true"
         @draft-click="showCompose = true"
+        @accounts-click="showMailAccounts = true"
         @settings-click="showSettings = true"
         @global-agent-click="showGlobalAgent = true"
         @help-click="showHelp = true"
@@ -118,6 +132,7 @@ const handleSelectMail = (itemId: number) => {
     </div>
 
     <ComposeDialog v-model="showCompose" />
+    <MailAccountsDialog v-model="showMailAccounts" />
     <SettingsDialog
       v-model="showSettings"
       v-model:poll-interval="pollInterval"

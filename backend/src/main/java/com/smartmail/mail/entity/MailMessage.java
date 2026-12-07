@@ -13,6 +13,9 @@ public class MailMessage {
     private String messageNo;
     private Long senderId;
     private String senderEmail;
+    private String replyTo;
+    public String getReplyTo() { return replyTo; }
+    public void setReplyTo(String replyTo) { this.replyTo = replyTo; }
     private String subject;
     private String contentText;
     private String contentHtml;

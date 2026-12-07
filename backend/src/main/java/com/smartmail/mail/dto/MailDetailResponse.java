@@ -23,6 +23,9 @@ public record MailDetailResponse(
         List<String> recipients,
         List<Map<String, Object>> aiResults,
         List<AttachmentResponse> attachments,
-        List<MailItemBriefResponse.CategoryBrief> categories
+        List<MailItemBriefResponse.CategoryBrief> categories,
+        Long accountId,
+        String accountEmail,
+        String replyTo
 ) {
 }

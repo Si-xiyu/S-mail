@@ -1,6 +1,6 @@
 # SmartMail 前端 API
 
-本文记录当前 Spring Boot 提供的接口。路径以 `/api/v1` 为统一前缀。前端的请求适配和类型定义见 [client.ts](../../frontend/src/api/client.ts) 与 [mail.ts](../../frontend/src/types/mail.ts)，后端运行时可在 `/swagger-ui.html` 查阅完整接口。外部邮箱账号管理、同步、来源筛选及外部发件身份将在实现后记录到本文。
+本文记录当前 Spring Boot 提供的接口。路径以 `/api/v1` 为统一前缀。前端的请求适配和类型定义见 [client.ts](../../frontend/src/api/client.ts) 与 [mail.ts](../../frontend/src/types/mail.ts)，后端运行时可在 `/swagger-ui.html` 查阅完整接口。外部邮件接口和本地试用边界见下文。
 
 ## 请求约定
 
@@ -30,7 +30,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 ## 邮件和附件
 
-邮件原文使用 `mailId`，用户邮箱中的条目使用 `itemId`。当前发信按已注册用户地址进行站内投递。
+邮件原文使用 `mailId`，用户邮箱中的条目使用 `itemId`。站内发信按已注册用户地址投递，通过已连接账号发信时由对应服务商提交。
 
 | 方法与路径 | 请求与用途 |
 | --- | --- |
@@ -59,7 +59,20 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 }
 ```
 
-请求成功时仍可能有未投递地址，应用应读取 `delivery` 反馈实际结果。
+请求成功时仍可能有未投递地址，应用应读取 `delivery` 反馈实际结果。`delivery.submitted` 表示服务商已接收发送提交，实际送达由收件方确认。
+
+## 邮箱账号与来源
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步及同步错误 |
+| `POST /mail-accounts` | 连接 `QQ` 或 `PROJECT`，提交 `provider`、`email`、`secret` |
+| `POST /mail-accounts/gmail/authorize` | 创建浏览器会话绑定的 OAuth 流程，返回跳转 URL |
+| `GET /mail-accounts/gmail/callback` | Google 回调，处理授权后进入邮箱工作台 |
+| `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号 |
+| `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据 |
+
+邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 
 ## AI 设置与工作台
 

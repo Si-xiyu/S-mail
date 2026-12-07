@@ -19,6 +19,7 @@ const savingEdit = ref(false)
 const emit = defineEmits<{
   composeClick: []
   draftClick: []
+  accountsClick: []
   settingsClick: []
   globalAgentClick: []
   helpClick: []
@@ -59,10 +60,6 @@ const isProtectedLabel = (name: string) => name === 'Other' || name === 'Junk Ma
 const isActive = (labelId: string) => mailStore.currentLabel === labelId
 
 const selectLabel = (labelId: string) => {
-  if (labelId === 'DRAFTS') {
-    emit('draftClick')
-    return
-  }
   void mailStore.selectLabel(labelId)
 }
 
@@ -71,7 +68,8 @@ const getLabelIcon = (labelId: string) => {
     INBOX: '📥',
     STARRED: '⭐',
     SENT: '📤',
-    DRAFTS: '✏️',
+    DRAFTS: '📄',
+    ARCHIVE: '📦',
     TRASH: '🗑️',
     JUNK: '🚫',
     VIEW_TODAY: '📅',
@@ -189,6 +187,11 @@ const handleDeleteLabel = async (label: Label) => {
           <span class="label-name">{{ label.name }}</span>
           <span v-if="label.count > 0" class="label-count">{{ label.count }}</span>
         </button>
+        <button class="label-item" type="button" @click="emit('draftClick')">
+          <span class="label-icon" aria-hidden="true">✏️</span>
+          <span class="label-name">本地草稿</span>
+          <span v-if="mailStore.localDraftCount" class="label-count">{{ mailStore.localDraftCount }}</span>
+        </button>
       </div>
 
       <!-- 自定义分类 -->
@@ -254,6 +257,7 @@ const handleDeleteLabel = async (label: Label) => {
         <span>+ 新建分类</span>
       </button>
 
+      <button class="add-tag-btn" type="button" @click="emit('accountsClick')">邮箱账号</button>
       <div class="footer-buttons">
         <button class="settings-btn" title="设置" @click="emit('settingsClick')">
           ⚙ 设置

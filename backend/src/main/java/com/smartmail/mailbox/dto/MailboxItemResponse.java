@@ -17,6 +17,8 @@ public record MailboxItemResponse(
         String priority,
         Boolean hasAttachment,
         LocalDateTime receivedAt,
-        List<MailItemBriefResponse.CategoryBrief> categories
+        List<MailItemBriefResponse.CategoryBrief> categories,
+        Long accountId,
+        String accountEmail
 ) {
 }

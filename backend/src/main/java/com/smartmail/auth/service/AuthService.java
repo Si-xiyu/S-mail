@@ -12,11 +12,13 @@ import com.smartmail.user.entity.SysUser;
 import com.smartmail.user.mapper.SysUserMapper;
 import com.smartmail.user.service.UserSettingService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Service
 public class AuthService {
@@ -26,6 +28,8 @@ public class AuthService {
     private final UserSettingService settingService;
     private final CategoryService categoryService;
     private final TokenBlacklistService blacklistService;
+    @Value("${smartmail.project-mail.domain:}")
+    private String projectMailDomain = "";
 
     public AuthService(
             SysUserMapper userMapper,
@@ -56,7 +60,10 @@ public class AuthService {
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
-        String normalizedEmail = request.email().trim().toLowerCase();
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+        if (!projectMailDomain.isBlank() && normalizedEmail.endsWith("@" + projectMailDomain.toLowerCase(Locale.ROOT))) {
+            throw new BusinessException(400, "项目域名邮箱须由管理员开通，再在工作台连接");
+        }
         if (userMapper.findByEmail(normalizedEmail) != null) {
             throw new BusinessException("Email is already registered");
         }

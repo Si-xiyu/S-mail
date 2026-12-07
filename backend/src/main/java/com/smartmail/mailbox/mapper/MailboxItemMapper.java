@@ -26,17 +26,33 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             WHERE user_id = #{userId}
               AND folder = #{folder}
               AND deleted_flag = FALSE
-            ORDER BY received_at DESC
+            ORDER BY received_at DESC, id DESC
             LIMIT #{limit} OFFSET #{offset}
             """)
     List<MailboxItem> listByFolder(Long userId, String folder, long limit, long offset);
 
     @Select("""
             SELECT * FROM mailbox_item
+            WHERE user_id = #{userId} AND account_id = #{accountId}
+              AND folder = #{folder} AND deleted_flag = FALSE
+            ORDER BY received_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<MailboxItem> listByAccountFolder(Long userId, Long accountId, String folder, long limit, long offset);
+
+    @Select("""
+            SELECT COUNT(*) FROM mailbox_item
+            WHERE user_id = #{userId} AND account_id = #{accountId}
+              AND folder = #{folder} AND deleted_flag = FALSE
+            """)
+    long countByAccountFolder(Long userId, Long accountId, String folder);
+
+    @Select("""
+            SELECT * FROM mailbox_item
             WHERE user_id = #{userId}
               AND folder = #{folder}
               AND deleted_flag = FALSE
-            ORDER BY received_at DESC
+            ORDER BY received_at DESC, id DESC
             """)
     List<MailboxItem> listAllByFolder(Long userId, String folder);
 
@@ -63,7 +79,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             SELECT * FROM mailbox_item
             WHERE user_id = #{userId}
               AND deleted_flag = FALSE
-            ORDER BY received_at DESC
+            ORDER BY received_at DESC, id DESC
             """)
     List<MailboxItem> listVisibleByUser(Long userId);
 
@@ -74,6 +90,9 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             JOIN mail_message mm ON mi.mail_id = mm.id
             WHERE mi.user_id = #{userId}
               AND mi.deleted_flag = FALSE
+              <if test="accountId != null">
+              AND mi.account_id = #{accountId}
+              </if>
               <if test="keyword != null">
               AND (LOWER(mm.subject) LIKE LOWER(#{keyword})
                    OR LOWER(mm.sender_email) LIKE LOWER(#{keyword})
@@ -113,7 +132,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
               <if test="dateTo != null">
               AND mi.received_at &lt; #{dateTo}
               </if>
-            ORDER BY mi.received_at DESC
+            ORDER BY mi.received_at DESC, mi.id DESC
             LIMIT #{limit} OFFSET #{offset}
             </script>
             """)
@@ -126,6 +145,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
                                              @Param("read") Boolean read,
                                              @Param("dateFrom") LocalDateTime dateFrom,
                                              @Param("dateTo") LocalDateTime dateTo,
+                                             @Param("accountId") Long accountId,
                                              @Param("limit") long limit,
                                              @Param("offset") long offset);
 
@@ -136,6 +156,9 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             JOIN mail_message mm ON mi.mail_id = mm.id
             WHERE mi.user_id = #{userId}
               AND mi.deleted_flag = FALSE
+              <if test="accountId != null">
+              AND mi.account_id = #{accountId}
+              </if>
               <if test="keyword != null">
               AND (LOWER(mm.subject) LIKE LOWER(#{keyword})
                    OR LOWER(mm.sender_email) LIKE LOWER(#{keyword})
@@ -185,7 +208,8 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
                        @Param("sender") String sender,
                        @Param("read") Boolean read,
                        @Param("dateFrom") LocalDateTime dateFrom,
-                       @Param("dateTo") LocalDateTime dateTo);
+                       @Param("dateTo") LocalDateTime dateTo,
+                       @Param("accountId") Long accountId);
 
     @Select("""
             <script>
@@ -219,7 +243,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
               <if test="starred != null and starred">
               AND mi.star_flag = TRUE
               </if>
-            ORDER BY mi.received_at DESC
+            ORDER BY mi.received_at DESC, mi.id DESC
             LIMIT #{limit} OFFSET #{offset}
             </script>
             """)
@@ -277,7 +301,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
               AND folder = 'INBOX'
               AND deleted_flag = FALSE
               AND read_flag = FALSE
-            ORDER BY received_at DESC
+            ORDER BY received_at DESC, id DESC
             """)
     List<MailboxItem> listUnread(Long userId);
 
@@ -287,7 +311,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
               AND folder = 'INBOX'
               AND deleted_flag = FALSE
               AND priority IN ('HIGH', 'URGENT')
-            ORDER BY received_at DESC
+            ORDER BY received_at DESC, id DESC
             """)
     List<MailboxItem> listImportant(Long userId);
 
@@ -296,7 +320,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             WHERE user_id = #{userId}
               AND deleted_flag = FALSE
               AND received_at >= #{startOfDay}
-            ORDER BY received_at DESC
+            ORDER BY received_at DESC, id DESC
             """)
     List<MailboxItem> listToday(Long userId, LocalDateTime startOfDay);
 
@@ -351,12 +375,12 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
     long countToday(Long userId, LocalDateTime startOfDay);
 
     @Select("""
-            SELECT COUNT(*) FROM mailbox_item
-            WHERE user_id = #{userId}
-              AND deleted_flag = FALSE
-              AND folder IN ('INBOX', 'JUNK')
-              AND received_at > #{since}
-              AND received_at <= #{until}
+            SELECT COUNT(*) FROM mailbox_item mi JOIN mail_message mm ON mi.mail_id = mm.id
+            WHERE mi.user_id = #{userId}
+              AND mi.deleted_flag = FALSE
+              AND mi.folder IN ('INBOX', 'JUNK')
+              AND CASE WHEN mi.account_id IS NULL THEN mi.received_at ELSE mm.created_at END > #{since}
+              AND CASE WHEN mi.account_id IS NULL THEN mi.received_at ELSE mm.created_at END <= #{until}
             """)
     long countSince(Long userId, LocalDateTime since, LocalDateTime until);
 
@@ -369,7 +393,7 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
               <foreach item="mailId" collection="mailIds" open="(" separator="," close=")">
                 #{mailId}
               </foreach>
-            ORDER BY received_at DESC
+            ORDER BY received_at DESC, id DESC
             LIMIT #{limit} OFFSET #{offset}
             </script>
             """)

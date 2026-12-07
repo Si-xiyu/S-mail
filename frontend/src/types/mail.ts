@@ -59,8 +59,31 @@ export interface Category {
   count?: number
 }
 
+// ============ Mail Accounts ============
+export type MailAccountProvider = 'GMAIL' | 'QQ' | 'PROJECT'
+
+export interface MailAccount {
+  id: number
+  provider: MailAccountProvider
+  email: string
+  connected: boolean
+  lastSyncedAt: string | null
+  syncError: string | null
+}
+
+export interface ConnectMailAccountPayload {
+  provider: Exclude<MailAccountProvider, 'GMAIL'>
+  email: string
+  secret: string
+}
+
+interface MailAccountSource {
+  accountId?: number | null
+  accountEmail?: string | null
+}
+
 // ============ Mailbox Items ============
-export interface MailboxItem {
+export interface MailboxItem extends MailAccountSource {
   itemId: number
   mailId: number
   senderEmail: string
@@ -80,11 +103,12 @@ export interface MailboxItem {
   riskLevel?: string
 }
 
-export interface MailDetail {
+export interface MailDetail extends MailAccountSource {
   mailId: number
   itemId: number
   messageNo: string
   senderEmail: string
+  replyTo?: string | null
   subject: string
   contentText: string
   contentHtml: string | null
@@ -99,7 +123,7 @@ export interface MailDetail {
   categories?: CategoryBrief[]
 }
 
-export interface WorkspaceMailDetail {
+export interface WorkspaceMailDetail extends MailAccountSource {
   itemId: number
   mailId: number
   folder: string
@@ -160,6 +184,7 @@ export interface ThreadMessage {
 
 // ============ Send Mail ============
 export interface SendMailPayload {
+  accountId?: number
   to: string[]
   cc?: string[]
   bcc?: string[]
@@ -176,11 +201,13 @@ export interface MailSendResponse {
   delivery: {
     delivered: string[]
     failed: string[]
+    submitted?: string[]
   }
 }
 
 // ============ Search ============
 export interface AdvancedSearchParams {
+  accountId?: number
   keyword?: string
   folder?: string
   categoryId?: number

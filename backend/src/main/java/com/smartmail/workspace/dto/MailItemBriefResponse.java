@@ -18,7 +18,9 @@ public record MailItemBriefResponse(
         Boolean hasAttachment,
         LocalDateTime receivedAt,
         String riskLevel,
-        List<CategoryBrief> categories
+        List<CategoryBrief> categories,
+        Long accountId,
+        String accountEmail
 ) {
     public MailItemBriefResponse(
             Long itemId,
@@ -37,7 +39,7 @@ public record MailItemBriefResponse(
     ) {
         this(itemId, mailId, folder, senderEmail, subject, summaryPreview, category,
                 analysisStatus, read, starred, priority, hasAttachment, receivedAt, "LOW",
-                category != null && category.id() != null ? List.of(category) : List.of());
+                category != null && category.id() != null ? List.of(category) : List.of(), null, null);
     }
 
     public record CategoryBrief(Long id, String name, String color) {}

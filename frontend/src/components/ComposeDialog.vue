@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
 import type {
@@ -18,6 +18,9 @@ const mailStore = useMailStore()
 
 const form = reactive({ to: '', cc: '', bcc: '', subject: '', content: '' })
 const attachments = ref<PendingAttachment[]>([])
+const senderAccountId = ref<number>()
+const senderUnavailable = computed(() => senderAccountId.value !== undefined
+  && !mailStore.connectedMailAccounts.some(account => account.id === senderAccountId.value))
 const isMinimized = ref(false)
 const sending = ref(false)
 const checking = ref(false)
@@ -74,7 +77,7 @@ const saveDraft = () => {
   saveTimer = window.setTimeout(() => {
     const hasContent = Object.values(form).some(value => value.trim()) || attachments.value.length > 0
     if (hasContent) {
-      localStorage.setItem(draftKey(), JSON.stringify({ ...form, attachments: attachments.value }))
+      localStorage.setItem(draftKey(), JSON.stringify({ ...form, attachments: attachments.value, accountId: senderAccountId.value }))
     } else {
       localStorage.removeItem(draftKey())
     }
@@ -92,6 +95,7 @@ const restoreDraft = () => {
     form.bcc = draft.bcc || ''
     form.subject = draft.subject || ''
     form.content = draft.content || ''
+    senderAccountId.value = Number.isSafeInteger(draft.accountId) && draft.accountId > 0 ? draft.accountId : undefined
     attachments.value = Array.isArray(draft.attachments) ? draft.attachments : []
   } catch {
     localStorage.removeItem(draftKey())
@@ -103,6 +107,7 @@ watch(() => props.modelValue, open => {
   if (open) restoreDraft()
 })
 watch(form, saveDraft, { deep: true })
+watch(senderAccountId, saveDraft)
 watch(attachments, saveDraft, { deep: true })
 
 const insertSnippet = (before: string, after: string = '') => {
@@ -229,6 +234,7 @@ const removeAttachment = async (attachment: PendingAttachment) => {
 const clearDraft = () => {
   Object.assign(form, { to: '', cc: '', bcc: '', subject: '', content: '' })
   attachments.value = []
+  senderAccountId.value = undefined
   htmlMode.value = false
   aiPreview.value = null
   undoSnapshot.value = null
@@ -238,11 +244,16 @@ const clearDraft = () => {
 }
 
 const executeSend = async () => {
+  if (senderUnavailable.value) {
+    ElMessage.warning('原发件账号不可用，请重新连接或选择其他账号')
+    return
+  }
   const to = addresses(form.to)
   sending.value = true
   try {
     const plainText = form.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || form.content
     const result = await mailStore.sendMessage({
+      ...(senderAccountId.value !== undefined ? { accountId: senderAccountId.value } : {}),
       to,
       cc: addresses(form.cc),
       bcc: addresses(form.bcc),
@@ -253,6 +264,8 @@ const executeSend = async () => {
     })
     if (result.delivery.failed.length) {
       ElMessage.warning(`邮件已发送，但以下地址投递失败：${result.delivery.failed.join(', ')}`)
+    } else if (result.delivery.submitted?.length) {
+      ElMessage.success('邮件已提交给发件服务商')
     } else {
       ElMessage.success('邮件发送成功')
     }
@@ -335,6 +348,16 @@ const discardDraft = async () => {
         </div>
       </header>
       <div v-if="!isMinimized" class="compose-body">
+        <label v-if="mailStore.connectedMailAccounts.length || senderUnavailable" class="sender-field">
+          发件账号
+          <select v-model="senderAccountId" class="field" :disabled="sending || checking">
+            <option :value="undefined">站内邮箱 · {{ mailStore.user?.email }}</option>
+            <option v-if="senderUnavailable" :value="senderAccountId" disabled>原发件账号不可用</option>
+            <option v-for="account in mailStore.connectedMailAccounts" :key="account.id" :value="account.id">
+              {{ account.email }}
+            </option>
+          </select>
+        </label>
         <input v-model="form.to" class="field" placeholder="收件人，多个地址用逗号分隔" />
         <input v-model="form.cc" class="field" placeholder="抄送" />
         <input v-model="form.bcc" class="field" placeholder="密送" />
@@ -518,6 +541,8 @@ const discardDraft = async () => {
   display: flex;
   flex-direction: column;
 }
+
+.sender-field { display: grid; gap: 4px; color: #475569; font-size: 13px; }
 
 .field {
   border: 0;

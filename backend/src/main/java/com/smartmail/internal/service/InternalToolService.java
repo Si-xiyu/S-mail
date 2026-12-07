@@ -18,6 +18,7 @@ import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -93,12 +94,19 @@ public class InternalToolService {
     }
 
     public List<InternalMailSearchResponse> search(Long userId, String keyword, String folder, long limit) {
+        return search(userId, keyword, folder, limit, null, null, null, null);
+    }
+
+    public List<InternalMailSearchResponse> search(Long userId, String keyword, String folder, long limit,
+                                                   Long accountId, String sender, LocalDate dateFrom, LocalDate dateTo) {
         String normalizedFolder = folder == null || folder.isBlank() ? null : folder.trim().toUpperCase(Locale.ROOT);
         String needle = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         long safeLimit = Math.min(Math.max(limit, 1), 20);
         return mailboxMapper.listVisibleByUser(userId).stream()
                 .filter(item -> normalizedFolder == null || normalizedFolder.equals(item.getFolder()))
-                .filter(item -> matchesKeyword(item, needle))
+                .filter(item -> accountId == null || accountId.equals(item.getAccountId()))
+                .filter(item -> isWithinDate(item.getReceivedAt(), dateFrom, dateTo))
+                .filter(item -> matchesKeyword(item, needle, sender))
                 .limit(safeLimit)
                 .map(this::toSearchResponse)
                 .toList();
@@ -179,12 +187,19 @@ public class InternalToolService {
         return item;
     }
 
-    private boolean matchesKeyword(MailboxItem item, String needle) {
-        if (needle == null || needle.isBlank()) {
-            return true;
-        }
+    private boolean isWithinDate(LocalDateTime received, LocalDate from, LocalDate to) {
+        if (from == null && to == null) return true;
+        if (received == null) return false;
+        LocalDate day = received.toLocalDate();
+        return (from == null || !day.isBefore(from)) && (to == null || !day.isAfter(to));
+    }
+
+    private boolean matchesKeyword(MailboxItem item, String needle, String sender) {
         MailMessage mail = mailMapper.selectById(item.getMailId());
-        return contains(mail.getSenderEmail(), needle)
+        if (mail == null) return false;
+        if (sender != null && !sender.isBlank()
+                && !contains(mail.getSenderEmail(), sender.trim().toLowerCase(Locale.ROOT))) return false;
+        return needle.isBlank() || contains(mail.getSenderEmail(), needle)
                 || contains(mail.getSubject(), needle)
                 || contains(mail.getContentText(), needle)
                 || contains(mail.getContentHtml(), needle);

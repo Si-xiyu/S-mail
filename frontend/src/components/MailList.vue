@@ -27,7 +27,7 @@ const isChecked = (itemId: number) => mailStore.selectedItemIds.includes(itemId)
 
 const handleSelectMail = async (item: MailboxItem) => {
   selectedItemId.value = item.itemId
-  if (!item.read) {
+  if (!item.read && item.folder !== 'DRAFTS') {
     try {
       await mailStore.markMailRead(item.itemId, true)
     } catch (error) {
@@ -85,6 +85,14 @@ const formatTime = (iso: string) => {
   if (days < 7) return `${days}d ago`
   return new Date(timestamp).toLocaleDateString()
 }
+const selectInboxAccount = async (event: Event) => {
+  const value = (event.target as HTMLSelectElement).value
+  try {
+    await mailStore.selectInboxAccount(value ? Number(value) : undefined)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '无法筛选邮箱')
+  }
+}
 </script>
 
 <template>
@@ -104,6 +112,20 @@ const formatTime = (iso: string) => {
           :disabled="mailStore.isLoading"
           @click="mailStore.refreshCurrent()"
         >🔄</button>
+
+        <select
+          v-if="mailStore.currentLabel === 'INBOX' && mailStore.mailAccounts.length"
+          class="inbox-account"
+          aria-label="按邮箱账号筛选收件箱"
+          :value="mailStore.inboxAccountId ?? ''"
+          :disabled="mailStore.isLoading"
+          @change="selectInboxAccount"
+        >
+          <option value="">所有邮箱</option>
+          <option v-for="account in mailStore.mailAccounts" :key="account.id" :value="account.id">
+            {{ account.email }}
+          </option>
+        </select>
 
         <div v-if="mailStore.selectedItemIds.length > 0" class="batch-bar">
           <span class="batch-count">已选 {{ mailStore.selectedItemIds.length }} 项</span>
@@ -165,6 +187,9 @@ const formatTime = (iso: string) => {
 
         <div class="row-sender">
           <span class="sender-name">{{ item.senderEmail }}</span>
+          <small v-if="item.accountEmail || mailStore.mailAccounts.length" class="account-source" :title="item.accountEmail ?? '站内邮箱'">
+            {{ item.accountEmail ?? '站内邮箱' }}
+          </small>
         </div>
 
         <div class="row-main">
@@ -380,6 +405,25 @@ const formatTime = (iso: string) => {
 .row-sender {
   flex: 0 0 175px;
   min-width: 120px;
+}
+
+.inbox-account {
+  max-width: min(160px, 30vw);
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #334155;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.account-source {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #64748b;
+  font-size: 11px;
 }
 
 .sender-name {

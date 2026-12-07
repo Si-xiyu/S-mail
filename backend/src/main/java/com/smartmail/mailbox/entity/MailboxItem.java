@@ -11,6 +11,14 @@ public class MailboxItem {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long userId;
+    private Long accountId;
+    private String accountEmail;
+
+    public Long getAccountId() { return accountId; }
+    public void setAccountId(Long accountId) { this.accountId = accountId; }
+    public String getAccountEmail() { return accountEmail; }
+    public void setAccountEmail(String accountEmail) { this.accountEmail = accountEmail; }
+
     private Long mailId;
     private String folder;
     private String originalFolder;

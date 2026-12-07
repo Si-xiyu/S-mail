@@ -49,6 +49,8 @@ public class MailService {
     private final UserSettingService userSettingService;
     private final CategoryService categoryService;
     private final boolean aiEnabled;
+    @Value("${smartmail.project-mail.domain:}")
+    private String projectMailDomain = "";
 
     public MailService(
             MailMessageMapper mailMapper,
@@ -94,6 +96,9 @@ public class MailService {
         if (sender == null) {
             throw new BusinessException(401, "请先登录");
         }
+        if (isProjectAddress(sender.email())) {
+            throw new BusinessException(400, "请使用已连接的项目邮箱发件身份");
+        }
         LocalDateTime now = LocalDateTime.now();
         MailMessage message = new MailMessage();
         message.setMessageNo("SM-" + UUID.randomUUID());
@@ -126,7 +131,7 @@ public class MailService {
         List<String> failed = new ArrayList<>();
         for (Map.Entry<String, String> recipientEntry : recipientTypes.entrySet()) {
             String email = recipientEntry.getKey();
-            SysUser recipientUser = userMapper.findByEmail(email);
+            SysUser recipientUser = isProjectAddress(email) ? null : userMapper.findByEmail(email);
             MailRecipient recipient = new MailRecipient();
             recipient.setMailId(message.getId());
             recipient.setRecipientId(recipientUser == null ? null : recipientUser.getId());
@@ -211,8 +216,16 @@ public class MailService {
                 recipients,
                 aiResults,
                 attachmentService.getAttachmentsForMail(mailId),
-                categories
+                categories,
+                item.getAccountId(),
+                item.getAccountEmail(),
+                message.getReplyTo()
         );
+    }
+
+    private boolean isProjectAddress(String email) {
+        return !projectMailDomain.isBlank()
+                && email.toLowerCase(java.util.Locale.ROOT).endsWith("@" + projectMailDomain.toLowerCase(java.util.Locale.ROOT));
     }
 
     private boolean shouldCreateAnalysisTask(Long recipientUserId) {

@@ -18,6 +18,7 @@ vi.mock('../api/client', () => ({
   getMailDetail: vi.fn(),
   getMailDetailByItem: vi.fn(),
   searchMailbox: vi.fn(),
+  sendMail: vi.fn(),
   deleteMail: vi.fn(),
   markMailRead: vi.fn(),
   starMail: vi.fn(),
@@ -120,6 +121,44 @@ describe('useMailStore', () => {
     expect(store.aiEnabled).toBe(false)
     expect(store.currentLabel).toBe('INBOX')
     expect(apiClient.listMailbox).toHaveBeenCalledWith('INBOX', 1, 20)
+  })
+
+  it('keeps an inbox account filter across search and pagination regardless of AI mode', async () => {
+    const store = useMailStore()
+    const result = { records: [], total: 0, page: 1, pageSize: 20 }
+    vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue(result)
+    vi.mocked(apiClient.searchMailbox).mockResolvedValue(result)
+
+    await store.selectInboxAccount(7)
+    expect(apiClient.listWorkspaceMailItems).toHaveBeenCalledWith('inbox', undefined, undefined, 1, 20, 7)
+
+    await store.searchMailbox('project', 2)
+    expect(apiClient.searchMailbox).toHaveBeenLastCalledWith(expect.objectContaining({
+      accountId: 7, folder: 'INBOX', keyword: 'project', page: 2
+    }))
+
+    store.userSettings.aiEnabled = false
+    await store.clearSearch()
+    expect(apiClient.searchMailbox).toHaveBeenLastCalledWith({
+      accountId: 7, folder: 'INBOX', page: 1, pageSize: 20
+    })
+
+    await store.selectLabel('SENT')
+    expect(apiClient.listMailbox).toHaveBeenCalledWith('SENT', 1, 20)
+  })
+
+  it('returns the accepted provider submission even if refreshing search results fails', async () => {
+    const store = useMailStore()
+    store.searchQuery = 'project'
+    const payload = { accountId: 7, to: ['user@example.test'], subject: 'Project', contentText: 'Body' }
+    const submitted = {
+      mailId: 10, messageNo: 'sent', delivery: { delivered: [], failed: [], submitted: payload.to }
+    }
+    vi.mocked(apiClient.sendMail).mockResolvedValue(submitted)
+    vi.mocked(apiClient.searchMailbox).mockRejectedValue(new Error('refresh failure'))
+
+    await expect(store.sendMessage(payload)).resolves.toEqual(submitted)
+    expect(store.error).toBe('refresh failure')
   })
 
   it('batchMarkRead forwards selected itemIds and clears selection', async () => {

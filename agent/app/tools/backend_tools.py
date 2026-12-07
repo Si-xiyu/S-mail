@@ -62,11 +62,11 @@ class BackendToolClient:
         except Exception as exc:
             return ToolResult(ok=False, error=str(exc))
 
-    def search_mails(self, user_id: int, query: str, limit: int = 5) -> ToolResult:
+    def search_mails(self, user_id: int, query: str, limit: int = 5, **filters: Any) -> ToolResult:
         try:
             response = httpx.get(
                 f"{self.base_url}/internal/v1/tools/mail-search",
-                params={"userId": user_id, "keyword": query, "limit": limit},
+                params={**filters, "userId": user_id, "keyword": query, "limit": limit},
                 headers=self.headers,
                 timeout=settings.timeout_seconds,
             )

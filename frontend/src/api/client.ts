@@ -11,6 +11,8 @@ import type {
   AiRewriteResponse,
   Category,
   DailyBriefingResponse,
+  ConnectMailAccountPayload,
+  MailAccount,
   MailDetail,
   MailboxItem,
   MailSendResponse,
@@ -189,6 +191,37 @@ export async function reanalyzeRecentMails(limit: number = 10): Promise<Reanalyz
   return data.data
 }
 
+// ============ 邮箱账号 API ============
+export async function listMailAccounts(): Promise<MailAccount[]> {
+  const { data } = await http.get<ApiResponse<MailAccount[]>>('/mail-accounts')
+  if (data.code !== 0) throw new ApiError(data.message)
+  return data.data
+}
+
+export async function connectMailAccount(payload: ConnectMailAccountPayload): Promise<void> {
+  const { data } = await http.post<ApiResponse<{ id: number }>>('/mail-accounts', payload, { timeout: 45000 })
+  if (data.code !== 0) throw new ApiError(data.message)
+}
+
+export async function beginGmailAuthorization(): Promise<string> {
+  const { data } = await http.post<ApiResponse<{ url: string }>>('/mail-accounts/gmail/authorize')
+  if (data.code !== 0) throw new ApiError(data.message)
+  return data.data.url
+}
+
+export async function syncMailAccount(accountId: number): Promise<number> {
+  const { data } = await http.post<ApiResponse<{ imported: number }>>(
+    `/mail-accounts/${accountId}/sync`, undefined, { timeout: 180000 }
+  )
+  if (data.code !== 0) throw new ApiError(data.message)
+  return data.data.imported
+}
+
+export async function disconnectMailAccount(accountId: number): Promise<void> {
+  const { data } = await http.delete<ApiResponse<void>>(`/mail-accounts/${accountId}`, { timeout: 30000 })
+  if (data.code !== 0) throw new ApiError(data.message)
+}
+
 // ============ 基础邮箱 & Workspace API ============
 export async function listMailbox(
   folder: string = 'INBOX',
@@ -220,10 +253,11 @@ export async function listWorkspaceMailItems(
   categoryId?: number,
   keyword?: string,
   page: number = 1,
-  pageSize: number = 20
+  pageSize: number = 20,
+  accountId?: number
 ): Promise<PageResponse<MailboxItem>> {
   const { data } = await http.get<ApiResponse<PageResponse<MailboxItem & { summaryPreview?: string }>>>('/workspace/mail-items', {
-    params: { view, categoryId, keyword: keyword || undefined, page, pageSize }
+    params: { view, categoryId, keyword: keyword || undefined, page, pageSize, accountId }
   })
   if (data.code !== 0) {
     throw new Error(data.message)
@@ -262,11 +296,17 @@ export async function getMailDetailByItem(itemId: number): Promise<MailDetail> {
 }
 
 export async function sendMail(payload: SendMailPayload): Promise<MailSendResponse> {
-  const { data } = await http.post<ApiResponse<MailSendResponse>>('/mails/send', payload)
-  if (data.code !== 0) {
-    throw new Error(data.message)
+  try {
+    const { data } = await http.post<ApiResponse<MailSendResponse>>('/mails/send', payload,
+      payload.accountId !== undefined ? { timeout: 90000 } : undefined)
+    if (data.code !== 0) throw new ApiError(data.message)
+    return data.data
+  } catch (error) {
+    if (payload.accountId !== undefined && error instanceof ApiError && error.status === undefined) {
+      throw new ApiError('无法确认发信结果，请先检查发件服务商的已发送记录再重试')
+    }
+    throw error
   }
-  return data.data
 }
 
 export async function markMailRead(itemId: number, read: boolean): Promise<void> {
@@ -348,6 +388,7 @@ export async function searchMailbox(
   const { data } = await http.get<ApiResponse<PageResponse<Omit<MailboxItem, 'preview'> & { snippet: string }>>>('/mailbox/search', {
     params: {
       keyword: query.keyword ?? '',
+      accountId: query.accountId,
       folder: query.folder || undefined,
       categoryId: query.categoryId,
       starred: query.starred,

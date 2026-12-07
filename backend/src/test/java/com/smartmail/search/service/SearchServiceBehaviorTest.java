@@ -84,18 +84,18 @@ class SearchServiceBehaviorTest {
         LocalDate to = LocalDate.of(2026, 12, 6);
         when(mailboxItemMapper.searchAdvanced(
                 1L, null, "INBOX", null, null, "%teacher%", false,
-                from.atStartOfDay(), to.plusDays(1).atStartOfDay(), 20L, 0L
+                from.atStartOfDay(), to.plusDays(1).atStartOfDay(), null, 20L, 0L
         )).thenReturn(List.of());
         when(mailboxItemMapper.countAdvanced(
                 1L, null, "INBOX", null, null, "%teacher%", false,
-                from.atStartOfDay(), to.plusDays(1).atStartOfDay()
+                from.atStartOfDay(), to.plusDays(1).atStartOfDay(), null
         )).thenReturn(0L);
 
         var res = searchService.search("", "inbox", null, null, "teacher", false, from, to, 1, 20);
         assertThat(res.records()).isEmpty();
         verify(mailboxItemMapper).searchAdvanced(
                 1L, null, "INBOX", null, null, "%teacher%", false,
-                from.atStartOfDay(), to.plusDays(1).atStartOfDay(), 20L, 0L
+                from.atStartOfDay(), to.plusDays(1).atStartOfDay(), null, 20L, 0L
         );
     }
 }

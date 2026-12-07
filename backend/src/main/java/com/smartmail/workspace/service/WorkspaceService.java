@@ -111,6 +111,11 @@ public class WorkspaceService {
 
     public PageResponse<MailItemBriefResponse> listMailItems(
             String view, Long categoryId, String keyword, long page, long pageSize) {
+        return listMailItems(view, categoryId, keyword, page, pageSize, null);
+    }
+
+    public PageResponse<MailItemBriefResponse> listMailItems(
+            String view, Long categoryId, String keyword, long page, long pageSize, Long accountId) {
         Long userId = UserContext.requireUserId();
         long safePage = Math.max(page, 1);
         long safeSize = Math.min(Math.max(pageSize, 1), 50);
@@ -141,7 +146,12 @@ public class WorkspaceService {
             total = items.size();
         } else {
             String folder = mapViewToFolder(normalizedView);
-            if (hasFilter) {
+            if (accountId != null && !hasFilter) {
+                long offset = (safePage - 1) * safeSize;
+                items = mailboxItemMapper.listByAccountFolder(userId, accountId, folder, safeSize, offset);
+                total = mailboxItemMapper.countByAccountFolder(userId, accountId, folder);
+                mapperPaged = true;
+            } else if (hasFilter) {
                 items = mailboxItemMapper.listAllByFolder(userId, folder);
                 total = items.size();
             } else {
@@ -150,6 +160,11 @@ public class WorkspaceService {
                 total = mailboxItemMapper.countByFolder(userId, folder);
                 mapperPaged = true;
             }
+        }
+
+        if (accountId != null && !mapperPaged) {
+            items = items.stream().filter(it -> accountId.equals(it.getAccountId())).toList();
+            total = items.size();
         }
 
         if (categoryId != null) {
@@ -228,7 +243,9 @@ public class WorkspaceService {
                     msg.getHasAttachment(),
                     item.getReceivedAt(),
                     parsed.riskLevel(),
-                    cats
+                    cats,
+                    item.getAccountId(),
+                    item.getAccountEmail()
             ));
         }
 
@@ -303,7 +320,10 @@ public class WorkspaceService {
                 ),
                 attachmentResponses,
                 new MailItemDetailResponse.AgentAvailability(aiEnabled),
-                msg.getSentAt()
+                msg.getSentAt(),
+                item.getAccountId(),
+                item.getAccountEmail(),
+                msg.getReplyTo()
         );
     }
 
@@ -409,6 +429,7 @@ public class WorkspaceService {
     private String mapViewToFolder(String view) {
         return switch (view) {
             case "sent" -> "SENT";
+            case "archive" -> "ARCHIVE";
             case "drafts" -> "DRAFTS";
             case "trash" -> "TRASH";
             case "junk" -> "JUNK";

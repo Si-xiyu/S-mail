@@ -1,0 +1,441 @@
+package com.smartmail.provider;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.smartmail.analysis.service.AnalysisService;
+import com.smartmail.attachment.config.AttachmentStorageConfig;
+import com.smartmail.attachment.entity.MailAttachment;
+import com.smartmail.attachment.mapper.MailAttachmentMapper;
+import com.smartmail.attachment.service.AttachmentService;
+import com.smartmail.common.exception.BusinessException;
+import com.smartmail.common.security.UserContext;
+import com.smartmail.mail.dto.MailSendResponse;
+import com.smartmail.mail.dto.SendMailRequest;
+import com.smartmail.mail.entity.MailMessage;
+import com.smartmail.mail.entity.MailRecipient;
+import com.smartmail.mail.mapper.MailMessageMapper;
+import com.smartmail.mail.mapper.MailRecipientMapper;
+import com.smartmail.mailbox.entity.MailboxItem;
+import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.user.service.UserSettingService;
+import jakarta.mail.Address;
+import jakarta.mail.Message;
+import jakarta.mail.Session;
+import jakarta.mail.internet.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Service
+public class ProviderMailService {
+    private final AccountRepository accounts;
+    private final ProviderMessageRepository links;
+    private final GmailProvider gmail;
+    private final ImapSmtpProvider imap;
+    private final MailMessageMapper messages;
+    private final MailboxItemMapper items;
+    private final MailRecipientMapper recipients;
+    private final MailAttachmentMapper attachments;
+    private final AttachmentStorageConfig storage;
+    private final AttachmentService attachmentService;
+    private final AnalysisService analysis;
+    private final UserSettingService settings;
+    private final TransactionTemplate tx;
+    private final boolean ai;
+    private final Set<Long> syncing = ConcurrentHashMap.newKeySet();
+
+    ProviderMailService(AccountRepository accounts, ProviderMessageRepository links, GmailProvider gmail, ImapSmtpProvider imap,
+                        MailMessageMapper messages, MailboxItemMapper items, MailRecipientMapper recipients,
+                        MailAttachmentMapper attachments, AttachmentStorageConfig storage, AttachmentService attachmentService,
+                        AnalysisService analysis, UserSettingService settings, TransactionTemplate tx,
+                        @Value("${smartmail.ai.enabled:true}") boolean ai) {
+        this.accounts = accounts;
+        this.links = links;
+        this.gmail = gmail;
+        this.imap = imap;
+        this.messages = messages;
+        this.items = items;
+        this.recipients = recipients;
+        this.attachments = attachments;
+        this.storage = storage;
+        this.attachmentService = attachmentService;
+        this.analysis = analysis;
+        this.settings = settings;
+        this.tx = tx;
+        this.ai = ai;
+    }
+
+    public List<Map<String, Object>> accounts() {
+        return accounts.list(UserContext.requireUserId());
+    }
+
+    public long connect(String type, String email, String secret) {
+        long user = UserContext.requireUserId();
+        email = email.trim().toLowerCase(Locale.ROOT);
+        if (!imap.permits(type, email)) throw new BusinessException(400, "当前邮箱地址不适用于所选服务");
+        try {
+            imap.verify(new MailProvider.Account(0, user, type, email, secret, null));
+        } catch (Exception ex) {
+            throw new BusinessException(400, "IMAP 或 SMTP 验证失败，请检查授权码与服务配置");
+        }
+        return accounts.bind(user, type, email, secret);
+    }
+
+    public void disconnect(long id) {
+        long user = UserContext.requireUserId();
+        var account = accounts.require(user, id, false);
+        String secret = accounts.remove(user, id);
+        if ("GMAIL".equals(account.provider()) && secret != null) {
+            try { gmail.revoke(secret); }
+            catch (RuntimeException ignored) {
+                throw new BusinessException(400, "本地已断开，Google 撤销失败，请在 Google 账户中移除应用授权");
+            }
+        }
+    }
+
+    public int sync(long id) {
+        return sync(accounts.require(UserContext.requireUserId(), id, false));
+    }
+
+    @Scheduled(fixedDelayString = "${smartmail.provider-sync-delay-ms:90000}")
+    void scheduledSync() {
+        for (var account : accounts.due()) {
+            try {
+                if (account.secret() == null) {
+                    tx.executeWithoutResult(status -> {
+                        var current = accounts.require(account.userId(), account.id(), true);
+                        if (current.revision() == account.revision()) {
+                            accounts.failure(account.id(), "邮箱凭据无法解密，请重新授权");
+                        }
+                    });
+                } else {
+                    sync(account);
+                }
+            } catch (BusinessException ignored) {
+                // Per-account errors are visible in the account list.
+            }
+        }
+    }
+
+    private int sync(MailProvider.Account snapshot) {
+        if (snapshot.secret() == null) throw new BusinessException(400, "请先连接邮箱");
+        if (!syncing.add(snapshot.id())) return 0;
+        try {
+            var batch = provider(snapshot).sync(snapshot, links.newestCachedKeys(snapshot.id(), 90));
+            Integer count = tx.execute(status -> {
+                var current = accounts.require(snapshot.userId(), snapshot.id(), true);
+                if (current.revision() != snapshot.revision()) return 0;
+                int changed = 0;
+                for (var change : batch.changes()) changed += apply(snapshot, change);
+                accounts.progress(snapshot.id(), batch.cursor());
+                return changed;
+            });
+            return count == null ? 0 : count;
+        } catch (Exception ex) {
+            String reason = "邮箱同步失败，请检查授权或服务连通性后重试";
+            tx.executeWithoutResult(status -> {
+                var current = accounts.require(snapshot.userId(), snapshot.id(), true);
+                if (current.revision() == snapshot.revision()) {
+                    accounts.failure(snapshot.id(), reason);
+                }
+            });
+            throw new BusinessException(400, reason);
+        } finally {
+            syncing.remove(snapshot.id());
+        }
+    }
+
+    private int apply(MailProvider.Account account, MailProvider.Change change) {
+        String identity = identity(account.id() + ":" + change.key());
+        var link = links.byKey(account.id(), change.key());
+        MailMessage cached = link.isPresent() ? messages.selectById(link.get().mailId())
+                : messages.selectOne(new QueryWrapper<MailMessage>().eq("message_no", identity));
+        if (cached != null) {
+            updateItem(account, cached.getId(), change);
+            if (link.isEmpty() && !change.removed()) {
+                links.insert(account.id(), change.key(), cached.getId(), null, change.threadKey());
+            }
+            return 0;
+        }
+        if (change.removed()) return 0;
+        LocalDateTime when = change.receivedAt().atZone(ZoneId.systemDefault()).toLocalDateTime();
+        MimeContent mime = null;
+        if (change.mime() != null) {
+            try { mime = new MimeContent(change.mime()); }
+            catch (Exception ignored) { /* Keep a visible item for malformed provider messages. */ }
+        }
+        String internetId = mime == null ? null : mime.messageId();
+        if ("SENT".equals(change.folder()) && internetId != null) {
+            var pending = links.localSubmission(account.id(), internetId);
+            if (pending.isPresent()) {
+                var matched = pending.get();
+                links.reconcile(account.id(), matched.remoteKey(), change.key(), change.threadKey());
+                updateItem(account, matched.mailId(), change);
+                return 0;
+            }
+        }
+        MailMessage message = new MailMessage();
+        message.setMessageNo(identity);
+        message.setSenderId(0L);
+        message.setSenderEmail("(未知发件人)");
+        message.setSubject("(正文过大或邮件格式无法读取)");
+        message.setContentText("");
+        message.setSentAt(when);
+        message.setCreatedAt(LocalDateTime.now());
+        try {
+            if (mime != null) {
+                Address[] from = mime.message.getFrom();
+                if (from != null && from.length > 0) message.setSenderEmail(MimeContent.cap(MimeContent.address(from[0]), 128));
+                message.setReplyTo(mime.replyTo());
+                message.setSubject(Optional.ofNullable(MimeContent.cap(mime.message.getSubject(), 255)).orElse("(无主题)"));
+                message.setContentText(Optional.ofNullable(mime.plain).orElse(""));
+                message.setContentHtml(mime.html);
+            }
+            var thread = links.byThread(account.id(), change.threadKey());
+            if (mime != null) {
+                var parent = links.byInternetId(account.id(), MimeContent.messageId(
+                        mime.message.getHeader("In-Reply-To", null)));
+                parent.ifPresent(ref -> message.setParentMailId(ref.mailId()));
+                if (thread.isEmpty()) thread = parent;
+            }
+            thread.map(ref -> messages.selectById(ref.mailId())).ifPresent(anchor ->
+                    message.setThreadId(anchor.getThreadId() == null ? anchor.getId() : anchor.getThreadId()));
+            message.setHasAttachment(mime != null && !mime.files.isEmpty());
+            messages.insert(message);
+            links.insert(account.id(), change.key(), message.getId(), internetId, change.threadKey());
+            if (mime != null) {
+                saveRecipients(message.getId(), "TO", mime.message.getRecipients(Message.RecipientType.TO), "RECEIVED");
+                saveRecipients(message.getId(), "CC", mime.message.getRecipients(Message.RecipientType.CC), "RECEIVED");
+                for (var file : mime.files) saveAttachment(account.userId(), message.getId(), file);
+            }
+        } catch (Exception ex) {
+            throw new IllegalStateException("Unable to cache provider mail", ex);
+        }
+        var entry = entry(account, message.getId(), change.folder(), change.read(), change.starred(), when);
+        if (ai && "INBOX".equals(change.folder()) && Boolean.TRUE.equals(settings.ensure(account.userId()).getAiEnabled())) {
+            analysis.createTask(entry.getId(), message.getId(), account.userId());
+        }
+        return 1;
+    }
+
+    private void updateItem(MailProvider.Account account, long mailId, MailProvider.Change change) {
+        var entry = items.selectOne(new QueryWrapper<MailboxItem>().eq("mail_id", mailId)
+                .eq("user_id", account.userId()).eq("account_id", account.id()));
+        if (entry == null) return;
+        entry.setDeletedFlag(change.removed());
+        if (!change.removed()) {
+            // The mailbox service represents this special folder with a retained original folder.
+            if (!Objects.equals(entry.getFolder(), change.folder())) entry.setOriginalFolder(null);
+            entry.setFolder(change.folder());
+            entry.setReadFlag(change.read());
+            entry.setStarFlag(change.starred());
+        }
+        items.updateById(entry);
+    }
+
+    public boolean updateFlags(long itemId, Boolean read, Boolean starred) {
+        long user = UserContext.requireUserId();
+        var item = items.selectById(itemId);
+        if (item == null || !Objects.equals(item.getUserId(), user) || Boolean.TRUE.equals(item.getDeletedFlag())) {
+            throw new BusinessException(404, "邮箱条目不存在");
+        }
+        if (item.getAccountId() == null) return false;
+        tx.executeWithoutResult(status -> {
+            var account = accounts.require(user, item.getAccountId(), true);
+            var link = links.byMail(account.id(), item.getMailId());
+            if (account.secret() == null) throw new BusinessException(400, "邮箱账号已断开");
+            if (link.isEmpty() || link.get().remoteKey().startsWith("local:")) {
+                throw new BusinessException(400, "邮件尚未同步到外部邮箱");
+            }
+            try {
+                provider(account).updateFlags(account, link.get().remoteKey(), read, starred);
+            } catch (Exception ex) {
+                throw new BusinessException(400, "远端邮件状态更新失败，请同步后重试");
+            }
+            var changes = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<MailboxItem>()
+                    .eq("id", itemId).eq("user_id", user);
+            if (read != null) changes.set("read_flag", read);
+            if (starred != null) changes.set("star_flag", starred);
+            items.update(null, changes.set("updated_at", LocalDateTime.now()));
+            accounts.bumpRevision(account.id());
+        });
+        return true;
+    }
+
+    public Optional<MailSendResponse> sendIfConnected(SendMailRequest request) {
+        long user = UserContext.requireUserId();
+        Long id = request.accountId();
+        MailboxItem parent = request.parentMailId() == null ? null : items.findVisibleByUserAndMail(user, request.parentMailId());
+        if (id == null && parent != null) id = parent.getAccountId();
+        if (id == null) return Optional.empty();
+        if (request.parentMailId() != null && parent == null) throw new BusinessException(404, "原邮件不存在");
+        long senderAccount = id;
+        return Optional.ofNullable(tx.execute(status -> {
+            var account = accounts.require(user, senderAccount, true);
+            if (account.secret() == null) throw new BusinessException(400, "发件账号已断开，请先连接");
+            return send(account, request);
+        }));
+    }
+
+    private MailSendResponse send(MailProvider.Account account, SendMailRequest request) {
+        LocalDateTime now = LocalDateTime.now();
+        MailMessage message = new MailMessage();
+        message.setSenderId(account.userId());
+        message.setSenderEmail(account.email());
+        message.setMessageNo("SM-" + UUID.randomUUID());
+        message.setSubject(request.subject());
+        message.setContentText(request.contentText());
+        message.setContentHtml(request.contentHtml());
+        message.setHasAttachment(request.pendingAttachmentIds() != null && !request.pendingAttachmentIds().isEmpty());
+        message.setParentMailId(request.parentMailId());
+        if (request.parentMailId() != null) {
+            var parent = messages.selectById(request.parentMailId());
+            message.setThreadId(parent.getThreadId() == null ? parent.getId() : parent.getThreadId());
+        }
+        message.setSentAt(now);
+        message.setCreatedAt(now);
+        messages.insert(message);
+        attachmentService.bindToMail(message.getId(), request.pendingAttachmentIds());
+        try {
+            var outgoing = new MimeMessage(Session.getInstance(new Properties()));
+            outgoing.setFrom(new InternetAddress(account.email(), true));
+            outgoing.setSubject(request.subject(), "UTF-8");
+            outgoing.setSentDate(new Date());
+            setRecipients(outgoing, Message.RecipientType.TO, request.to());
+            setRecipients(outgoing, Message.RecipientType.CC, request.cc());
+            setRecipients(outgoing, Message.RecipientType.BCC, request.bcc());
+            var mixed = new MimeMultipart("mixed");
+            var body = new MimeBodyPart();
+            if (request.contentHtml() == null || request.contentHtml().isBlank()) {
+                body.setText(request.contentText(), "UTF-8");
+            } else {
+                var alternative = new MimeMultipart("alternative");
+                var text = new MimeBodyPart();
+                text.setText(request.contentText(), "UTF-8");
+                alternative.addBodyPart(text);
+                var html = new MimeBodyPart();
+                html.setContent(request.contentHtml(), "text/html; charset=UTF-8");
+                alternative.addBodyPart(html);
+                body.setContent(alternative);
+            }
+            mixed.addBodyPart(body);
+            for (var file : attachments.listByMailId(message.getId())) {
+                var part = new MimeBodyPart();
+                part.attachFile(file.getStoragePath());
+                part.setFileName(file.getOriginalName());
+                mixed.addBodyPart(part);
+            }
+            outgoing.setContent(mixed);
+            var parentRef = request.parentMailId() == null ? Optional.<ProviderMessageRepository.Link>empty()
+                    : links.byMail(account.id(), request.parentMailId());
+            String replyId = parentRef.map(ProviderMessageRepository.Link::internetMessageId).orElse(null);
+            if (replyId != null) {
+                outgoing.setHeader("In-Reply-To", replyId);
+                outgoing.setHeader("References", replyId);
+            }
+            outgoing.saveChanges();
+            entry(account, message.getId(), "SENT", true, false, now);
+            for (var type : List.of(Message.RecipientType.TO, Message.RecipientType.CC, Message.RecipientType.BCC)) {
+                saveRecipients(message.getId(), type.toString(), outgoing.getRecipients(type), "SUBMITTED");
+            }
+            var submitted = provider(account).send(account, outgoing,
+                    parentRef.map(ProviderMessageRepository.Link::threadKey).orElse(null));
+            String internetId = MimeContent.messageId(outgoing.getMessageID());
+            String remoteKey = submitted.key() == null ? "local:" + identity(outgoing.getMessageID()) : submitted.key();
+            links.insert(account.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
+            accounts.bumpRevision(account.id());
+            return new MailSendResponse(message.getId(), message.getMessageNo(), List.of(), List.of(),
+                    Arrays.stream(outgoing.getAllRecipients()).map(MimeContent::address).toList());
+        } catch (Exception ex) {
+            throw new BusinessException(400, "邮件提交失败或结果未知，请先检查发件箱再重试");
+        }
+    }
+
+    private void setRecipients(MimeMessage msg, Message.RecipientType type, List<String> values) throws Exception {
+        if (values == null) return;
+        for (String value : values) {
+            var address = new InternetAddress(value, true);
+            address.validate();
+            msg.addRecipient(type, address);
+        }
+    }
+
+    private void saveAttachment(long user, long mail, MimeContent.File file) throws IOException {
+        Path path = Files.createTempFile(storage.getStoragePath(), "provider-", ".attachment");
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) {
+                    try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+                }
+            }
+        });
+        Files.write(path, file.data());
+        var attachment = new MailAttachment();
+        attachment.setMailId(mail);
+        attachment.setUploaderId(user);
+        attachment.setOriginalName(file.name());
+        attachment.setMimeType(MimeContent.cap(file.type(), 128));
+        attachment.setFileSize((long) file.data().length);
+        attachment.setStoragePath(path.toString());
+        attachment.setCreatedAt(LocalDateTime.now());
+        attachments.insert(attachment);
+    }
+
+    private void saveRecipients(long mail, String type, Address[] addresses, String status) {
+        if (addresses == null) return;
+        for (Address address : addresses) {
+            MailRecipient row = new MailRecipient();
+            row.setMailId(mail);
+            row.setRecipientType(type.toUpperCase(Locale.ROOT));
+            row.setRecipientEmail(MimeContent.cap(MimeContent.address(address), 128));
+            row.setDeliveryStatus(status);
+            row.setCreatedAt(LocalDateTime.now());
+            recipients.insert(row);
+        }
+    }
+
+    private MailboxItem entry(MailProvider.Account account, long mail, String folder, boolean read,
+                              boolean starred, LocalDateTime received) {
+        var item = new MailboxItem();
+        item.setUserId(account.userId());
+        item.setMailId(mail);
+        item.setAccountId(account.id());
+        item.setAccountEmail(account.email());
+        item.setFolder(folder);
+        item.setReadFlag(read);
+        item.setStarFlag(starred);
+        item.setDeletedFlag(false);
+        item.setPriority("NORMAL");
+        item.setReceivedAt(received);
+        item.setUpdatedAt(LocalDateTime.now());
+        items.insert(item);
+        return item;
+    }
+
+    private MailProvider provider(MailProvider.Account account) {
+        return gmail.type().equals(account.provider()) ? gmail : imap;
+    }
+
+    private static String identity(String source) {
+        try {
+            return "MP-" + Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+}

@@ -8,6 +8,7 @@ import com.smartmail.mail.dto.ThreadMessageResponse;
 import com.smartmail.mail.service.MailService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
+import com.smartmail.provider.ProviderMailService;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -21,18 +22,21 @@ import java.util.List;
 public class MailController {
     private final MailService mailService;
 
-    public MailController(MailService mailService) {
+    private final ProviderMailService providerMail;
+
+    public MailController(MailService mailService, ProviderMailService providerMail) {
+        this.providerMail = providerMail;
         this.mailService = mailService;
     }
 
     @PostMapping
     public ApiResponse<MailSendResponse> send(@Valid @RequestBody SendMailRequest request) {
-        return ApiResponse.ok(mailService.send(request));
+        return ApiResponse.ok(providerMail.sendIfConnected(request).orElseGet(() -> mailService.send(request)));
     }
 
     @PostMapping("/send")
     public ApiResponse<MailSendResponse> sendAlias(@Valid @RequestBody SendMailRequest request) {
-        return ApiResponse.ok(mailService.send(request));
+        return send(request);
     }
 
     @GetMapping("/{mailId}")

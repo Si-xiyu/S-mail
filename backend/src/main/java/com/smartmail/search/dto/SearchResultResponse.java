@@ -13,5 +13,7 @@ public record SearchResultResponse(
         Boolean starred,
         String priority,
         Boolean hasAttachment,
-        LocalDateTime receivedAt
+        LocalDateTime receivedAt,
+        Long accountId,
+        String accountEmail
 ) {}

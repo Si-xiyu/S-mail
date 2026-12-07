@@ -292,7 +292,7 @@ class PluginApiTests(unittest.TestCase):
         self.assertEqual(body["toolCalls"][0]["source"], "BACKEND")
         self.assertEqual(body["pendingActions"], [])
 
-    def test_agent_chat_global_uses_mock_rag_when_backend_unavailable(self) -> None:
+    def test_agent_chat_global_reports_unavailable_retrieval_by_default(self) -> None:
         with patch("app.api.routes.tool_router.backend_tools.search_mails", return_value=ToolResult(ok=False, error="offline")):
             response = self.client.post(
                 "/plugin/v1/agent/chat",
@@ -307,10 +307,10 @@ class PluginApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(body["status"], "SUCCEEDED")
-        self.assertIn("mock retrieval", body["answer"])
+        self.assertEqual(body["status"], "FAILED")
+        self.assertIn("暂时无法检索真实邮件", body["answer"])
         self.assertEqual(body["toolCalls"][0]["tool"], "rag_tool")
-        self.assertEqual(body["toolCalls"][0]["source"], "MOCK")
+        self.assertEqual(body["toolCalls"][0]["source"], "UNAVAILABLE")
 
     def test_agent_chat_write_intent_returns_pending_action_contract(self) -> None:
         response = self.client.post(

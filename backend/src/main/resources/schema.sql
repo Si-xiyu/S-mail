@@ -1,5 +1,6 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS mail_provider_message;
 DROP TABLE IF EXISTS ai_analysis_task;
 DROP TABLE IF EXISTS mail_ai_result;
 DROP TABLE IF EXISTS mail_category_assignment;
@@ -10,6 +11,7 @@ DROP TABLE IF EXISTS mailbox_item;
 DROP TABLE IF EXISTS mail_recipient;
 DROP TABLE IF EXISTS mail_message;
 DROP TABLE IF EXISTS user_setting;
+DROP TABLE IF EXISTS mail_account;
 DROP TABLE IF EXISTS sys_user;
 
 CREATE TABLE sys_user (
@@ -20,6 +22,21 @@ CREATE TABLE sys_user (
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mail_account (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    provider VARCHAR(24) NOT NULL,
+    email VARCHAR(128) NOT NULL,
+    credential VARCHAR(4096),
+    revision BIGINT NOT NULL DEFAULT 0,
+    sync_cursor VARCHAR(512),
+    last_attempt_at TIMESTAMP NULL,
+    last_synced_at TIMESTAMP NULL,
+    sync_error VARCHAR(255),
+    UNIQUE (user_id, provider, email),
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 
 CREATE TABLE user_setting (
@@ -41,6 +58,7 @@ CREATE TABLE mail_message (
     message_no VARCHAR(64) NOT NULL UNIQUE,
     sender_id BIGINT NOT NULL,
     sender_email VARCHAR(128) NOT NULL,
+    reply_to VARCHAR(128),
     subject VARCHAR(255) NOT NULL,
     content_text TEXT,
     content_html TEXT,
@@ -66,6 +84,8 @@ CREATE TABLE mailbox_item (
     user_id BIGINT NOT NULL,
     mail_id BIGINT NOT NULL,
     folder VARCHAR(20) NOT NULL,
+    account_id BIGINT,
+    account_email VARCHAR(128),
     original_folder VARCHAR(20),
     read_flag BOOLEAN NOT NULL DEFAULT FALSE,
     star_flag BOOLEAN NOT NULL DEFAULT FALSE,
@@ -160,3 +180,18 @@ CREATE UNIQUE INDEX idx_assignment_unique ON mail_category_assignment(user_id, m
 CREATE INDEX idx_analysis_task_pending ON ai_analysis_task(status, created_at);
 CREATE INDEX idx_analysis_task_item ON ai_analysis_task(item_id, user_id, status);
 CREATE INDEX idx_analysis_task_mail_user ON ai_analysis_task(mail_id, user_id);
+
+CREATE INDEX idx_mailbox_account ON mailbox_item(user_id, account_id, folder, deleted_flag);
+
+CREATE TABLE IF NOT EXISTS mail_provider_message (
+    account_id BIGINT NOT NULL,
+    remote_key VARCHAR(191) NOT NULL,
+    mail_id BIGINT NOT NULL,
+    internet_message_id VARCHAR(512),
+    thread_key VARCHAR(255),
+    FOREIGN KEY (account_id) REFERENCES mail_account(id) ON DELETE CASCADE,
+    FOREIGN KEY (mail_id) REFERENCES mail_message(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, remote_key)
+);
+CREATE INDEX idx_provider_mail ON mail_provider_message(account_id, mail_id);
+CREATE INDEX idx_provider_thread ON mail_provider_message(account_id, thread_key);

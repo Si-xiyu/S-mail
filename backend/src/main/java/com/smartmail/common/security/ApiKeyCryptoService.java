@@ -36,6 +36,10 @@ public class ApiKeyCryptoService {
     }
 
     public String encrypt(String plaintext) {
+        return encryptExact(plaintext == null ? null : plaintext.trim());
+    }
+
+    public String encryptExact(String plaintext) {
         if (plaintext == null || plaintext.isBlank()) {
             return null;
         }
@@ -44,7 +48,7 @@ public class ApiKeyCryptoService {
             secureRandom.nextBytes(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, new GCMParameterSpec(TAG_BITS, iv));
-            byte[] encrypted = cipher.doFinal(plaintext.trim().getBytes(StandardCharsets.UTF_8));
+            byte[] encrypted = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
             byte[] combined = new byte[IV_LENGTH + encrypted.length];
             System.arraycopy(iv, 0, combined, 0, IV_LENGTH);
             System.arraycopy(encrypted, 0, combined, IV_LENGTH, encrypted.length);

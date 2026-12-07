@@ -15,6 +15,21 @@ CREATE TABLE IF NOT EXISTS sys_user (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS mail_account (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    provider VARCHAR(24) NOT NULL,
+    email VARCHAR(128) NOT NULL,
+    credential VARCHAR(4096),
+    revision BIGINT NOT NULL DEFAULT 0,
+    sync_cursor VARCHAR(512),
+    last_attempt_at TIMESTAMP NULL,
+    last_synced_at TIMESTAMP NULL,
+    sync_error VARCHAR(255),
+    UNIQUE (user_id, provider, email),
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS user_setting (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT NOT NULL UNIQUE,
@@ -35,6 +50,7 @@ CREATE TABLE IF NOT EXISTS mail_message (
     message_no VARCHAR(64) NOT NULL UNIQUE,
     sender_id BIGINT NOT NULL,
     sender_email VARCHAR(128) NOT NULL,
+    reply_to VARCHAR(128),
     subject VARCHAR(255) NOT NULL,
     content_text MEDIUMTEXT,
     content_html MEDIUMTEXT,
@@ -65,6 +81,8 @@ CREATE TABLE IF NOT EXISTS mailbox_item (
     user_id BIGINT NOT NULL,
     mail_id BIGINT NOT NULL,
     folder VARCHAR(20) NOT NULL,
+    account_id BIGINT,
+    account_email VARCHAR(128),
     original_folder VARCHAR(20) NULL,
     read_flag TINYINT(1) NOT NULL DEFAULT 0,
     star_flag TINYINT(1) NOT NULL DEFAULT 0,
@@ -72,6 +90,7 @@ CREATE TABLE IF NOT EXISTS mailbox_item (
     priority VARCHAR(20) NOT NULL DEFAULT 'NORMAL',
     received_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_mailbox_account (user_id, account_id, folder, deleted_flag),
     INDEX idx_mailbox_user_folder (user_id, folder, deleted_flag),
     INDEX idx_mailbox_user_received (user_id, received_at, deleted_flag),
     CONSTRAINT fk_mailbox_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE,
@@ -157,3 +176,16 @@ CREATE TABLE IF NOT EXISTS ai_analysis_task (
     INDEX idx_analysis_task_item (item_id, user_id, status),
     INDEX idx_analysis_task_mail_user (mail_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS mail_provider_message (
+    account_id BIGINT NOT NULL,
+    remote_key VARCHAR(191) COLLATE utf8mb4_bin NOT NULL,
+    mail_id BIGINT NOT NULL,
+    internet_message_id VARCHAR(512),
+    thread_key VARCHAR(255),
+    FOREIGN KEY (account_id) REFERENCES mail_account(id) ON DELETE CASCADE,
+    FOREIGN KEY (mail_id) REFERENCES mail_message(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, remote_key),
+    INDEX idx_provider_mail (account_id, mail_id),
+    INDEX idx_provider_thread (account_id, thread_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -13,6 +13,11 @@ public record SendMailRequest(
         @NotBlank String contentText,
         String contentHtml,
         List<Long> pendingAttachmentIds,
-        Long parentMailId
+        Long parentMailId,
+        Long accountId
 ) {
+    public SendMailRequest(List<String> to, List<String> cc, List<String> bcc, String subject,
+                           String contentText, String contentHtml, List<Long> pendingAttachmentIds, Long parentMailId) {
+        this(to, cc, bcc, subject, contentText, contentHtml, pendingAttachmentIds, parentMailId, null);
+    }
 }

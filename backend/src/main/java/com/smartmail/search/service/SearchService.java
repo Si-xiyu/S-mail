@@ -38,6 +38,12 @@ public class SearchService {
             LocalDate dateTo,
             long page,
             long pageSize) {
+        return search(keyword, folder, categoryId, starred, sender, read, dateFrom, dateTo, page, pageSize, null);
+    }
+
+    public PageResponse<SearchResultResponse> search(
+            String keyword, String folder, Long categoryId, Boolean starred, String sender,
+            Boolean read, LocalDate dateFrom, LocalDate dateTo, long page, long pageSize, Long accountId) {
         Long userId = UserContext.requireUserId();
         String trimmedKeyword = keyword == null ? "" : keyword.trim();
         String normalizedFolder = normalizeFolder(folder);
@@ -45,7 +51,7 @@ public class SearchService {
         long safeSize = Math.min(Math.max(pageSize, 1), 50);
         long offset = (safePage - 1) * safeSize;
 
-        boolean useLegacyQuery = sender == null && read == null && dateFrom == null && dateTo == null
+        boolean useLegacyQuery = accountId == null && sender == null && read == null && dateFrom == null && dateTo == null
                 && !trimmedKeyword.isEmpty();
 
         List<Map<String, Object>> rows;
@@ -62,9 +68,9 @@ public class SearchService {
             LocalDateTime fromDt = dateFrom == null ? null : dateFrom.atStartOfDay();
             LocalDateTime toDt = dateTo == null ? null : dateTo.plusDays(1).atStartOfDay();
             rows = mailboxItemMapper.searchAdvanced(
-                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt, safeSize, offset);
+                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt, accountId, safeSize, offset);
             total = mailboxItemMapper.countAdvanced(
-                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt);
+                    userId, likeKeyword, normalizedFolder, categoryId, starred, likeSender, read, fromDt, toDt, accountId);
         }
 
         List<SearchResultResponse> records = new ArrayList<>();
@@ -80,7 +86,9 @@ public class SearchService {
                     toBoolean(column(row, "STAR_FLAG")),
                     (String) column(row, "PRIORITY"),
                     toBoolean(column(row, "HAS_ATTACHMENT")),
-                    toLocalDateTime(column(row, "RECEIVED_AT"))
+                    toLocalDateTime(column(row, "RECEIVED_AT")),
+                    toLong(column(row, "ACCOUNT_ID")),
+                    (String) column(row, "ACCOUNT_EMAIL")
             ));
         }
         return new PageResponse<>(records, total, safePage, safeSize);

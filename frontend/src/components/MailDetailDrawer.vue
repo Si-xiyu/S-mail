@@ -67,6 +67,7 @@ const customLabels = computed(() =>
 )
 const isTrash = computed(() => detail.value?.folder === 'TRASH')
 const isSent = computed(() => detail.value?.folder === 'SENT')
+const isDraft = computed(() => detail.value?.folder === 'DRAFTS')
 const sanitizedHtml = computed(() =>
   detail.value?.contentHtml ? sanitizeHtml(detail.value.contentHtml) : ''
 )
@@ -99,7 +100,7 @@ const load = async () => {
     workspaceDetail.value = wsRes
     if (mailRes) {
       thread.value = await mailStore.getMailThread(mailRes.mailId, true)
-      if (!mailRes.read) {
+      if (!mailRes.read && mailRes.folder !== 'DRAFTS') {
         await mailStore.markMailRead(mailRes.itemId, true)
         mailRes.read = true
       }
@@ -116,9 +117,10 @@ watch(() => props.itemId, load, { immediate: true })
 const startReply = () => {
   if (!detail.value) return
   replyMode.value = 'reply'
-  replyTo.value = detail.value.senderEmail === mailStore.user?.email
+  const ownAddress = detail.value.accountEmail ?? mailStore.user?.email
+  replyTo.value = detail.value.replyTo || (detail.value.senderEmail === ownAddress
     ? detail.value.recipients[0] || ''
-    : detail.value.senderEmail
+    : detail.value.senderEmail)
   replyContent.value = ''
 }
 
@@ -218,7 +220,9 @@ const executeSendReply = async () => {
   sending.value = true
   try {
     const isReply = replyMode.value === 'reply'
-    await mailStore.sendMessage({
+    const fromAccountId = detail.value.accountId ?? workspaceDetail.value?.accountId
+    const result = await mailStore.sendMessage({
+      ...(fromAccountId != null ? { accountId: fromAccountId } : {}),
       to: replyTo.value.split(',').map(value => value.trim()).filter(Boolean),
       subject: isReply && !detail.value.subject.startsWith('Re:')
         ? `Re: ${detail.value.subject}`
@@ -233,7 +237,13 @@ const executeSendReply = async () => {
     replyContent.value = ''
     replyUndoBackup.value = null
     showReplyPolish.value = false
-    ElMessage.success(isReply ? '回复已发送' : '转发已发送')
+    if (result.delivery.failed.length) {
+      ElMessage.warning(`以下地址未能投递：${result.delivery.failed.join(', ')}`)
+    } else if (result.delivery.submitted?.length) {
+      ElMessage.success(isReply ? '回复已提交给发件服务商' : '转发已提交给发件服务商')
+    } else {
+      ElMessage.success(isReply ? '回复已发送' : '转发已发送')
+    }
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '发送失败')
   } finally {
@@ -436,7 +446,7 @@ const cancelAction = (action: AgentPendingAction) => {
               <option v-for="label in customLabels" :key="label.id" :value="label.id">{{ label.name }}</option>
             </select>
             <button v-if="isTrash" type="button" @click="restoreMail">恢复</button>
-            <button v-else-if="!isSent" type="button" @click="moveToJunk">移至 Junk</button>
+            <button v-else-if="!isSent && !isDraft" type="button" @click="moveToJunk">移至 Junk</button>
             <button type="button" class="danger-btn" @click="deleteMail">{{ isTrash ? '永久删除' : '删除' }}</button>
           </div>
         </header>
@@ -450,6 +460,9 @@ const cancelAction = (action: AgentPendingAction) => {
             <div>
               <strong>{{ detail.senderEmail }}</strong>
               <small>发送至 {{ detail.recipients.join(', ') }}</small>
+              <small v-if="detail.accountEmail || workspaceDetail?.accountEmail || mailStore.mailAccounts.length">
+                来源 {{ detail.accountEmail || workspaceDetail?.accountEmail || '站内邮箱' }}
+              </small>
             </div>
             <time>{{ new Date(detail.sentAt).toLocaleString() }}</time>
           </div>
@@ -548,7 +561,7 @@ const cancelAction = (action: AgentPendingAction) => {
           </section>
 
           <!-- 回复/转发/AI草稿按钮 -->
-          <div class="reply-actions">
+          <div v-if="!isDraft" class="reply-actions">
             <button type="button" @click="startReply">回复</button>
             <button type="button" class="secondary" @click="startForward">转发</button>
             <button
@@ -563,6 +576,9 @@ const cancelAction = (action: AgentPendingAction) => {
           </div>
 
           <section v-if="replyMode !== 'none'" class="reply-panel">
+            <small v-if="detail.accountEmail || workspaceDetail?.accountEmail">
+              发件账号 {{ detail.accountEmail || workspaceDetail?.accountEmail }}
+            </small>
             <input v-model="replyTo" placeholder="收件人，多个地址用逗号分隔" />
             <div v-if="mailStore.aiEnabled" class="reply-polish-bar">
               <button

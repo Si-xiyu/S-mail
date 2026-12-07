@@ -10,6 +10,7 @@ import com.smartmail.internal.dto.SetPriorityRequest;
 import com.smartmail.internal.service.InternalToolService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -58,10 +60,14 @@ public class InternalToolController {
             @RequestParam Long userId,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String folder,
+            @RequestParam(required = false) Long accountId,
+            @RequestParam(required = false) String sender,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
             @RequestParam(defaultValue = "10") long limit
     ) {
         verify(token);
-        return ApiResponse.ok(internalToolService.search(userId, keyword, folder, limit));
+        return ApiResponse.ok(internalToolService.search(userId, keyword, folder, limit, accountId, sender, dateFrom, dateTo));
     }
 
     @PostMapping("/mails/{mailId}/priority")

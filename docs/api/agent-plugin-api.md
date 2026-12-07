@@ -48,9 +48,9 @@
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /mails/{mailId}`、`GET /mail-items/{itemId}/context` | 携带 `userId` 读取该用户有权访问的邮件 |
-| `GET /mail-search` | 携带 `userId`，可选 `keyword`、`folder`、`limit`，返回命中的邮件条目列表 |
+| `GET /mail-search` | 携带 `userId`，可选 `keyword`、`folder`、`accountId`、`sender`、`dateFrom`、`dateTo`、`limit`，返回命中的邮件条目列表 |
 | `POST /mails/{mailId}/priority` | 更新该用户的邮件优先级 |
 | `POST /ai-results`、`POST /analysis-results` | 保存邮件的 AI 分析结果 |
 | `POST /mail-actions`、`POST /mail-actions/execute` | 通过后端执行允许的邮箱动作 |
 
-全局助手的检索工具优先调用后端搜索，工具结果用 `BACKEND` 或 `MOCK` 标明来源。规则回退与模拟检索是独立状态，联调时应检查对应字段。
+全局助手的真实邮件结果标为 `BACKEND`。后端搜索不可用时默认返回 `UNAVAILABLE`，仅显式开启开发模拟配置时返回 `MOCK`。规则回退与模拟检索是独立状态。
