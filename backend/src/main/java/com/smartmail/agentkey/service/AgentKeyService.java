@@ -127,11 +127,9 @@ public class AgentKeyService implements AgentKeyVerifier {
 
     @Transactional
     public void touch(Long keyId) {
-        AgentApiKey key = keyMapper.selectById(keyId);
-        if (key != null) {
-            key.setLastUsedAt(LocalDateTime.now());
-            keyMapper.updateById(key);
-        }
+        // Only the timestamp column is written so a concurrent revoke cannot be
+        // overwritten by a stale entity update.
+        keyMapper.touch(keyId, LocalDateTime.now());
     }
 
     public String prefixOf(String rawKey) {
@@ -139,6 +137,31 @@ public class AgentKeyService implements AgentKeyVerifier {
             return null;
         }
         return rawKey.substring(0, Math.min(PREFIX_LENGTH, rawKey.length()));
+    }
+
+    public AgentKeyResponse describe(AgentKeyContext context) {
+        return new AgentKeyResponse(
+                context.keyId(),
+                context.keyPrefix(),
+                context.name(),
+                new AgentMailboxView(
+                        context.mailbox().type(),
+                        context.mailbox().id(),
+                        context.mailboxAddress(),
+                        context.mailboxProvider()
+                ),
+                new AgentKeyPermissionsView(
+                        context.readAllowed(),
+                        context.sendPolicy().name(),
+                        context.canSendDirectly(),
+                        context.requiresApproval()
+                ),
+                context.status(),
+                context.createdAt(),
+                context.lastUsedAt(),
+                context.revokedAt(),
+                context.revokedReason()
+        );
     }
 
     private void revokeEntity(AgentApiKey key, String reason) {
@@ -216,7 +239,9 @@ public class AgentKeyService implements AgentKeyVerifier {
                 SendPolicy.parse(key.getSendPolicy()),
                 key.getStatus(),
                 key.getCreatedAt(),
-                key.getLastUsedAt()
+                key.getLastUsedAt(),
+                key.getRevokedAt(),
+                key.getRevokedReason()
         );
     }
 }

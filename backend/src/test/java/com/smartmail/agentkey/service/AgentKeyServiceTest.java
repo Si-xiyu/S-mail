@@ -153,6 +153,25 @@ class AgentKeyServiceTest {
     }
 
     @Test
+    void ownerRevokeAllRequiresMailboxOwnershipAndRevokesEveryActiveKey() {
+        when(keyMapper.revokeAll(eq("ACCOUNT"), eq(10L), any(LocalDateTime.class), anyString())).thenReturn(2);
+
+        int revoked = service.revokeAllForOwner(1L, MailboxRef.account(10L), "rotate all");
+
+        assertThat(revoked).isEqualTo(2);
+        verify(mailboxDirectory).findOwned(1L, MailboxRef.account(10L));
+    }
+
+    @Test
+    void ownerRevokeAllRejectsMailboxOwnedByAnotherUser() {
+        when(mailboxDirectory.findOwned(2L, MailboxRef.account(10L))).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.revokeAllForOwner(2L, MailboxRef.account(10L), "x"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+    }
+
+    @Test
     void internalRevokeAllRevokesEveryActiveKeyOfTheMailbox() {
         when(keyMapper.revokeAll(eq("ACCOUNT"), eq(10L), any(LocalDateTime.class), anyString())).thenReturn(3);
 

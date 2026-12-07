@@ -18,7 +18,9 @@ public record AgentKeyContext(
         SendPolicy sendPolicy,
         String status,
         LocalDateTime createdAt,
-        LocalDateTime lastUsedAt
+        LocalDateTime lastUsedAt,
+        LocalDateTime revokedAt,
+        String revokedReason
 ) {
 
     public boolean active() {

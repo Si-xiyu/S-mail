@@ -22,7 +22,7 @@ public record MailboxRef(String type, Long id) {
             throw new BusinessException(400, "邮箱 ID 无效");
         }
         type = type.trim().toUpperCase(Locale.ROOT);
-        if (!ACCOUNT.equals(type)) {
+        if (!ACCOUNT.equals(type) && !NATIVE.equals(type)) {
             throw new BusinessException(400, "暂不支持的邮箱类型: " + type);
         }
     }

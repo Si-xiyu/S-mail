@@ -65,11 +65,20 @@ public class AgentAccessAuditService {
 
     public void record(AgentKeyContext context, String action, String resource, boolean allowed, String reason,
                        HttpServletRequest request) {
+        record(context, context == null ? null : context.mailbox(), action, resource, allowed, reason, request);
+    }
+
+    /**
+     * Records the requested mailbox separately from the Key's own mailbox so a denied
+     * cross-mailbox attempt is visible under the resource the caller tried to read.
+     */
+    public void record(AgentKeyContext context, MailboxRef target, String action, String resource,
+                       boolean allowed, String reason, HttpServletRequest request) {
         record(
                 context == null ? null : context.keyId(),
                 context == null ? null : context.userId(),
-                context == null || context.mailbox() == null ? null : context.mailbox().type(),
-                context == null || context.mailbox() == null ? null : context.mailbox().id(),
+                target == null ? null : target.type(),
+                target == null ? null : target.id(),
                 context == null ? "anonymous" : principal(context),
                 action,
                 resource,

@@ -29,6 +29,13 @@ public interface AgentApiKeyMapper extends BaseMapper<AgentApiKey> {
 
     @Update("""
             UPDATE agent_api_key
+            SET last_used_at = #{lastUsedAt}
+            WHERE id = #{id} AND status = 'ACTIVE'
+            """)
+    int touch(@Param("id") Long id, @Param("lastUsedAt") LocalDateTime lastUsedAt);
+
+    @Update("""
+            UPDATE agent_api_key
             SET status = 'REVOKED',
                 revoked_at = #{revokedAt},
                 revoked_reason = #{reason}

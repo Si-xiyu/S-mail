@@ -10,6 +10,7 @@
 | [前端开发指南](FRONTEND_GUIDE.md) | 查工作台、邮箱选择、发送与详情组件 |
 | [前端 API](api/frontend-api.md) | 查当前 Spring Boot 业务接口 |
 | [Agent Plugin API](api/agent-plugin-api.md) | 查 Java 与 Python Agent 之间的内部接口 |
+| [Agent Key 与外部读取 API](api/agent-api.md) | 查邮箱级 Key、外部 Agent 读取、审批校验和按邮箱撤销入口 |
 | [Agent 开发说明](../agent/README.md) | 启动和验证 FastAPI 服务 |
 
 [阶段报告](report/)、[后端合并记录](../backend/log/)和 [Agent 合并记录](../agent/log/)记录当时的实现、测试和已知问题。新增验收证据时记录具体版本、环境和验证步骤。
