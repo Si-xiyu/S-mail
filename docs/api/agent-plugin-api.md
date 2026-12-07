@@ -1,10 +1,10 @@
-# SmartMail Agent Plugin API
+# SMail Agent Plugin API
 
-本文记录 Spring Boot 与 FastAPI Agent 的当前服务间接口。浏览器调用 Spring Boot 的 [业务接口](./frontend-api.md)。Agent 的实际字段定义见 [分析与健康检查](../../agent/app/schemas/agent.py)、[对话与动作](../../agent/app/schemas/plugin.py)和 [写作与简报](../../agent/app/schemas/writing.py)。
+本文记录 Spring Boot 与 FastAPI 内置 Agent 的当前服务间接口。外部 Agent 的产品入口位于 SMail Core，见 [CONTEXT.md](../../CONTEXT.md)。浏览器调用 Spring Boot 的 [业务接口](./frontend-api.md)。Agent 的实际字段定义见 [分析与健康检查](../../agent/app/schemas/agent.py)、[对话与动作](../../agent/app/schemas/plugin.py)和 [写作与简报](../../agent/app/schemas/writing.py)。
 
 ## 连接与认证
 
-开发时 Agent 默认监听本机 8000，业务后端默认使用 8080。后端请求受保护的 Agent 接口时发送 `X-Plugin-Token`，Agent 请求后端的 `/internal/v1/tools` 时发送 `X-Internal-Token`。两边对应的配置需要一致。Agent 插件返回 FastAPI 的 JSON，Spring Boot 内部接口返回 `code`、`message`、`data` 包装。
+开发时 Agent 默认监听本机 8000，业务后端默认使用 8080。后端请求受保护的 Agent 接口时发送 `X-Plugin-Token`，Agent 请求后端的 `/internal/v1/tools` 时发送 `X-Internal-Token`。两边对应的配置需要一致。Agent 插件返回 FastAPI 的 JSON，Spring Boot 内部接口返回 `code`、`message`、`data` 包装。现有兼容任务路由使用受控网络边界，部署时将 FastAPI 及后端内部工具保持在服务端网络。
 
 ## 后端调用 Agent
 
@@ -39,7 +39,7 @@
 }
 ```
 
-分析和对话的状态包括 `SUCCEEDED`、`PARTIAL`、`FAILED` 和 `DISABLED`。运行时需要同时查看状态和实际使用的模型或回退模式。对话范围为 `CURRENT_MAIL` 或 `GLOBAL`。当前邮件对话以 `context.mailItemId` 指定邮件条目。待执行动作由 Spring Boot 校验用户权限并提交，默认由用户确认，也可根据用户开启的自动执行设置处理白名单动作。Agent 返回 `DELEGATED` 表示可委派给后端，实际执行结果以 Spring Boot 响应为准。
+分析和对话的状态包括 `SUCCEEDED`、`PARTIAL`、`FAILED` 和 `DISABLED`。运行时需要同时查看状态和实际使用的模型或回退模式。对话范围为 `CURRENT_MAIL` 或 `GLOBAL`。当前邮件对话以 `context.mailItemId` 指定邮件条目。待执行动作由 Spring Boot 校验用户权限并提交，默认由用户确认，也可根据用户开启的自动执行设置处理白名单动作。Agent 返回 `DELEGATED` 表示可委派给后端，实际执行结果以 Spring Boot 响应为准。这里的确认属于现有内置 Agent 流程，外部 Agent 的逐封发信审批由 Core 按邮箱和 Key 执行。
 
 ## Agent 调用业务后端
 

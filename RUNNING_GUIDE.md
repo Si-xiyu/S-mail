@@ -1,6 +1,6 @@
-# SmartMail 运行与部署指南
+# SMail 运行与部署指南
 
-本地可用 H2 快速启动，也可用 MySQL 8 验证数据持久化。真实服务器部署是本轮交付目标，文末列出上线准备与核对项。
+本地可用 H2 快速启动，也可用 MySQL 8 验证数据持久化。本页的命令对应当前 Web、Spring Boot 和 FastAPI 实现。目标环境与产品验收以 [CONTEXT.md](CONTEXT.md) 为准。
 
 ## 本地运行
 
@@ -59,17 +59,17 @@ java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=m
 | `SMARTMAIL_AGENT_BASE_URL`、`SMARTMAIL_BACKEND_BASE_URL` | 分别配置于后端和 Agent，指向对方的服务端地址 |
 | `SMARTMAIL_DEMO_SEED` | 线上设为 `false`，使用独立数据库 |
 
-## V1 验收环境准备
+## 真实邮箱联调
 
 先准备一个可用于授权的 Gmail 测试账号和一个可开通 IMAP/SMTP 的 QQ 测试账号。Google Cloud 项目中启用 Gmail API，设置 OAuth 同意屏幕并加入测试用户，创建 Web OAuth 客户端。回调地址须与应用配置相同，本地联调可先登记回环地址。本地回调可登记为 `http://127.0.0.1:5173/api/v1/mail-accounts/gmail/callback`，并作为 `SMARTMAIL_GMAIL_CALLBACK` 配置到后端，同时设置 `SMARTMAIL_GMAIL_CLIENT_ID` 和 `SMARTMAIL_GMAIL_CLIENT_SECRET`。从与回调相同的地址打开工作台，以便浏览器保留授权会话。QQ 通过邮箱设置开通 IMAP/SMTP 并生成邮箱授权码。凭据只通过本机或服务器的受限配置提供。
 
-公网阶段准备团队控制的域名与 DNS 管理权限，并选定应用主机及邮件基础设施。应用主机承载 HTTPS 工作台、Spring Boot、Agent 和 MySQL。若自托管邮件服务，先向云商确认公网 IP、入站与出站 TCP 25 以及 PTR，按选定邮件服务配置 MX、SPF、DKIM、DMARC 和 TLS。若采用托管邮箱或出站 Relay，按其账号开通、认证和 DNS 要求配套配置。项目邮箱 Provider 使用 `SMARTMAIL_PROJECT_MAIL_DOMAIN`、`SMARTMAIL_PROJECT_IMAP_HOST`、`SMARTMAIL_PROJECT_IMAP_PORT`、`SMARTMAIL_PROJECT_SMTP_HOST`、`SMARTMAIL_PROJECT_SMTP_PORT`，由运维配置服务地址。先在真实邮件服务中开通测试邮箱，再在 SmartMail 连接。HTTPS 环境设置 `SMARTMAIL_SESSION_COOKIE_SECURE=true`。线上设置独立的 `SMARTMAIL_ENCRYPTION_SECRET`，并与数据库备份分别保管。验收在真实 Gmail、QQ 和项目邮箱之间执行，以收件方实际收到为准。
+公网阶段准备团队控制的域名与 DNS 管理权限，并选定应用主机及邮件基础设施。应用主机承载 HTTPS 工作台、Spring Boot、Agent 和 MySQL。若自托管邮件服务，先向云商确认公网 IP、入站与出站 TCP 25 以及 PTR，按选定邮件服务配置 MX、SPF、DKIM、DMARC 和 TLS。若采用托管邮箱或出站 Relay，按其账号开通、认证和 DNS 要求配套配置。项目邮箱 Provider 使用 `SMARTMAIL_PROJECT_MAIL_DOMAIN`、`SMARTMAIL_PROJECT_IMAP_HOST`、`SMARTMAIL_PROJECT_IMAP_PORT`、`SMARTMAIL_PROJECT_SMTP_HOST`、`SMARTMAIL_PROJECT_SMTP_PORT`，由运维配置服务地址。当前联调先在真实邮件服务中预开通测试邮箱，再在 SMail 连接。原生邮箱自助开通和永久删除需要按开发计划实现后再验收。通用 IMAP/SMTP 实现后，另用一套非 QQ 的服务器配置验证。HTTPS 环境设置 `SMARTMAIL_SESSION_COOKIE_SECURE=true`。线上设置独立的 `SMARTMAIL_ENCRYPTION_SECRET`，并与数据库备份分别保管。验收在真实 Gmail、QQ 和项目邮箱之间执行，以收件方实际收到为准。
 
 ## 真实服务器上线准备
 
 1. 确认服务器、网站域名、DNS 权限和部署凭据。配置 HTTPS 反向代理，发布 `frontend/dist/`，为 `/auth/login` 和 `/mail` 等前端路由回落到 `index.html`，将 `/api/v1/` 转发到 Spring Boot。上传请求大小应允许业务约定的附件上限。
 2. 从受限环境加载配置，替换开发环境的默认令牌和密钥。Agent、MySQL、Actuator、Swagger 和 `/internal/v1/tools/` 仅从受控网络访问。配置可接受的外部邮件服务器与模型服务出站范围、账号注册策略和登录限流，避免公开部署直接沿用开发默认值。
-3. 将 MySQL 数据和附件目录持久化，记录数据库版本、备份恢复方式及实际部署的 Git 提交。先从服务器侧检查后端、Agent、数据库和外部邮箱服务商的连通性，再从服务器外测试 HTTPS 和实际收发。详细场景见 [本轮验收标准](./docs/design/unified-inbox.md#验收标准)。
+3. 将 MySQL 数据和附件目录持久化，记录数据库版本、备份恢复方式及实际部署的 Git 提交。先从服务器侧检查后端、Agent、数据库和外部邮箱服务商的连通性，再从服务器外测试 HTTPS 和实际收发。详细场景见 [V1 验收](CONTEXT.md#v1-验收) 和[真实联调记录](docs/design/unified-inbox.md#真实联调记录)。
 
 ## 构建和测试
 

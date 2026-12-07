@@ -1,6 +1,6 @@
-# SmartMail Agent
+# SMail 内置 Agent
 
-Agent 是 SmartMail 的 FastAPI 内部服务，提供自动邮件分析、写作和润色、发送前检查、每日简报和邮件助手。业务后端负责权限和持久化，Agent 通过后端内部 API 获取授权的上下文。接口表见 [Agent Plugin API](../docs/api/agent-plugin-api.md)。
+这是 SMail 内置 Agent 的 FastAPI 服务，提供自动邮件分析、写作和润色、发送前检查、每日简报和邮件助手。业务后端负责权限和持久化，Agent 通过后端内部 API 获取授权的上下文。接口表见 [Agent Plugin API](../docs/api/agent-plugin-api.md)。外部 Agent 使用 Core 提供的统一入口，见 [CONTEXT.md](../CONTEXT.md)。
 
 ## 启动与验证
 

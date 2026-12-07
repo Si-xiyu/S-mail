@@ -1,10 +1,10 @@
-# SmartMail 前端 API
+# SMail 前端 API
 
-本文记录当前 Spring Boot 提供的接口。路径以 `/api/v1` 为统一前缀。前端的请求适配和类型定义见 [client.ts](../../frontend/src/api/client.ts) 与 [mail.ts](../../frontend/src/types/mail.ts)，后端运行时可在 `/swagger-ui.html` 查阅完整接口。外部邮件接口和本地试用边界见下文。
+本文记录当前 Spring Boot 提供的接口。路径以 `/api/v1` 为统一前缀。前端的请求适配和类型定义见 [client.ts](../../frontend/src/api/client.ts) 与 [mail.ts](../../frontend/src/types/mail.ts)，后端运行时可在 `/swagger-ui.html` 查阅完整接口。目标能力见 [CONTEXT.md](../../CONTEXT.md)。原生邮箱自助管理、外部 Agent Key 和按 Key 发信审批目前属于产品计划。
 
 ## 请求约定
 
-业务请求携带 `Authorization: Bearer <token>`。注册与登录返回 `token`、`userId`、`email`、`username`，前端把 token 存于浏览器 `localStorage` 的 `smartmail_token`。
+当前业务请求携带用户会话 `Authorization: Bearer <token>`。注册与登录返回 `token`、`userId`、`email`、`username`，前端把 token 存于浏览器 `localStorage` 的 `smartmail_token`。
 
 JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装，`code: 0` 表示请求成功。业务错误返回 HTTP 状态与业务 `code`。分页的 `data` 包含 `records`、`total`、`page`、`pageSize`，页码从 1 开始。附件下载成功时返回文件内容。日期时间查看各 DTO，邮件相关时间和轮询游标使用无时区偏移的本地日期时间。
 
@@ -20,9 +20,9 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `GET /users/me`、`PATCH /users/me` | 读取资料或更新 `username` |
 | `POST /users/me/password` | 更新账户密码 |
 | `GET /mailbox` | 基础文件夹列表，使用 `folder`、`page`、`pageSize` |
-| `GET /mailbox/search` | 按 `keyword`、`sender`、`folder`、`categoryId`、`read`、`starred`、`dateFrom`、`dateTo` 查询，返回分页结果 |
+| `GET /mailbox/search` | 按 `keyword`、`sender`、`folder`、`categoryId`、`read`、`starred`、`dateFrom`、`dateTo`、`accountId` 查询，返回分页结果 |
 | `GET /workspace/views` | Workspace 导航的视图、文件夹和分类计数 |
-| `GET /workspace/mail-items` | 按 `view`、`categoryId`、`keyword`、`page`、`pageSize` 读取工作台列表 |
+| `GET /workspace/mail-items` | 按 `view`、`categoryId`、`keyword`、`accountId`、`page`、`pageSize` 读取工作台列表 |
 | `GET /workspace/mail-items/{itemId}` | 返回带分析摘要的邮件详情 |
 | `GET /notifications/poll` | 可传上次返回的 `cursor` 为 `since`，查询新邮件统计及未读计数 |
 
@@ -34,7 +34,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 | 方法与路径 | 请求与用途 |
 | --- | --- |
-| `POST /mails`、`POST /mails/send` | `to`、`subject`、`contentText` 必填，可提交 `cc`、`bcc`、`contentHtml`、`pendingAttachmentIds`、`parentMailId` |
+| `POST /mails`、`POST /mails/send` | `to`、`subject`、`contentText` 必填，可提交 `cc`、`bcc`、`contentHtml`、`pendingAttachmentIds`、`parentMailId`、`accountId` |
 | `GET /mails/{mailId}`、`GET /mails/items/{itemId}` | 读取基础邮件详情 |
 | `GET /mails/{mailId}/thread`、`GET /mails/{mailId}/path` | 读取可见会话或回复路径 |
 | `POST /compose/attachments` | 上传 `multipart/form-data` 的 `file`，返回待绑定附件 ID |
@@ -63,6 +63,8 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 
 ## 邮箱账号与来源
 
+这里的邮箱账号指已连接的 Provider 账号。`PROJECT` 需要先在外部邮件设施开通，移除连接会保留本地导入的邮件条目。
+
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /mail-accounts` | 列出当前用户的邮箱账号、连接状态、上次同步及同步错误 |
@@ -70,7 +72,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `POST /mail-accounts/gmail/authorize` | 创建浏览器会话绑定的 OAuth 流程，返回跳转 URL |
 | `GET /mail-accounts/gmail/callback` | Google 回调，处理授权后进入邮箱工作台 |
 | `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号 |
-| `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据 |
+| `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据。Gmail 连接还会尝试远端撤销授权 |
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 
