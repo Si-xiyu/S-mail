@@ -47,7 +47,6 @@ const form = reactive({
 const isCustom = computed(() => preset.value === 'CUSTOM')
 const isProject = computed(() => preset.value === 'PROJECT')
 const isBusy = computed(() => props.busy || testing.value || connecting.value)
-const serverSummary = computed(() => `${form.imapHost}:${form.imapPort} / ${form.smtpHost}:${form.smtpPort}`)
 
 const applyPreset = (target: Preset, manual: boolean) => {
   preset.value = target

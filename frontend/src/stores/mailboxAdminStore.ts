@@ -54,6 +54,8 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
   let nativeRequestSeq = 0
   let approvalMutationSeq = 0
   const keyRequestSeq: Record<number, number> = {}
+  const keyMutationSeq: Record<number, number> = {}
+  const detailRequestSeq: Record<string, number> = {}
 
   const keysForAccount = (accountId: number): MailApiKey[] => apiKeysByAccount.value[accountId] || []
 
@@ -62,12 +64,15 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
   const loadApiKeys = async (accountId: number): Promise<MailApiKey[]> => {
     const version = sessionVersion
     const requestId = (keyRequestSeq[accountId] || 0) + 1
+    const mutation = keyMutationSeq[accountId] || 0
     keyRequestSeq[accountId] = requestId
     keysLoading.value = true
     keysError.value = null
     try {
       const keys = await apiClient.listMailboxApiKeys(accountId)
-      if (!currentSession(version) || keyRequestSeq[accountId] !== requestId) {
+      if (!currentSession(version)
+        || keyRequestSeq[accountId] !== requestId
+        || (keyMutationSeq[accountId] || 0) !== mutation) {
         return keysForAccount(accountId)
       }
       apiKeysByAccount.value = { ...apiKeysByAccount.value, [accountId]: keys }
@@ -89,25 +94,38 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     payload: IssueMailApiKeyPayload
   ): Promise<IssueMailApiKeyResponse> => {
     const version = sessionVersion
-    const requestId = (keyRequestSeq[accountId] || 0) + 1
-    keyRequestSeq[accountId] = requestId
-    const result = await apiClient.issueMailboxApiKey(accountId, payload)
-    if (!currentSession(version) || keyRequestSeq[accountId] !== requestId) return result
-    const current = apiKeysByAccount.value[accountId] || []
-    apiKeysByAccount.value = { ...apiKeysByAccount.value, [accountId]: [result.key, ...current] }
-    lastIssuedKey.value = result
-    return result
+    keyMutationSeq[accountId] = (keyMutationSeq[accountId] || 0) + 1
+    keyRequestSeq[accountId] = (keyRequestSeq[accountId] || 0) + 1
+    try {
+      const result = await apiClient.issueMailboxApiKey(accountId, payload)
+      if (!currentSession(version)) return result
+      if (result.key.accountId !== accountId) {
+        throw new Error('服务端返回的 Key 不属于当前邮箱，已拒绝展示')
+      }
+      // 响应完成后再次推进，使签发期间启动的列表请求失效；明文只受会话版本约束。
+      keyMutationSeq[accountId] = (keyMutationSeq[accountId] || 0) + 1
+      const current = apiKeysByAccount.value[accountId] || []
+      apiKeysByAccount.value = {
+        ...apiKeysByAccount.value,
+        [accountId]: [result.key, ...current.filter(key => key.id !== result.key.id)]
+      }
+      lastIssuedKey.value = result
+      return result
+    } finally {
+      keysLoading.value = false
+    }
   }
 
   const revokeApiKey = async (accountId: number, keyId: number): Promise<void> => {
     if (revokingKeyIds.value.includes(keyId)) return
     const version = sessionVersion
-    const requestId = (keyRequestSeq[accountId] || 0) + 1
-    keyRequestSeq[accountId] = requestId
+    keyMutationSeq[accountId] = (keyMutationSeq[accountId] || 0) + 1
+    keyRequestSeq[accountId] = (keyRequestSeq[accountId] || 0) + 1
     revokingKeyIds.value = [...revokingKeyIds.value, keyId]
     try {
       await apiClient.revokeMailboxApiKey(accountId, keyId)
-      if (!currentSession(version) || keyRequestSeq[accountId] !== requestId) return
+      if (!currentSession(version)) return
+      keyMutationSeq[accountId] = (keyMutationSeq[accountId] || 0) + 1
       const current = apiKeysByAccount.value[accountId] || []
       apiKeysByAccount.value = {
         ...apiKeysByAccount.value,
@@ -117,6 +135,7 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
       }
     } finally {
       revokingKeyIds.value = revokingKeyIds.value.filter(id => id !== keyId)
+      keysLoading.value = false
     }
   }
 
@@ -164,8 +183,15 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
   const loadApprovalDetail = async (approvalId: string, force: boolean = false): Promise<SendApproval> => {
     const version = sessionVersion
     if (!force && approvalDetails.value[approvalId]) return approvalDetails.value[approvalId]
+    const requestId = (detailRequestSeq[approvalId] || 0) + 1
+    const mutation = approvalMutationSeq
+    detailRequestSeq[approvalId] = requestId
     const detail = await apiClient.getSendApproval(approvalId)
-    if (!currentSession(version)) return detail
+    if (!currentSession(version)
+      || detailRequestSeq[approvalId] !== requestId
+      || mutation !== approvalMutationSeq) {
+      return detail
+    }
     approvalDetails.value = { ...approvalDetails.value, [approvalId]: detail }
     return detail
   }
@@ -174,7 +200,7 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     approvalDetails.value = { ...approvalDetails.value, [detail.id]: detail }
   }
 
-  const replaceApproval = (updated: SendApproval): void => {
+  const replaceApproval = (updated: SendApproval, adjustPending: boolean = true): void => {
     const index = approvals.value.findIndex(item => item.id === updated.id)
     const previous = index >= 0 ? approvals.value[index] : null
     const matchesFilter = approvalStatusFilter.value === 'ALL' || updated.status === approvalStatusFilter.value
@@ -185,10 +211,12 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
       approvals.value.splice(index, 1)
       approvalTotal.value = Math.max(0, approvalTotal.value - 1)
     }
-    if (previous?.status === 'PENDING' && updated.status !== 'PENDING') {
-      pendingApprovalCount.value = Math.max(0, pendingApprovalCount.value - 1)
-    } else if (previous?.status !== 'PENDING' && updated.status === 'PENDING') {
-      pendingApprovalCount.value += 1
+    if (adjustPending) {
+      if (previous?.status === 'PENDING' && updated.status !== 'PENDING') {
+        pendingApprovalCount.value = Math.max(0, pendingApprovalCount.value - 1)
+      } else if (previous?.status !== 'PENDING' && updated.status === 'PENDING') {
+        pendingApprovalCount.value += 1
+      }
     }
   }
 
@@ -200,12 +228,20 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
       throw new Error('该审批正在处理中')
     }
     const version = sessionVersion
+    const before = approvals.value.find(item => item.id === approvalId)
+      || approvalDetails.value[approvalId]
+    const wasPending = before?.status === 'PENDING'
     decidingApprovalIds.value = [...decidingApprovalIds.value, approvalId]
     approvalMutationSeq += 1
     try {
       const updated = await action()
       if (!currentSession(version)) return updated
-      replaceApproval(updated)
+      replaceApproval(updated, false)
+      if (wasPending && updated.status !== 'PENDING') {
+        pendingApprovalCount.value = Math.max(0, pendingApprovalCount.value - 1)
+      } else if (!wasPending && updated.status === 'PENDING') {
+        pendingApprovalCount.value += 1
+      }
       rememberApprovalDetail(updated)
       return updated
     } finally {
@@ -221,6 +257,9 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     payload: DecideSendApprovalPayload = {}
   ): Promise<SendApproval> =>
     decide(approvalId, () => apiClient.rejectSendApproval(approvalId, payload))
+
+  const retry = (approvalId: string): Promise<SendApproval> =>
+    decide(approvalId, () => apiClient.retrySendApproval(approvalId))
 
   const clearLastIssuedKey = (): void => {
     lastIssuedKey.value = null
@@ -255,11 +294,13 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     try {
       const mailbox = await apiClient.createNativeMailbox(payload)
       if (!currentSession(version)) return mailbox
+      nativeRequestSeq += 1
       nativeMailboxes.value = [mailbox, ...nativeMailboxes.value.filter(item => item.id !== mailbox.id)]
       lastDeleteResult.value = null
       return mailbox
     } finally {
       creatingNative.value = false
+      nativeLoading.value = false
     }
   }
 
@@ -268,12 +309,23 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     delete nextKeys[accountId]
     apiKeysByAccount.value = nextKeys
     keyRequestSeq[accountId] = (keyRequestSeq[accountId] || 0) + 1
+    keyMutationSeq[accountId] = (keyMutationSeq[accountId] || 0) + 1
+    approvalsRequestSeq += 1
+    approvalMutationSeq += 1
     const removed = approvals.value.filter(item => item.accountId === accountId)
     approvals.value = approvals.value.filter(item => item.accountId !== accountId)
     approvalTotal.value = Math.max(0, approvalTotal.value - removed.length)
-    for (const item of removed) delete approvalDetails.value[item.id]
+    const nextDetails = { ...approvalDetails.value }
+    for (const [id, detail] of Object.entries(nextDetails)) {
+      if (detail.accountId === accountId) {
+        delete nextDetails[id]
+        delete detailRequestSeq[id]
+      }
+    }
+    approvalDetails.value = nextDetails
     const pendingRemoved = removed.filter(item => item.status === 'PENDING').length
     pendingApprovalCount.value = Math.max(0, pendingApprovalCount.value - pendingRemoved)
+    if (approvalMailboxFilter.value === accountId) approvalMailboxFilter.value = undefined
   }
 
   const deleteNativeMailbox = async (
@@ -284,10 +336,12 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     nativeRequestSeq += 1
     const result = await apiClient.deleteNativeMailbox(mailboxId, confirmAddress)
     if (!currentSession(version)) return result
+    nativeRequestSeq += 1
     const deleted = nativeMailboxes.value.find(item => item.id === mailboxId)
     nativeMailboxes.value = nativeMailboxes.value.filter(item => item.id !== mailboxId)
     if (deleted) invalidateAccountState(deleted.accountId)
     lastDeleteResult.value = result
+    nativeLoading.value = false
     return result
   }
 
@@ -301,7 +355,9 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     nativeRequestSeq += 1
     for (const accountId of Object.keys(keyRequestSeq)) {
       keyRequestSeq[Number(accountId)] = (keyRequestSeq[Number(accountId)] || 0) + 1
+      keyMutationSeq[Number(accountId)] = (keyMutationSeq[Number(accountId)] || 0) + 1
     }
+    for (const id of Object.keys(detailRequestSeq)) detailRequestSeq[id] += 1
     apiKeysByAccount.value = {}
     approvals.value = []
     approvalDetails.value = {}
@@ -319,6 +375,9 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     nativeError.value = null
     lastDeleteResult.value = null
     creatingNative.value = false
+    keysLoading.value = false
+    approvalsLoading.value = false
+    nativeLoading.value = false
   }
 
   return {
@@ -357,6 +416,7 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     loadApprovalDetail,
     approve,
     reject,
+    retry,
     reset
   }
 })

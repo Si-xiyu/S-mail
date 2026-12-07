@@ -55,7 +55,8 @@ describe('NativeMailboxDialog', () => {
 
     expect(wrapper.text()).toContain('review@smail.local')
     expect(wrapper.text()).toContain('使用中')
-    expect(wrapper.text()).toContain('邮箱内部 ID：34')
+    expect(wrapper.text()).toContain('邮箱内部 ID：12')
+    expect(wrapper.text()).toContain('账号 ID：34')
 
     await buttonByText(wrapper, '发 Key').trigger('click')
     expect(wrapper.emitted('manageKeys')).toEqual([[34]])

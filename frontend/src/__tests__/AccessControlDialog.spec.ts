@@ -14,7 +14,12 @@ vi.mock('../api/client', () => ({
   listSendApprovals: vi.fn(),
   getSendApproval: vi.fn(),
   approveSendApproval: vi.fn(),
-  rejectSendApproval: vi.fn()
+  rejectSendApproval: vi.fn(),
+  retrySendApproval: vi.fn(),
+  downloadApprovalAttachment: vi.fn(),
+  listNativeMailboxes: vi.fn(),
+  createNativeMailbox: vi.fn(),
+  deleteNativeMailbox: vi.fn()
 }))
 
 const key = (overrides: Partial<MailApiKey> = {}): MailApiKey => ({
@@ -259,6 +264,121 @@ describe('AccessControlDialog', () => {
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('smk_late_secret')
+  })
+
+  it('keeps the one-time key visible even if a list request starts during issue', async () => {
+    let resolveIssue!: (value: Awaited<ReturnType<typeof apiClient.issueMailboxApiKey>>) => void
+    vi.mocked(apiClient.issueMailboxApiKey).mockReturnValue(new Promise(resolve => {
+      resolveIssue = resolve
+    }))
+    vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.find('input[placeholder="例如 review-agent"]').setValue('slow-agent')
+    await buttonByText(wrapper, '签发 Key').trigger('click')
+    await useMailboxAdminStore().loadApiKeys(1)
+
+    resolveIssue({
+      key: key({ id: 98, name: 'slow-agent' }),
+      plaintextKey: 'smk_slow_secret'
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('smk_slow_secret')
+  })
+
+  it('rejects a key response for a different mailbox', async () => {
+    vi.mocked(apiClient.issueMailboxApiKey).mockResolvedValue({
+      key: key({ id: 97, accountId: 2, name: 'wrong-mailbox' }),
+      plaintextKey: 'smk_wrong_secret'
+    })
+    const adminStore = useMailboxAdminStore()
+
+    await expect(adminStore.issueApiKey(1, {
+      name: 'wrong-mailbox',
+      readEnabled: true,
+      sendPolicy: 'APPROVAL_REQUIRED'
+    })).rejects.toThrow('不属于当前邮箱')
+    expect(adminStore.lastIssuedKey).toBeNull()
+  })
+
+  it('offers retry for a failed approval', async () => {
+    vi.mocked(apiClient.listSendApprovals).mockResolvedValue(approvalPage([approval({ status: 'FAILED' })]))
+    vi.mocked(apiClient.retrySendApproval).mockResolvedValue(approvalDetail({ status: 'SUBMITTING' }))
+
+    const wrapper = mountDialog({ initialTab: 'approvals' })
+    await flushPromises()
+    await buttonByText(wrapper, '确认重新提交').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.retrySendApproval).toHaveBeenCalledWith('req-5')
+    expect(wrapper.text()).toContain('正在提交')
+  })
+
+  it('downloads an approval attachment from the detail view', async () => {
+    vi.mocked(apiClient.downloadApprovalAttachment).mockResolvedValue(undefined)
+
+    const wrapper = mountDialog({ initialTab: 'approvals' })
+    await flushPromises()
+    await buttonByText(wrapper, '查看详情').trigger('click')
+    await flushPromises()
+    await wrapper.find('.attachment-link').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.downloadApprovalAttachment).toHaveBeenCalledWith('req-5', 3, 'report.pdf')
+  })
+
+  it('discards a stale native list after a create finishes', async () => {
+    let resolveList!: (value: Awaited<ReturnType<typeof apiClient.listNativeMailboxes>>) => void
+    vi.mocked(apiClient.listNativeMailboxes).mockReturnValue(new Promise(resolve => {
+      resolveList = resolve
+    }))
+    vi.mocked(apiClient.createNativeMailbox).mockResolvedValue({
+      id: 12,
+      accountId: 12,
+      address: 'review@smail.local',
+      status: 'ACTIVE',
+      createdAt: '2026-12-07T08:00:00'
+    })
+
+    const adminStore = useMailboxAdminStore()
+    const stale = adminStore.loadNativeMailboxes()
+    await adminStore.createNativeMailbox({ localPart: 'review' })
+    resolveList([])
+    await stale
+
+    expect(adminStore.nativeMailboxes.map(item => item.id)).toEqual([12])
+  })
+
+  it('discards stale approvals after deleting the native mailbox', async () => {
+    let resolveApprovals!: (value: Awaited<ReturnType<typeof apiClient.listSendApprovals>>) => void
+    vi.mocked(apiClient.listSendApprovals).mockReturnValue(new Promise(resolve => {
+      resolveApprovals = resolve
+    }))
+    vi.mocked(apiClient.deleteNativeMailbox).mockResolvedValue({
+      id: 12,
+      address: 'review@smail.local',
+      status: 'DELETED',
+      alreadyDeleted: false,
+      deletedAt: '2026-12-07T09:00:00'
+    })
+
+    const adminStore = useMailboxAdminStore()
+    adminStore.nativeMailboxes = [{
+      id: 12,
+      accountId: 12,
+      address: 'review@smail.local',
+      status: 'ACTIVE',
+      createdAt: '2026-12-07T08:00:00'
+    }]
+    const stale = adminStore.loadApprovals('PENDING')
+    await adminStore.deleteNativeMailbox(12, 'review@smail.local')
+    resolveApprovals(approvalPage())
+    await stale
+
+    expect(adminStore.approvals).toEqual([])
+    expect(adminStore.pendingApprovalCount).toBe(0)
   })
 
   it('does not fall back to another mailbox when the requested target is missing', async () => {

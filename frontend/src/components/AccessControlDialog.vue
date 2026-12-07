@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { computed, ref, watch } from 'vue'
+import * as apiClient from '../api/client'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 import type {
@@ -33,6 +34,7 @@ const revokingKeyId = ref<number | null>(null)
 const expandedApprovalId = ref<string | null>(null)
 const rejectReasons = ref<Record<string, string>>({})
 const rejectingApprovalId = ref<string | null>(null)
+const retryingApprovalId = ref<string | null>(null)
 const detailLoadingId = ref<string | null>(null)
 const approvalMailboxSelection = ref<number>(0)
 
@@ -78,7 +80,8 @@ const providerLabel = (provider: string) => ({
   GMAIL: 'Gmail',
   QQ: 'QQ 邮箱',
   PROJECT: '项目邮箱',
-  IMAP_SMTP: 'IMAP / SMTP'
+  CUSTOM: 'IMAP / SMTP',
+  NATIVE: '原生邮箱'
 } as Record<string, string>)[provider] || provider
 
 const formatTime = (value?: string | null) =>
@@ -268,6 +271,29 @@ const rejectApproval = async (approval: SendApproval) => {
     ElMessage.error(error instanceof Error ? error.message : '拒绝发信失败')
   } finally {
     rejectingApprovalId.value = null
+  }
+}
+
+const retryApproval = async (approval: SendApproval) => {
+  retryingApprovalId.value = approval.id
+  try {
+    const updated = await adminStore.retry(approval.id)
+    if (updated.status === 'SUBMITTED') ElMessage.success('已重新提交并发送')
+    else if (updated.status === 'FAILED' || updated.status === 'UNKNOWN') {
+      ElMessage.warning('重新提交未成功，请查看执行结果')
+    } else ElMessage.success('已重新提交，等待服务端处理')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '重新提交审批失败')
+  } finally {
+    retryingApprovalId.value = null
+  }
+}
+
+const downloadAttachment = async (approval: SendApproval, attachment: { id: number; fileName: string }) => {
+  try {
+    await apiClient.downloadApprovalAttachment(approval.id, attachment.id, attachment.fileName)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '附件下载失败')
   }
 }
 
@@ -485,9 +511,13 @@ const changeApprovalMailbox = () => {
                 <pre class="mail-body">{{ approvalBody(approval) || '（正文为空）' }}</pre>
                 <div v-if="approvalAttachments(approval).length" class="attachment-list">
                   <span>附件 {{ approvalAttachments(approval).length }} 个：</span>
-                  <code v-for="attachment in approvalAttachments(approval)" :key="attachment.id">
-                    {{ attachment.fileName }}（{{ Math.max(1, Math.round(attachment.fileSize / 1024)) }} KB）
-                  </code>
+                  <button
+                    v-for="attachment in approvalAttachments(approval)"
+                    :key="attachment.id"
+                    type="button"
+                    class="attachment-link"
+                    @click="downloadAttachment(approval, attachment)"
+                  >{{ attachment.fileName }}（{{ Math.max(1, Math.round(attachment.fileSize / 1024)) }} KB）</button>
                 </div>
                 <p v-if="approval.executionStatus" class="execution-line">
                   执行状态：{{ approval.executionStatus }}
@@ -498,6 +528,15 @@ const changeApprovalMailbox = () => {
             <p v-if="approvalRejectReason(approval)" class="rejection-line">拒绝原因：{{ approvalRejectReason(approval) }}</p>
             <p v-if="approvalCancelReason(approval)" class="rejection-line">取消原因：{{ approvalCancelReason(approval) }}</p>
 
+            <div v-if="approval.status === 'FAILED' || approval.status === 'UNKNOWN'" class="approval-actions">
+              <button
+                type="button"
+                class="primary-btn"
+                :disabled="retryingApprovalId === approval.id"
+                @click="retryApproval(approval)"
+              >{{ retryingApprovalId === approval.id ? '重新提交中…' : '确认重新提交' }}</button>
+              <span class="hint">重新提交只对确认未发送或结果未知的请求开放。</span>
+            </div>
             <div v-if="approval.status === 'PENDING'" class="approval-actions">
               <button
                 type="button"
@@ -666,7 +705,9 @@ const changeApprovalMailbox = () => {
   font-size: 12px;
 }
 .attachment-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.attachment-list code { background: #f1f5f9; border-radius: 4px; padding: 2px 6px; font-size: 11px; }
+.attachment-link { border: 1px solid #cbd5e1; background: #f1f5f9; border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; color: #334155; }
+.status-chip.status-submitted { background: #ecfdf5; color: #047857; }
+.status-chip.status-submitting { background: #eef2ff; color: #4338ca; }
 .execution-line { color: #475569; }
 .rejection-line { color: #b91c1c; }
 .approval-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }

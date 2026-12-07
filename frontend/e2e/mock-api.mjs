@@ -178,7 +178,7 @@ const server = http.createServer((req, res) => {
       }
       const account = {
         id: nextAccountId++,
-        provider: body.provider || 'IMAP_SMTP',
+        provider: body.provider || 'CUSTOM',
         email: body.email,
         displayName: body.displayName || null,
         connected: true,
@@ -232,10 +232,19 @@ const server = http.createServer((req, res) => {
     }
     if (req.method === 'GET' && requestPath === '/api/v1/agent/approvals') {
       const status = url.searchParams.get('status')
-      const list = !status
-        ? approvals
-        : approvals.filter(item => item.status === status)
-      return send(200, ok({ records: list, total: list.length, page: 1, pageSize: 20 }))
+      const mailboxId = url.searchParams.get('mailboxId')
+      const page = Number(url.searchParams.get('page') || 1)
+      const pageSize = Number(url.searchParams.get('pageSize') || 20)
+      const filtered = approvals.filter(item =>
+        (!status || item.status === status)
+        && (!mailboxId || item.mailboxId === Number(mailboxId)))
+      const start = (page - 1) * pageSize
+      return send(200, ok({
+        records: filtered.slice(start, start + pageSize),
+        total: filtered.length,
+        page,
+        pageSize
+      }))
     }
     const approvalDetailMatch = requestPath.match(/^\/api\/v1\/agent\/approvals\/(req-[^/]+)$/)
     if (req.method === 'GET' && approvalDetailMatch) {
@@ -252,6 +261,20 @@ const server = http.createServer((req, res) => {
         target.detail.result = { status: 'SUBMITTED', mailId: 900, messageNo: 'mock-900', submitted: ['alice@example.com'], error: null }
       }
       return send(200, ok({ ...target, ...target.detail }))
+    }
+    const retryMatch = requestPath.match(/^\/api\/v1\/agent\/approvals\/(req-[^/]+)\/retry$/)
+    if (req.method === 'POST' && retryMatch) {
+      const target = approvals.find(item => item.requestId === retryMatch[1])
+      if (target) {
+        target.status = 'SUBMITTING'
+        target.detail.submittingAt = new Date().toISOString()
+      }
+      return send(200, ok({ ...target, ...target.detail }))
+    }
+    const attachmentMatch = requestPath.match(/^\/api\/v1\/agent\/approvals\/(req-[^/]+)\/attachments\/(\d+)$/)
+    if (req.method === 'GET' && attachmentMatch) {
+      res.writeHead(200, { 'Content-Type': 'application/pdf' })
+      return res.end(Buffer.from('%PDF-1.4 mock'))
     }
     const rejectMatch = requestPath.match(/^\/api\/v1\/agent\/approvals\/(req-[^/]+)\/reject$/)
     if (req.method === 'POST' && rejectMatch) {

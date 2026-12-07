@@ -160,6 +160,19 @@ describe('MailAccountsDialog', () => {
     }))
   })
 
+  it('keeps native mailbox rows read-only in the external account dialog', async () => {
+    vi.mocked(apiClient.listMailAccounts).mockResolvedValue([
+      account({ id: 34, provider: 'NATIVE', email: 'review@smail.local' })
+    ])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const row = wrapper.findAll('.account-row').find(item => item.text().includes('review@smail.local'))!
+    expect(row.text()).toContain('请在「原生邮箱」中管理')
+    expect(row.findAll('button')).toHaveLength(0)
+  })
+
   it('restores the legacy PROJECT reconnect payload without sending IMAP fields', async () => {
     vi.mocked(apiClient.listMailAccounts).mockResolvedValue([
       account({ id: 3, provider: 'PROJECT', email: 'project@smail.local' })

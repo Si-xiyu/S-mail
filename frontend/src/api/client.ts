@@ -376,6 +376,31 @@ export async function rejectSendApproval(
   return mapApprovalDetail(data.data)
 }
 
+export async function retrySendApproval(approvalId: string): Promise<SendApproval> {
+  const { data } = await http.post<ApiResponse<AgentApprovalDetailDto>>(
+    `/agent/approvals/${encodeURIComponent(approvalId)}/retry`, { confirmResubmit: true }
+  )
+  if (data.code !== 0) throw new ApiError(data.message || '重新提交审批失败')
+  return mapApprovalDetail(data.data)
+}
+
+export async function downloadApprovalAttachment(
+  approvalId: string,
+  attachmentId: number,
+  fileName: string
+): Promise<void> {
+  const response = await http.get<Blob>(
+    `/agent/approvals/${encodeURIComponent(approvalId)}/attachments/${attachmentId}`,
+    { responseType: 'blob' }
+  )
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 // ============ 原生邮箱 ============
 export async function listNativeMailboxes(): Promise<NativeMailbox[]> {
   const { data } = await http.get<ApiResponse<NativeMailbox[]>>('/native-mailboxes')

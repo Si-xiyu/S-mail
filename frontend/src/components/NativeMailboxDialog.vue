@@ -25,7 +25,6 @@ const deleteBusyId = ref<number | string | null>(null)
 const RESERVED = new Set(['postmaster', 'abuse', 'admin', 'root', 'mailer-daemon', 'no-reply', 'noreply'])
 
 const nativeMailboxes = computed(() => adminStore.nativeMailboxes)
-const activeMailboxes = computed(() => nativeMailboxes.value.filter(mailbox => mailbox.status === 'ACTIVE'))
 const deletingMailbox = computed(() =>
   nativeMailboxes.value.find(mailbox => mailbox.id === deletingId.value) || null)
 
@@ -55,6 +54,10 @@ const load = async () => {
 
 watch(() => props.modelValue, open => {
   if (!open) return
+  prefix.value = ''
+  displayName.value = ''
+  deleteConfirm.value = ''
+  deleteError.value = ''
   createError.value = ''
   deletingId.value = null
   adminStore.clearDeleteResult()
@@ -110,7 +113,7 @@ const confirmDelete = async (mailbox: NativeMailbox) => {
   deleteBusyId.value = mailbox.id
   deleteError.value = ''
   try {
-    const result = await adminStore.deleteNativeMailbox(mailbox.id, deleteConfirm.value.trim())
+    const result = await adminStore.deleteNativeMailbox(mailbox.id, mailbox.address)
     deletingId.value = null
     deleteConfirm.value = ''
     emit('accountsChanged')
@@ -188,7 +191,7 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
 
     <section class="list-section">
       <div class="list-head">
-        <h3>我的原生邮箱（{{ activeMailboxes.length }}）</h3>
+        <h3>我的原生邮箱（{{ nativeMailboxes.length }}）</h3>
         <button type="button" class="link-btn" :disabled="adminStore.nativeLoading" @click="load">
           {{ adminStore.nativeLoading ? '读取中…' : '刷新' }}
         </button>
@@ -224,7 +227,8 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
           </div>
           <div class="mailbox-meta">
             <span v-if="mailbox.displayName">显示名称：{{ mailbox.displayName }}</span>
-            <span>邮箱内部 ID：{{ mailbox.accountId }}</span>
+            <span>邮箱内部 ID：{{ mailbox.id }}</span>
+            <span v-if="mailbox.accountId !== mailbox.id">账号 ID：{{ mailbox.accountId }}</span>
             <span>创建时间：{{ formatTime(mailbox.createdAt) }}</span>
           </div>
 

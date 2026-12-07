@@ -71,6 +71,8 @@ const onConnected = async (accountId: number) => {
 }
 
 const syncById = async (accountId: number) => {
+  const account = mailStore.mailAccounts.find(item => item.id === accountId)
+  if (account?.provider === 'NATIVE') return
   if (syncingId.value !== null) return
   syncingId.value = accountId
   syncFeedback.value = { ...syncFeedback.value, [accountId]: '' }
@@ -100,6 +102,7 @@ const syncById = async (accountId: number) => {
 const sync = (account: MailAccount) => syncById(account.id)
 
 const disconnect = async (account: MailAccount) => {
+  if (account.provider === 'NATIVE') return
   try {
     await ElMessageBox.confirm(`断开 ${account.email}？已导入的邮件仍可查看。`, '断开邮箱', {
       confirmButtonText: '断开',
@@ -123,6 +126,7 @@ const disconnect = async (account: MailAccount) => {
 }
 
 const selectReconnectAccount = (account: MailAccount) => {
+  if (account.provider === 'NATIVE') return
   if (account.provider === 'GMAIL') {
     void connectGmail()
   } else {
@@ -164,7 +168,8 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
             <span v-if="syncFeedback[account.id]" class="sync-feedback" role="status">{{ syncFeedback[account.id] }}</span>
           </div>
           <div class="account-actions">
-            <template v-if="account.connected">
+            <span v-if="account.provider === 'NATIVE'" class="native-manage-hint">请在「原生邮箱」中管理</span>
+            <template v-else-if="account.connected">
               <el-button size="small" :disabled="busy || formBusy || syncingId !== null" @click="sync(account)">
                 {{ syncingId === account.id ? '同步中…' : '同步' }}
               </el-button>
@@ -176,7 +181,12 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
               >重新连接</el-button>
               <el-button size="small" :disabled="busy || formBusy || syncingId !== null" @click="disconnect(account)">断开</el-button>
             </template>
-            <el-button v-else size="small" :disabled="busy || formBusy" @click="selectReconnectAccount(account)">重新连接</el-button>
+            <el-button
+              v-else
+              size="small"
+              :disabled="busy || formBusy"
+              @click="selectReconnectAccount(account)"
+            >重新连接</el-button>
           </div>
         </li>
       </ul>
@@ -216,6 +226,7 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
 .account-description span { font-size: 12px; color: #475569; }
 .account-description .account-error { color: #b91c1c; }
 .account-description .sync-feedback { color: #047857; }
+.native-manage-hint { color: #64748b; font-size: 12px; }
 .native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: #eef2ff; color: #4338ca; font-size: 11px; font-style: normal; }
 .account-actions { flex-shrink: 0; display: flex; gap: 6px; }
 .empty-accounts { color: #64748b; font-size: 13px; }

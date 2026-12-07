@@ -118,6 +118,8 @@ IMAP/SMTP 连接与测试共用同一组字段。`preset=QQ` 时服务端使用 
 
 邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
 
+账号列表会包含 `provider=NATIVE` 的原生邮箱行。工作台的外部邮箱弹窗对这些行只展示状态并引导到「原生邮箱」页面，不提供同步、断开或重新连接，避免绕过完整地址确认和原生删除编排。
+
 ## 邮箱级 API Key
 
 每把 Key 绑定一个邮箱内部 ID，读取权限和发信规则独立。同一邮箱可以签发多把 Key，撤销其中一把不影响其他 Key。外部邮箱与原生邮箱都使用 `mail_account.id`；当前工作台统一以 `mailboxType=ACCOUNT` 访问。

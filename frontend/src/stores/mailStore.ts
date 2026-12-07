@@ -82,6 +82,7 @@ export const useMailStore = defineStore('mail', () => {
   const localDraftCount = ref(0)
   let listRequestSeq = 0
   let accountsRequestSeq = 0
+  let sessionVersion = 0
 
   // ============ 计算属性 ============
   const aiEnabled = computed(() => userSettings.value.aiEnabled)
@@ -165,6 +166,7 @@ export const useMailStore = defineStore('mail', () => {
 
   // ============ 认证 ============
   const login = async (email: string, password: string): Promise<void> => {
+    sessionVersion += 1
     isLoading.value = true
     error.value = null
     try {
@@ -191,6 +193,7 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   const register = async (email: string, username: string, password: string): Promise<void> => {
+    sessionVersion += 1
     isLoading.value = true
     error.value = null
     try {
@@ -217,6 +220,7 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   const logout = (callServer: boolean = false): void => {
+    sessionVersion += 1
     listRequestSeq += 1
     accountsRequestSeq += 1
     if (callServer && localStorage.getItem('smartmail_token')) {
@@ -242,6 +246,24 @@ export const useMailStore = defineStore('mail', () => {
     localDraftCount.value = 0
     searchQuery.value = ''
     advancedFilters.value = {}
+    total.value = 0
+    page.value = 1
+    unreadCount.value = 0
+    agentHealth.value = null
+    userSettings.value = {
+      aiEnabled: true,
+      agentAutoWriteEnabled: false,
+      preSendCheckEnabled: true
+    }
+    labels.value = labels.value
+      .filter(label => STANDARD_FOLDER_IDS.includes(label.id))
+      .map(label => ({ ...label, count: 0 }))
+    workspaceViews.value = [
+      { key: 'today', label: '今日邮件', count: 0 },
+      { key: 'important', label: '重要优先', count: 0 },
+      { key: 'unread', label: '未读待办', count: 0 },
+      { key: 'junk', label: 'AI 垃圾过滤', count: 0 }
+    ]
     error.value = null
   }
 
@@ -484,17 +506,21 @@ export const useMailStore = defineStore('mail', () => {
       const cached = mailDetailCache.value.get(itemId)
       if (cached) return cached
     }
+    const version = sessionVersion
     isLoading.value = true
     error.value = null
     try {
       const detail = await apiClient.getMailDetailByItem(itemId)
+      if (version !== sessionVersion) return null
       mailDetailCache.value.set(itemId, detail)
       return detail
     } catch (err) {
-      error.value = err instanceof Error ? err.message : '获取邮件详情失败'
+      if (version === sessionVersion) {
+        error.value = err instanceof Error ? err.message : '获取邮件详情失败'
+      }
       return null
     } finally {
-      isLoading.value = false
+      if (version === sessionVersion) isLoading.value = false
     }
   }
 
@@ -503,8 +529,10 @@ export const useMailStore = defineStore('mail', () => {
       const cached = workspaceDetailCache.value.get(itemId)
       if (cached) return cached
     }
+    const version = sessionVersion
     try {
       const detail = await apiClient.getWorkspaceMailItemDetail(itemId)
+      if (version !== sessionVersion) return null
       workspaceDetailCache.value.set(itemId, detail)
       return detail
     } catch {
@@ -528,6 +556,7 @@ export const useMailStore = defineStore('mail', () => {
   const getMailThread = async (mailId: number, force: boolean = false): Promise<ThreadMessage[]> => {
     const cached = mailThreadCache.value.get(mailId)
     if (cached && !force) return cached
+    const version = sessionVersion
     try {
       let thread: ThreadMessage[] = []
       try {
@@ -545,6 +574,7 @@ export const useMailStore = defineStore('mail', () => {
         }]
       }
       thread.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
+      if (version !== sessionVersion) return []
       mailThreadCache.value.set(mailId, thread)
       return thread
     } catch {
@@ -555,9 +585,11 @@ export const useMailStore = defineStore('mail', () => {
   const getMailPath = async (mailId: number, force: boolean = false): Promise<ThreadMessage[]> => {
     const cached = mailThreadCache.value.get(mailId)
     if (cached && !force) return cached
+    const version = sessionVersion
     try {
       const path = await apiClient.getMailPath(mailId)
       path.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
+      if (version !== sessionVersion) return []
       mailThreadCache.value.set(mailId, path)
       return path
     } catch {

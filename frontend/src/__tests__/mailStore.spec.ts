@@ -206,6 +206,49 @@ describe('useMailStore', () => {
     expect(store.isLoading).toBe(false)
   })
 
+  it('clears user-scoped state and discards late detail responses on logout', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key)
+    })
+    const store = useMailStore()
+    store.userSettings.aiEnabled = false
+    store.unreadCount = 5
+    store.labels.push({ id: '99', name: 'Private', count: 3, color: '#000' })
+    const detail = {
+      itemId: 21,
+      mailId: 101,
+      messageNo: 'm',
+      senderEmail: 'a@b.c',
+      subject: 'Late',
+      contentText: 'secret',
+      contentHtml: null,
+      folder: 'INBOX',
+      read: true,
+      starred: false,
+      priority: 'NORMAL',
+      sentAt: '2026-12-07T08:00:00',
+      recipients: [],
+      attachments: [],
+      aiResults: []
+    }
+    let resolveDetail!: (value: typeof detail) => void
+    vi.mocked(apiClient.getMailDetailByItem).mockReturnValue(new Promise(resolve => { resolveDetail = resolve }))
+    const pending = store.getMailDetailByItem(21, true)
+
+    store.logout(false)
+    resolveDetail(detail)
+    await pending
+
+    expect(store.userSettings.aiEnabled).toBe(true)
+    expect(store.unreadCount).toBe(0)
+    expect(store.labels.some(label => label.id === '99')).toBe(false)
+    expect(store.mailDetailCache.size).toBe(0)
+    vi.unstubAllGlobals()
+  })
+
   it('batchMarkRead forwards selected itemIds and clears selection', async () => {
     const store = useMailStore()
     store.toggleSelectItem(11)
