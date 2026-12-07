@@ -4,22 +4,27 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
  * SMail Core 对 SMail Server 内部 HTTP 契约的唯一客户端。
  *
  * <p>只访问 {@code /internal/v1/native/**}，带 {@code X-SMail-Server-Token}。所有错误转换为
- * {@link NativeServerException}，由生命周期服务决定重试还是失败关闭。
+ * {@link NativeServerException}，由生命周期服务决定重试还是失败关闭。客户端显式校验契约要求的
+ * 201/202/200 状态和响应体，避免反向代理返回 200 时被静默接受。
  */
 @Component
 public class NativeServerClient {
@@ -50,117 +55,132 @@ public class NativeServerClient {
 
     public Mailbox createMailbox(String localPart, String displayName) {
         requireConfigured();
-        return execute(() -> http.post().uri("/internal/v1/native/mailboxes")
+        var entity = execute(() -> http.post().uri("/internal/v1/native/mailboxes")
                 .header(TOKEN_HEADER, properties.getToken())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new CreateMailboxRequest(localPart, displayName))
-                .retrieve().body(Mailbox.class));
+                .retrieve().toEntity(Mailbox.class));
+        return require(entity, 201, "创建邮箱");
     }
 
     /** 按地址查询活动邮箱；不存在返回 null。 */
     public Mailbox findMailboxByAddress(String address) {
         requireConfigured();
         try {
-            return execute(() -> http.get()
+            var entity = execute(() -> http.get()
                     .uri(builder -> builder.path("/internal/v1/native/mailboxes")
                             .queryParam("address", address).build())
                     .header(TOKEN_HEADER, properties.getToken())
-                    .retrieve().body(Mailbox.class));
+                    .retrieve().toEntity(Mailbox.class));
+            return require(entity, 200, "按地址查询邮箱");
         } catch (NativeServerException ex) {
-            if (ex.hasStatus(404)) return null;
+            if (ex.hasStatus(404) && "MAILBOX_NOT_FOUND".equals(ex.getCode())) return null;
             throw ex;
         }
     }
 
     public Mailbox getMailbox(String serverMailboxId) {
         requireConfigured();
-        return execute(() -> http.get().uri("/internal/v1/native/mailboxes/{id}", serverMailboxId)
+        var entity = execute(() -> http.get().uri("/internal/v1/native/mailboxes/{id}", serverMailboxId)
                 .header(TOKEN_HEADER, properties.getToken())
-                .retrieve().body(Mailbox.class));
+                .retrieve().toEntity(Mailbox.class));
+        return require(entity, 200, "读取邮箱");
     }
 
     public DeleteMailboxResult deleteMailbox(String serverMailboxId, String confirmAddress) {
         requireConfigured();
-        return execute(() -> http.method(HttpMethod.DELETE)
+        var entity = execute(() -> http.method(HttpMethod.DELETE)
                 .uri("/internal/v1/native/mailboxes/{id}", serverMailboxId)
                 .header(TOKEN_HEADER, properties.getToken())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new DeleteMailboxRequest(confirmAddress))
-                .retrieve().body(DeleteMailboxResult.class));
+                .retrieve().toEntity(DeleteMailboxResult.class));
+        return require(entity, 200, "删除邮箱");
     }
 
     // ------------------------------------------------------------------ messages
 
     public MessagePage listMessages(String serverMailboxId, int limit, int offset) {
         requireConfigured();
-        return execute(() -> http.get()
+        int safeLimit = Math.min(Math.max(limit, 1), 100);
+        int safeOffset = Math.max(offset, 0);
+        var entity = execute(() -> http.get()
                 .uri(builder -> builder.path("/internal/v1/native/mailboxes/{id}/messages")
-                        .queryParam("limit", limit).queryParam("offset", offset).build(serverMailboxId))
+                        .queryParam("limit", safeLimit).queryParam("offset", safeOffset).build(serverMailboxId))
                 .header(TOKEN_HEADER, properties.getToken())
-                .retrieve().body(MessagePage.class));
+                .retrieve().toEntity(MessagePage.class));
+        return require(entity, 200, "列出邮件");
     }
 
     public MessageDetail getMessage(String serverMailboxId, String messageId) {
         requireConfigured();
-        return execute(() -> http.get()
+        var entity = execute(() -> http.get()
                 .uri("/internal/v1/native/mailboxes/{id}/messages/{message}", serverMailboxId, messageId)
                 .header(TOKEN_HEADER, properties.getToken())
-                .retrieve().body(MessageDetail.class));
+                .retrieve().toEntity(MessageDetail.class));
+        return require(entity, 200, "读取邮件");
     }
 
     public byte[] downloadRaw(String serverMailboxId, String messageId) {
         requireConfigured();
-        return execute(() -> http.get()
+        var entity = execute(() -> http.get()
                 .uri("/internal/v1/native/mailboxes/{id}/messages/{message}/raw", serverMailboxId, messageId)
                 .header(TOKEN_HEADER, properties.getToken())
-                .retrieve().body(byte[].class));
+                .retrieve().toEntity(byte[].class));
+        return require(entity, 200, "读取邮件原文");
     }
 
     public byte[] downloadAttachment(String serverMailboxId, String messageId, String attachmentId) {
         requireConfigured();
-        return execute(() -> http.get()
+        var entity = execute(() -> http.get()
                 .uri("/internal/v1/native/mailboxes/{id}/messages/{message}/attachments/{attachment}",
                         serverMailboxId, messageId, attachmentId)
                 .header(TOKEN_HEADER, properties.getToken())
-                .retrieve().body(byte[].class));
+                .retrieve().toEntity(byte[].class));
+        return require(entity, 200, "读取附件");
     }
 
     // ------------------------------------------------------------------ submissions
 
     public Submission submit(String serverMailboxId, SubmitRequest request, String idempotencyKey) {
         requireConfigured();
-        return execute(() -> {
+        var entity = execute(() -> {
             var spec = http.post().uri("/internal/v1/native/mailboxes/{id}/messages", serverMailboxId)
                     .header(TOKEN_HEADER, properties.getToken())
                     .contentType(MediaType.APPLICATION_JSON);
             if (idempotencyKey != null && !idempotencyKey.isBlank()) {
                 spec = spec.header("Idempotency-Key", idempotencyKey);
             }
-            return spec.body(request).retrieve().body(Submission.class);
+            return spec.body(request).retrieve().toEntity(Submission.class);
         });
+        return require(entity, 202, "提交发信");
     }
 
     public Submission getSubmission(String serverMailboxId, String submissionId) {
         requireConfigured();
-        return execute(() -> http.get()
+        var entity = execute(() -> http.get()
                 .uri("/internal/v1/native/mailboxes/{id}/submissions/{submission}",
                         serverMailboxId, submissionId)
                 .header(TOKEN_HEADER, properties.getToken())
-                .retrieve().body(Submission.class));
+                .retrieve().toEntity(Submission.class));
+        return require(entity, 200, "查询投递状态");
     }
 
     public SubmissionPage listSubmissions(String serverMailboxId, int limit, int offset) {
         requireConfigured();
-        return execute(() -> http.get()
+        int safeLimit = Math.min(Math.max(limit, 1), 100);
+        int safeOffset = Math.max(offset, 0);
+        var entity = execute(() -> http.get()
                 .uri(builder -> builder.path("/internal/v1/native/mailboxes/{id}/submissions")
-                        .queryParam("limit", limit).queryParam("offset", offset).build(serverMailboxId))
+                        .queryParam("limit", safeLimit).queryParam("offset", safeOffset).build(serverMailboxId))
                 .header(TOKEN_HEADER, properties.getToken())
-                .retrieve().body(SubmissionPage.class));
+                .retrieve().toEntity(SubmissionPage.class));
+        return require(entity, 200, "列出投递记录");
     }
 
     // ------------------------------------------------------------------ plumbing
 
-    private <T> T execute(Supplier<T> call) {
+    private <T> ResponseEntity<T> execute(Supplier<ResponseEntity<T>> call) {
         try {
             return call.get();
         } catch (RestClientResponseException ex) {
@@ -168,24 +188,53 @@ public class NativeServerClient {
         } catch (ResourceAccessException ex) {
             throw new NativeServerException(0, "SERVER_UNAVAILABLE",
                     "无法连接原生邮箱服务: " + ex.getMessage(), true, ex);
+        } catch (RestClientException ex) {
+            // 响应体转换失败、非法 URI/头等协议级问题：不可重试，交给调用方暴露为 503。
+            throw new NativeServerException(0, "SERVER_PROTOCOL_ERROR",
+                    "原生邮箱服务响应不符合契约: " + ex.getMessage(), false, ex);
         }
+    }
+
+    private <T> T require(ResponseEntity<T> entity, int expected, String operation) {
+        if (entity == null) {
+            throw protocol(operation + "：服务端未返回响应");
+        }
+        if (entity.getStatusCode().value() != expected) {
+            throw protocol(operation + "：期望 HTTP " + expected + "，实际 " + entity.getStatusCode().value());
+        }
+        if (entity.getBody() == null) {
+            throw protocol(operation + "：服务端返回空响应体");
+        }
+        return entity.getBody();
+    }
+
+    private NativeServerException protocol(String message) {
+        return new NativeServerException(0, "SERVER_PROTOCOL_ERROR", message, false);
     }
 
     private NativeServerException translate(RestClientResponseException ex) {
         int status = ex.getStatusCode().value();
         String code = "HTTP_" + status;
         String message = ex.getStatusText();
+        Map<String, Object> details = new LinkedHashMap<>();
         try {
             JsonNode body = mapper.readTree(ex.getResponseBodyAsString());
             if (body != null) {
                 if (body.hasNonNull("code")) code = body.get("code").asText();
                 if (body.hasNonNull("message")) message = body.get("message").asText();
+                body.fields().forEachRemaining(entry -> {
+                    if (!"code".equals(entry.getKey()) && !"message".equals(entry.getKey())) {
+                        details.put(entry.getKey(), entry.getValue().isValueNode()
+                                ? entry.getValue().asText() : entry.getValue().toString());
+                    }
+                });
             }
         } catch (Exception ignored) {
             // 非 JSON 错误体保留 HTTP 状态说明。
         }
-        boolean retryable = status >= 500 || status == 408 || status == 429;
-        return new NativeServerException(status, code, message, retryable, ex);
+        boolean retryable = status >= 500 || status == 408 || status == 429
+                || "MAILBOX_DELETING".equals(code) || "DELETE_RETRY_REQUIRED".equals(code);
+        return new NativeServerException(status, code, message, retryable, details, ex);
     }
 
     // ------------------------------------------------------------------ DTOs

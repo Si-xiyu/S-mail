@@ -33,6 +33,7 @@ public class NativeServerStub implements AutoCloseable {
     private final Map<String, List<Message>> messages = new LinkedHashMap<>();
     private final Map<String, Submission> submissions = new LinkedHashMap<>();
     private final Map<String, String> idempotency = new LinkedHashMap<>();
+    private final Map<String, Integer> generations = new LinkedHashMap<>();
     private final AtomicInteger generation = new AtomicInteger();
     private final AtomicInteger deleteFailures = new AtomicInteger();
     private final AtomicInteger createFailures = new AtomicInteger();
@@ -41,6 +42,7 @@ public class NativeServerStub implements AutoCloseable {
     private volatile boolean failEverySubmit;
     private volatile String lastIdempotencyKey;
     private volatile String lastConfirmAddress;
+    private volatile JsonNode lastSubmitRequest;
 
     public NativeServerStub() {
         this("test-server-token");
@@ -65,10 +67,16 @@ public class NativeServerStub implements AutoCloseable {
         return token;
     }
 
+    public String mailboxIdByAddress(String address) {
+        return activeByAddress.get(address.toLowerCase(java.util.Locale.ROOT));
+    }
+
     public Mailbox addMailbox(String address, String displayName) {
         String id = UUID.randomUUID().toString();
+        int generationNumber = generations.merge(address, 1, Integer::sum);
+        generation.incrementAndGet();
         var mailbox = new Mailbox(id, address, address.substring(0, address.indexOf('@')),
-                displayName, "ACTIVE", generation.incrementAndGet(), Instant.now().toString(), null);
+                displayName, "ACTIVE", generationNumber, Instant.now().toString(), null);
         mailboxes.put(id, mailbox);
         activeByAddress.put(address, id);
         messages.put(id, new ArrayList<>());
@@ -119,6 +127,18 @@ public class NativeServerStub implements AutoCloseable {
 
     public String lastConfirmAddress() {
         return lastConfirmAddress;
+    }
+
+    public JsonNode lastSubmitRequest() {
+        return lastSubmitRequest;
+    }
+
+    /** 模拟 Server 进入 DELETING，后续读取返回 409 MAILBOX_DELETING。 */
+    public void markDeleting(String mailboxId) {
+        Mailbox mailbox = mailboxes.get(mailboxId);
+        if (mailbox == null || "DELETED".equals(mailbox.status())) return;
+        mailboxes.put(mailboxId, new Mailbox(mailbox.id(), mailbox.address(), mailbox.localPart(),
+                mailbox.displayName(), "DELETING", mailbox.generation(), mailbox.createdAt(), mailbox.deletedAt()));
     }
 
     public int messageCount(String mailboxId) {
@@ -219,6 +239,10 @@ public class NativeServerStub implements AutoCloseable {
             var details = Map.<String, Object>of("mailboxId", mailbox.id(), "address", mailbox.address(),
                     "deletedAt", mailbox.deletedAt());
             error(exchange, 410, "MAILBOX_DELETED", "mailbox has been permanently deleted", details);
+            return;
+        }
+        if ("DELETING".equals(mailbox.status())) {
+            error(exchange, 409, "MAILBOX_DELETING", "deletion in progress, retry");
             return;
         }
         respond(exchange, 200, mailbox);
@@ -327,6 +351,7 @@ public class NativeServerStub implements AutoCloseable {
             return;
         }
         JsonNode body = json.readTree(exchange.getRequestBody());
+        lastSubmitRequest = body;
         String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
         lastIdempotencyKey = key;
         String idempotencyIndex = mailboxId + "|" + key;

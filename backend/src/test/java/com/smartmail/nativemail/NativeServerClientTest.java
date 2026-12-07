@@ -89,13 +89,28 @@ class NativeServerClientTest {
     @Test
     void submitsWithIdempotencyKeyAndReadsDeliveryStatus() {
         var mailbox = stub.addMailbox("review@smail.test", "Review");
-        var request = new NativeServerClient.SubmitRequest(List.of("bob@gmail.com"), List.of(), List.of(),
-                "Hi", "Hello", "<p>Hello</p>", List.of(), null, null);
+        var request = new NativeServerClient.SubmitRequest(List.of("bob@gmail.com"), List.of("cc@gmail.com"),
+                List.of("bcc@gmail.com"), "Hi", "Hello", "<p>Hello</p>",
+                List.of(new NativeServerClient.SubmitAttachment("note.txt", "text/plain",
+                        java.util.Base64.getEncoder().encodeToString("hello".getBytes(StandardCharsets.UTF_8)))),
+                "<parent@example.net>", List.of("<parent@example.net>"));
 
         var submitted = client.submit(mailbox.id(), request, "key-1");
         assertThat(submitted.status()).isEqualTo("QUEUED");
         assertThat(stub.lastIdempotencyKey()).isEqualTo("key-1");
         assertThat(submitted.recipients()).containsExactly("bob@gmail.com");
+        assertThat(stub.lastSubmitRequest().path("subject").asText()).isEqualTo("Hi");
+        assertThat(stub.lastSubmitRequest().path("text").asText()).isEqualTo("Hello");
+        assertThat(stub.lastSubmitRequest().path("html").asText()).isEqualTo("<p>Hello</p>");
+        assertThat(stub.lastSubmitRequest().path("to").get(0).asText()).isEqualTo("bob@gmail.com");
+        assertThat(stub.lastSubmitRequest().path("cc").get(0).asText()).isEqualTo("cc@gmail.com");
+        assertThat(stub.lastSubmitRequest().path("bcc").get(0).asText()).isEqualTo("bcc@gmail.com");
+        assertThat(stub.lastSubmitRequest().path("inReplyTo").asText()).isEqualTo("<parent@example.net>");
+        assertThat(stub.lastSubmitRequest().path("references").get(0).asText()).isEqualTo("<parent@example.net>");
+        assertThat(stub.lastSubmitRequest().path("attachments").get(0).path("filename").asText())
+                .isEqualTo("note.txt");
+        assertThat(stub.lastSubmitRequest().path("attachments").get(0).path("contentBase64").asText())
+                .isEqualTo(java.util.Base64.getEncoder().encodeToString("hello".getBytes(StandardCharsets.UTF_8)));
 
         var duplicate = client.submit(mailbox.id(), request, "key-1");
         assertThat(duplicate.submissionId()).isEqualTo(submitted.submissionId());
@@ -104,6 +119,27 @@ class NativeServerClientTest {
         stub.deliver(submitted.submissionId());
         assertThat(client.getSubmission(mailbox.id(), submitted.submissionId()).status()).isEqualTo("DELIVERED");
         assertThat(client.listSubmissions(mailbox.id(), 50, 0).items()).hasSize(1);
+    }
+
+    @Test
+    void mailboxDeletingConflictIsRetryableButAddressInUseIsNot() {
+        var mailbox = stub.addMailbox("deleting@smail.test", null);
+        stub.markDeleting(mailbox.id());
+        assertThatThrownBy(() -> client.getMailbox(mailbox.id()))
+                .isInstanceOfSatisfying(NativeServerException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(409);
+                    assertThat(ex.getCode()).isEqualTo("MAILBOX_DELETING");
+                    assertThat(ex.isRetryable()).isTrue();
+                });
+
+        var inUse = stub.addMailbox("taken@smail.test", null);
+        assertThat(inUse).isNotNull();
+        assertThatThrownBy(() -> client.createMailbox("taken", null))
+                .isInstanceOfSatisfying(NativeServerException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(409);
+                    assertThat(ex.getCode()).isEqualTo("ADDRESS_IN_USE");
+                    assertThat(ex.isRetryable()).isFalse();
+                });
     }
 
     @Test
