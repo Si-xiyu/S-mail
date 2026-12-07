@@ -30,3 +30,28 @@
 ## A03 阶段记录
 
 A03.1 收敛列表、搜索、详情和附件的邮箱范围，读取不隐式标已读；A03.2 实现按邮箱签发、列出和独立撤销 Key；A03.3 提供外部 Agent 读取 REST、允许/拒绝审计，以及审批校验和按邮箱撤销全部 Key 的内部入口。接口样例见 [Agent Key 与外部读取 API](../api/agent-api.md)。测试覆盖同一用户不同邮箱、跨用户拒绝、Key 撤销隔离、撤销后校验、内部撤销入口和只读语义；真实 Gmail、QQ、项目邮箱的联调与原生邮箱适配后的联合验收仍需补录。
+
+## A03 审查与验收记录
+
+### 独立审查轮次
+
+| 轮次 | 覆盖提交 | 方式与结果 | 发现与处理 |
+| --- | --- | --- | --- |
+| 首轮 | `f3d8c63`（A03.1） | Codex CLI 0.174.0，read-only，exit 0 | 4 项有效发现：thread/path 未按邮箱范围、前端详情/附件未传 `accountId`、工作台 GET 经 `ensure` 写设置行、附件控制器既有测试回归。另接受 parentless 附件范围绕过和附件 403/404 不一致。均在 `e351095` 修复并补测试；导航计数仍为用户级，已写入 API 文档作为已知边界。 |
+| 关键阶段 | `29a481d..ed22edd`（A03.2/A03.3） | Codex CLI 同一配置，尝试 2 次均 exit 1 | 账号用量限制，未产出发现。该轮由本组自审并修复：Key 所有者邮箱归属与用户 ACTIVE 校验、稳定审计原因码、前端从列表补齐详情范围、分页/删除/无邮箱条目/只读权限拒绝测试；对应 `219dd8e`、`6db78ba`。 |
+| 最终交付前 | `29a481d..6db78ba`（全部 A03） | Codex CLI 同一配置，尝试 2 次均 exit 1 | 账号用量限制，未产出发现，**不构成 Codex 签署通过**。待用量恢复后补审。 |
+
+Codex 失败日志在本机 `/tmp/codex-review-a0323*.log` 与 `/tmp/codex-review-final*.log`，包含 `You've hit your usage limit ... try again at Dec 8th, 2026 2:21 AM`。未更换模型、未覆盖 DSH/Codex 配置、未用其他 reviewer 冒充 Codex 结论。
+
+### 自动化复测
+
+- 后端：`cd backend && mvn -q test`，70 项通过，0 failure，0 error。包含 `AgentKeyApiIntegrationTest` 的 H2 REST 场景：同一用户两个邮箱、第二用户越权、Key 多把与独立撤销、外部列表/搜索/详情/附件范围、撤销后 401、内部校验、按邮箱撤销全部、审计 ALLOW/DENY、分页、已删除和 `NULL account_id` 条目排除、只读不标已读及显式标已读。
+- 前端：`npm test` 12 项通过；`npm run build` 通过。
+- `git diff --check 29a481d..HEAD` 通过。
+
+### 真实联调与缺口
+
+- 本轮在 H2 上用现有邮箱数据模型完成 REST 验收，未使用真实 Gmail、QQ 或项目域名账号，因此服务商授权、真实同步、公网投递和 MySQL 8 执行仍待联调。
+- 原生邮箱适配后需用同一 Key 契约补 `NATIVE` 邮箱的签发、读取、撤销和删除联合验收；当前 `MailboxRef` 已保留 `NATIVE` 类型，账号目录只解析 `ACCOUNT`。
+- `/workspace/views` 导航计数仍是用户级汇总，不随 `accountId` 收敛；列表、搜索、详情、会话、路径和附件已收敛。
+- Codex 最终审查未完成，A03 的独立复核结论待补。
