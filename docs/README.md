@@ -15,6 +15,7 @@
 | [第三方邮箱 Provider 契约](api/mail-provider-contract.md) | 对接账号连接测试、绑定、同步、断开和工作台字段 |
 | [A01 第三方邮箱联调记录](design/a01-provider-verification.md) | 查 Gmail/QQ/通用 IMAP 的自动化证据、真实联调清单与审查记录 |
 | [Agent Plugin API](api/agent-plugin-api.md) | 查 Java 与 Python Agent 之间的内部接口 |
+| [Agent Key 与外部读取 API](api/agent-api.md) | 查邮箱级 Key、外部 Agent 读取、审批校验和按邮箱撤销入口 |
 | [Agent 开发说明](../agent/README.md) | 启动和验证 FastAPI 服务 |
 
 [阶段报告](report/)、[后端合并记录](../backend/log/)和 [Agent 合并记录](../agent/log/)记录当时的实现、测试和已知问题。新增验收证据时记录具体版本、环境和验证步骤。

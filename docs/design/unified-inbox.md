@@ -12,8 +12,8 @@
 | 通用 IMAP/SMTP | 账号接口支持 `CUSTOM` 主机、端口和 SSL/STARTTLS/NONE，可先调用连接测试再绑定；用户自填主机默认禁止内网地址。同步游标包含文件夹与 UIDVALIDITY，历史回填分页推进，正文/MIME 失败保留可见占位并在后续同步补全。 | 用另一套非 QQ 服务器完成真实首次/增量同步、附件、发信和断开。 |
 | 自有地址与公网投递 | `server/` 独立进程已实现原生邮箱地址分配、创建/查询/删除/重建、邮件与附件存储、SMTP 收件、发信提交和 Relay/直连 MX 投递；Core 已实现通过 Server 创建/查询/同步/发信/永久删除原生邮箱，同址重建得到新身份。本机协议、生命周期与 Core 回环通过。 | 真实项目域名、DNS、公网 25 端口和授权 Gmail/QQ 账号下的双向互投、TLS/SPF/DKIM/DMARC、删除后真实 `550`。 |
 | 原生邮箱 Server | 内部 HTTP 契约、共享令牌认证、H2/MySQL schema、删除恢复、SMTP `RCPT TO` 拒收、可选 STARTTLS、发信幂等与提交/送达状态均已实现。旧内部 ID 的读取和删除重试有自动化覆盖。 | 与 Core 的 Key/审批撤销联动、真实删除后旧 Key 失效、真实公网投递与退信处理。 |
-| Agent 与检索 | 现有内置 Agent 可读取后端真实关键词检索结果并引用邮件条目。当前确认用于内置 Agent 白名单操作。 | 面向外部 Agent 的邮箱级 Key、按 Key 发信审批和审计。 |
-| 持久化 | H2 用于本地开发；`01_schema.sql` 含原生邮箱表，`07_native_mail.sql` 为旧库增量升级。 | 已在本地 MySQL 8 验证新装、旧库升级与重启后数据/附件持久化；目标环境仍需复验。 |
+| Agent 与检索 | 内置 Agent 可读取真实关键词检索结果。Core 已提供邮箱级 Key 的签发、列出和独立撤销，外部 Agent 可按 Key 读取指定邮箱；列表、搜索、详情和附件共用邮箱范围。允许/拒绝写入审计。 | 真实 Gmail、QQ 和项目邮箱上的 Key 读取联调；按 Key 发信审批由 A04 接入。 |
+| 持久化 | H2 用于本地开发；`01_schema.sql` 含原生邮箱、Key 与审计表；`07_native_mail.sql`、`06_agent_keys.sql` 为旧库增量升级。 | 已在本地 MySQL 8 验证原生邮箱新装、旧库升级与重启持久化；目标环境仍需复验。 |
 
 ## 已记录的本地证据
 
@@ -171,5 +171,35 @@
   - null 附件、非法 localPart 查询、并发 DELETE alreadyDeleted、终端 raw 启动清理、命名 text 附件分类修复。
 - **复测证据**：`cd server && mvn test` → `tests=29 failures=0 errors=0 skipped=0`。新增测试：`OutboundRawFailureTest`（raw 缺失终态、lease 过期保护）、`SmtpLimitTest`（552）、`SmtpInboundTest`（无 Message-ID、命名 text 附件、附件 552）、`MailboxLifecycleTest`（DELETING 重试、非法 localPart）、`OutboundSubmissionTest`（chunked 413、null 附件）。手工启动最终版本再次验证：创建 → SMTP 投递 → 原文含 `Received`/`Return-Path` → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 同地址重建 → 旧 ID `410` → 旧 ID 删除重试 `alreadyDeleted=true` 且新邮箱 `200`；非法地址查询 `400`、chunked `413`。
 - **仍未覆盖**：F9 资源上限仍为“有界线程池 + 单连接超时”，未流式落盘/按 IP 限流；F8 的 lease 并发压测、真实进程崩溃恢复仍以单元/顺序测试为主；MySQL 真机迁移未执行；真实 Gmail/QQ/公网 DNS/25 端口/Core 旧 Key 与审批失效仍属外测/联合验收。
+
+
+## A03 阶段记录
+
+A03.1 收敛列表、搜索、详情和附件的邮箱范围，读取不隐式标已读；A03.2 实现按邮箱签发、列出和独立撤销 Key；A03.3 提供外部 Agent 读取 REST、允许/拒绝审计，以及审批校验和按邮箱撤销全部 Key 的内部入口。接口样例见 [Agent Key 与外部读取 API](../api/agent-api.md)。测试覆盖同一用户不同邮箱、跨用户拒绝、Key 撤销隔离、撤销后校验、内部撤销入口和只读语义；真实 Gmail、QQ、项目邮箱的联调与原生邮箱适配后的联合验收仍需补录。
+
+## A03 审查与验收记录
+
+### 独立审查轮次
+
+| 轮次 | 覆盖提交 | 方式与结果 | 发现与处理 |
+| --- | --- | --- | --- |
+| 首轮 | `f3d8c63`（A03.1） | Codex CLI 0.174.0，read-only，exit 0 | 4 项有效发现：thread/path 未按邮箱范围、前端详情/附件未传 `accountId`、工作台 GET 经 `ensure` 写设置行、附件控制器既有测试回归。另接受 parentless 附件范围绕过和附件 403/404 不一致。均在 `e351095` 修复并补测试；导航计数仍为用户级，已写入 API 文档作为已知边界。 |
+| 关键阶段 | `29a481d..ed22edd`（A03.2/A03.3） | Codex CLI 同一配置，尝试 2 次均 exit 1 | 账号用量限制，未产出发现。该轮由本组自审并修复：Key 所有者邮箱归属与用户 ACTIVE 校验、稳定审计原因码、前端从列表补齐详情范围、分页/删除/无邮箱条目/只读权限拒绝测试；对应 `219dd8e`、`6db78ba`。 |
+| 最终交付前 | `29a481d..6db78ba`（全部 A03） | Codex CLI 同一配置，尝试 2 次均 exit 1 | 账号用量限制，未产出发现，**不构成 Codex 签署通过**。待用量恢复后补审。 |
+
+Codex 失败日志在本机 `/tmp/codex-review-a0323*.log` 与 `/tmp/codex-review-final*.log`，包含 `You've hit your usage limit ... try again at Dec 8th, 2026 2:21 AM`。未更换模型、未覆盖 DSH/Codex 配置、未用其他 reviewer 冒充 Codex 结论。
+
+### 自动化复测
+
+- 后端：`cd backend && mvn -q test`，70 项通过，0 failure，0 error。包含 `AgentKeyApiIntegrationTest` 的 H2 REST 场景：同一用户两个邮箱、第二用户越权、Key 多把与独立撤销、外部列表/搜索/详情/附件范围、撤销后 401、内部校验、按邮箱撤销全部、审计 ALLOW/DENY、分页、已删除和 `NULL account_id` 条目排除、只读不标已读及显式标已读。
+- 前端：`npm test` 12 项通过；`npm run build` 通过。
+- `git diff --check 29a481d..HEAD` 通过。
+
+### 真实联调与缺口
+
+- 本轮在 H2 上用现有邮箱数据模型完成 REST 验收，未使用真实 Gmail、QQ 或项目域名账号，因此服务商授权、真实同步、公网投递和 MySQL 8 执行仍待联调。
+- 原生邮箱适配后需用同一 Key 契约补 `NATIVE` 邮箱的签发、读取、撤销和删除联合验收；当前 `MailboxRef` 已保留 `NATIVE` 类型，账号目录只解析 `ACCOUNT`。
+- `/workspace/views` 导航计数仍是用户级汇总，不随 `accountId` 收敛；列表、搜索、详情、会话、路径和附件已收敛。
+- Codex 最终审查未完成，A03 的独立复核结论待补。
 
 

@@ -1,5 +1,6 @@
 package com.smartmail.common.config;
 
+import com.smartmail.agentkey.security.AgentKeyAuthFilter;
 import com.smartmail.common.security.AuthTokenFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,12 +17,14 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 public class SecurityConfig {
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenFilter authTokenFilter) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenFilter authTokenFilter,
+                                              AgentKeyAuthFilter agentKeyAuthFilter) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .addFilterBefore(authTokenFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(agentKeyAuthFilter, AuthTokenFilter.class)
                 .build();
     }
 

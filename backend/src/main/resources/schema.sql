@@ -1,5 +1,7 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS agent_access_audit;
+DROP TABLE IF EXISTS agent_api_key;
 DROP TABLE IF EXISTS native_submission;
 DROP TABLE IF EXISTS native_mailbox;
 DROP TABLE IF EXISTS mail_provider_message;
@@ -246,3 +248,44 @@ CREATE TABLE native_submission (
 );
 CREATE INDEX idx_native_submission_mail ON native_submission(mailbox_id, mail_id);
 CREATE INDEX idx_native_submission_server ON native_submission(server_submission_id);
+
+CREATE TABLE agent_api_key (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    mailbox_type VARCHAR(20) NOT NULL DEFAULT 'ACCOUNT',
+    mailbox_id BIGINT NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    key_prefix VARCHAR(24) NOT NULL,
+    key_hash VARCHAR(64) NOT NULL UNIQUE,
+    read_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+    send_policy VARCHAR(24) NOT NULL DEFAULT 'FORBIDDEN',
+    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at TIMESTAMP NULL,
+    revoked_at TIMESTAMP NULL,
+    revoked_reason VARCHAR(255),
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_agent_key_mailbox ON agent_api_key(user_id, mailbox_type, mailbox_id, status);
+CREATE INDEX idx_agent_key_status ON agent_api_key(status);
+
+CREATE TABLE agent_access_audit (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    key_id BIGINT,
+    user_id BIGINT,
+    mailbox_type VARCHAR(20),
+    mailbox_id BIGINT,
+    principal VARCHAR(120),
+    action VARCHAR(48) NOT NULL,
+    resource VARCHAR(255),
+    decision VARCHAR(10) NOT NULL,
+    reason VARCHAR(255),
+    client_ip VARCHAR(64),
+    user_agent VARCHAR(255),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_agent_audit_key ON agent_access_audit(key_id, created_at);
+CREATE INDEX idx_agent_audit_mailbox ON agent_access_audit(mailbox_type, mailbox_id, created_at);
+CREATE INDEX idx_agent_audit_decision ON agent_access_audit(decision, created_at);
+
+

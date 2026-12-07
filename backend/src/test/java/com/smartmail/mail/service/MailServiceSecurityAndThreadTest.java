@@ -166,6 +166,59 @@ class MailServiceSecurityAndThreadTest {
                 .containsExactly("alice@smartmail.local", "bob@smartmail.local");
     }
 
+    @Test
+    void threadInMailboxScopeDoesNotExposeMessagesFromAnotherOwnedMailbox() {
+        UserContext.set(new CurrentUser(1L, "user@smartmail.local", "User"));
+        MailMessage root = message(10L, null, 10L, LocalDateTime.now(), "Root");
+        MailMessage reply = message(11L, 10L, 10L, LocalDateTime.now().plusMinutes(1), "Other mailbox reply");
+        MailboxItem rootItem = item(101L, 10L, 1L);
+        rootItem.setAccountId(10L);
+        when(mailboxMapper.findVisibleByUserAndMailAndAccount(1L, 10L, 10L)).thenReturn(rootItem);
+        when(mailboxMapper.findVisibleByUserAndMailAndAccount(1L, 11L, 10L)).thenReturn(null);
+        when(mailMapper.selectById(10L)).thenReturn(root);
+        when(mailMapper.findByThreadId(10L)).thenReturn(List.of(reply));
+
+        var thread = service.getThread(10L, 10L);
+
+        assertThat(thread).extracting(ThreadMessageResponse::mailId).containsExactly(10L);
+    }
+
+    @Test
+    void pathInMailboxScopeStopsAtMailboxBoundary() {
+        UserContext.set(new CurrentUser(1L, "user@smartmail.local", "User"));
+        MailMessage root = message(10L, null, 10L, LocalDateTime.now(), "Root");
+        MailMessage reply = message(11L, 10L, 10L, LocalDateTime.now().plusMinutes(1), "Reply");
+        MailboxItem replyItem = item(102L, 11L, 1L);
+        replyItem.setAccountId(11L);
+        when(mailboxMapper.findVisibleByUserAndMailAndAccount(1L, 11L, 11L)).thenReturn(replyItem);
+        when(mailboxMapper.findVisibleByUserAndMailAndAccount(1L, 10L, 11L)).thenReturn(null);
+        when(mailMapper.selectById(11L)).thenReturn(reply);
+
+        var path = service.getMailPath(11L, 11L);
+
+        assertThat(path).extracting(ThreadMessageResponse::mailId).containsExactly(11L);
+        assertThatThrownBy(() -> service.getMailPath(11L, 10L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+    }
+
+    @Test
+    void detailInMailboxScopeRejectsAnotherMailboxAndDoesNotMarkRead() {
+        UserContext.set(new CurrentUser(1L, "user@smartmail.local", "User"));
+        MailboxItem item = item(101L, 501L, 1L);
+        item.setAccountId(10L);
+        when(mailboxMapper.selectById(101L)).thenReturn(item);
+        when(mailboxMapper.findVisibleByUserAndMailAndAccount(1L, 501L, 11L)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.detailByItemId(101L, 11L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+        assertThatThrownBy(() -> service.detail(501L, 11L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+        verify(mailboxMapper, never()).updateById(any(MailboxItem.class));
+    }
+
     private SendMailRequest request(List<String> to, List<String> cc, List<String> bcc, Long parentMailId) {
         return new SendMailRequest(to, cc, bcc, "Subject", "Body", null, List.of(), parentMailId);
     }

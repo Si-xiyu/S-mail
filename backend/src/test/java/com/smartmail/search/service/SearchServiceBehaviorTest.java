@@ -98,4 +98,23 @@ class SearchServiceBehaviorTest {
                 from.atStartOfDay(), to.plusDays(1).atStartOfDay(), null, 20L, 0L
         );
     }
+
+    @Test
+    void advancedSearchKeepsMailboxScopeEvenWithoutOtherFilters() {
+        when(mailboxItemMapper.searchAdvanced(
+                1L, null, null, null, null, null, null, null, null, 44L, 20L, 0L
+        )).thenReturn(List.of());
+        when(mailboxItemMapper.countAdvanced(
+                1L, null, null, null, null, null, null, null, null, 44L
+        )).thenReturn(0L);
+
+        searchService.search("", null, null, null, null, null, null, null, 1, 20, 44L);
+
+        verify(mailboxItemMapper).searchAdvanced(
+                1L, null, null, null, null, null, null, null, null, 44L, 20L, 0L
+        );
+        verify(mailboxItemMapper).countAdvanced(
+                1L, null, null, null, null, null, null, null, null, 44L
+        );
+    }
 }

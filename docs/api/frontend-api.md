@@ -1,6 +1,6 @@
 # SMail 前端 API
 
-本文记录当前 Spring Boot 提供的接口。路径以 `/api/v1` 为统一前缀。前端的请求适配和类型定义见 [client.ts](../../frontend/src/api/client.ts) 与 [mail.ts](../../frontend/src/types/mail.ts)，后端运行时可在 `/swagger-ui.html` 查阅完整接口。目标能力见 [CONTEXT.md](../../CONTEXT.md)。原生邮箱自助管理、外部 Agent Key 和按 Key 发信审批目前属于产品计划。
+本文记录当前 Spring Boot 提供的接口。路径以 `/api/v1` 为统一前缀。前端的请求适配和类型定义见 [client.ts](../../frontend/src/api/client.ts) 与 [mail.ts](../../frontend/src/types/mail.ts)，后端运行时可在 `/swagger-ui.html` 查阅完整接口。目标能力见 [CONTEXT.md](../../CONTEXT.md)。原生邮箱自助管理仍属于产品计划；邮箱级 Key 与外部读取已提供，见 [Agent Key 与外部读取 API](agent-api.md)。
 
 ## 请求约定
 
@@ -19,11 +19,11 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `POST /auth/refresh`、`POST /auth/logout` | 刷新有效会话或注销 |
 | `GET /users/me`、`PATCH /users/me` | 读取资料或更新 `username` |
 | `POST /users/me/password` | 更新账户密码 |
-| `GET /mailbox` | 基础文件夹列表，使用 `folder`、`page`、`pageSize` |
+| `GET /mailbox` | 基础文件夹列表，使用 `folder`、`accountId`、`page`、`pageSize`；`accountId` 将结果限制在一个邮箱内 |
 | `GET /mailbox/search` | 按 `keyword`、`sender`、`folder`、`categoryId`、`read`、`starred`、`dateFrom`、`dateTo`、`accountId` 查询，返回分页结果 |
 | `GET /workspace/views` | Workspace 导航的视图、文件夹和分类计数 |
 | `GET /workspace/mail-items` | 按 `view`、`categoryId`、`keyword`、`accountId`、`page`、`pageSize` 读取工作台列表 |
-| `GET /workspace/mail-items/{itemId}` | 返回带分析摘要的邮件详情 |
+| `GET /workspace/mail-items/{itemId}` | 返回带分析摘要的邮件详情，可传 `accountId` 校验邮箱范围 |
 | `GET /notifications/poll` | 可传上次返回的 `cursor` 为 `since`，查询新邮件统计及未读计数 |
 
 基础文件夹包括 `INBOX`、`SENT`、`DRAFTS`、`TRASH`、`JUNK`。星标可用搜索或 Workspace 视图读取。前端草稿存在浏览器中。
@@ -35,11 +35,11 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | 方法与路径 | 请求与用途 |
 | --- | --- |
 | `POST /mails`、`POST /mails/send` | `to`、`subject`、`contentText` 必填，可提交 `cc`、`bcc`、`contentHtml`、`pendingAttachmentIds`、`parentMailId`、`accountId` |
-| `GET /mails/{mailId}`、`GET /mails/items/{itemId}` | 读取基础邮件详情 |
-| `GET /mails/{mailId}/thread`、`GET /mails/{mailId}/path` | 读取可见会话或回复路径 |
+| `GET /mails/{mailId}`、`GET /mails/items/{itemId}` | 读取基础邮件详情，可传 `accountId` 校验邮箱范围 |
+| `GET /mails/{mailId}/thread`、`GET /mails/{mailId}/path` | 读取可见会话或回复路径，可传 `accountId` 校验邮箱范围并截断跨邮箱消息 |
 | `POST /compose/attachments` | 上传 `multipart/form-data` 的 `file`，返回待绑定附件 ID |
 | `DELETE /compose/attachments/{pendingAttachmentId}` | 移除待绑定附件 |
-| `GET /attachments/{id}/download` | 下载当前用户有权访问的附件 |
+| `GET /attachments/{id}/download` | 下载当前用户有权访问的附件，可传 `accountId` 校验所属邮箱 |
 | `PATCH /mailbox/items/{itemId}/read`、`PATCH /mailbox/items/{itemId}/star` | 提交 `read` 或 `starred` 更新单封状态 |
 | `POST /mailbox/items/{itemId}/move`、`DELETE /mailbox/items/{itemId}` | 提交 `folder` 移动条目，或删除条目 |
 | `PATCH /mailbox/items/{itemId}/category`、`DELETE /mailbox/items/{itemId}/categories/{categoryId}` | 分配或移除分类 |
@@ -75,7 +75,11 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `POST /mail-accounts/{id}/sync` | 手动同步有权访问的连接账号 |
 | `DELETE /mail-accounts/{id}` | 断开连接并清除本地凭据。Gmail 连接还会尝试远端撤销授权 |
 
-邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表与邮箱搜索支持传入 `accountId`。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
+邮件列表和详情提供 `accountId`、`accountEmail`。工作台列表、邮箱搜索、邮件详情、会话、回复路径和附件下载支持传入 `accountId`，并拒绝该邮箱范围外的条目。不传 `accountId` 时保留用户级工作台读取；传入时附件与详情对不存在和无权访问统一返回 404。`/workspace/views` 的导航计数目前仍是用户级汇总，不等同于某个邮箱的计数。发送接口可传 `accountId` 选择身份，外部回复在未指定身份时使用原邮件账号。
+
+## Agent Key 与外部读取
+
+面向外部 Agent 的邮箱级 Key、读取 REST API、审批校验和撤销入口见 [Agent Key 与外部读取 API](agent-api.md)。工作台通过 `/api/v1/mailboxes/{mailboxType}/{mailboxId}/agent-keys` 管理 Key；路径中的邮箱必须属于当前用户。
 
 ## 原生邮箱
 

@@ -24,6 +24,16 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
     @Select("""
             SELECT * FROM mailbox_item
             WHERE user_id = #{userId}
+              AND mail_id = #{mailId}
+              AND account_id = #{accountId}
+              AND deleted_flag = FALSE
+            LIMIT 1
+            """)
+    MailboxItem findVisibleByUserAndMailAndAccount(Long userId, Long mailId, Long accountId);
+
+    @Select("""
+            SELECT * FROM mailbox_item
+            WHERE user_id = #{userId}
               AND folder = #{folder}
               AND deleted_flag = FALSE
             ORDER BY received_at DESC, id DESC
@@ -401,6 +411,42 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
                                      @Param("mailIds") List<Long> mailIds,
                                      @Param("limit") long limit,
                                      @Param("offset") long offset);
+
+    @Select("""
+            <script>
+            SELECT * FROM mailbox_item
+            WHERE user_id = #{userId}
+              AND account_id = #{accountId}
+              AND deleted_flag = FALSE
+              AND mail_id IN
+              <foreach item="mailId" collection="mailIds" open="(" separator="," close=")">
+                #{mailId}
+              </foreach>
+            ORDER BY received_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<MailboxItem> listByMailIdsAndAccount(@Param("userId") Long userId,
+                                               @Param("accountId") Long accountId,
+                                               @Param("mailIds") List<Long> mailIds,
+                                               @Param("limit") long limit,
+                                               @Param("offset") long offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM mailbox_item
+            WHERE user_id = #{userId}
+              AND account_id = #{accountId}
+              AND deleted_flag = FALSE
+              AND mail_id IN
+              <foreach item="mailId" collection="mailIds" open="(" separator="," close=")">
+                #{mailId}
+              </foreach>
+            </script>
+            """)
+    long countByMailIdsAndAccount(@Param("userId") Long userId,
+                                  @Param("accountId") Long accountId,
+                                  @Param("mailIds") List<Long> mailIds);
 
     @Select("""
             <script>

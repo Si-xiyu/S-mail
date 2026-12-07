@@ -112,7 +112,7 @@ class WorkspaceServiceBehaviorTest {
         UserSettingService settingService = mock(UserSettingService.class);
         UserSetting setting = new UserSetting();
         setting.setAiEnabled(true);
-        when(settingService.ensure(1L)).thenReturn(setting);
+        when(settingService.findOrDefault(1L)).thenReturn(setting);
 
         WorkspaceService richService = new WorkspaceService(
                 mailboxItemMapper,
@@ -169,6 +169,36 @@ class WorkspaceServiceBehaviorTest {
 
         assertThat(page.total()).isEqualTo(1L);
         assertThat(page.records()).extracting("itemId").containsExactly(2L);
+    }
+
+    @Test
+    void getMailItemDetailRejectsItemOutsideRequestedMailbox() {
+        MailboxItem item = mailboxItem(15L, 200L);
+        item.setAccountId(10L);
+        when(mailboxItemMapper.selectById(15L)).thenReturn(item);
+
+        assertThatThrownBy(() -> workspaceService.getMailItemDetail(15L, 11L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+        org.mockito.Mockito.verify(mailboxItemMapper, org.mockito.Mockito.never()).updateById(org.mockito.ArgumentMatchers.any(MailboxItem.class));
+    }
+
+    @Test
+    void getMailItemDetailInMailboxScopeReadsWithoutMarkingAsRead() {
+        MailboxItem item = mailboxItem(16L, 201L);
+        item.setAccountId(10L);
+        item.setReadFlag(false);
+        when(mailboxItemMapper.selectById(16L)).thenReturn(item);
+        when(mailMessageMapper.selectById(201L)).thenReturn(mailMessage(201L, "Unread mail"));
+        when(recipientMapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
+        when(aiResultMapper.listByMailAndUser(201L, 1L)).thenReturn(List.of());
+        when(assignmentMapper.findByMailAndUser(201L, 1L)).thenReturn(null);
+        when(attachmentMapper.listByMailId(201L)).thenReturn(List.of());
+
+        var detail = workspaceService.getMailItemDetail(16L, 10L);
+
+        assertThat(detail.read()).isFalse();
+        org.mockito.Mockito.verify(mailboxItemMapper, org.mockito.Mockito.never()).updateById(org.mockito.ArgumentMatchers.any(MailboxItem.class));
     }
 
     private MailboxItem mailboxItem(Long itemId, Long mailId) {

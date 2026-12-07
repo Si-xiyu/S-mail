@@ -44,6 +44,15 @@ public class MailboxService {
     }
 
     public PageResponse<MailboxItemResponse> list(String folder, long page, long pageSize) {
+        return list(folder, page, pageSize, null);
+    }
+
+    /**
+     * Lists mailbox items inside one owned mailbox resource. A null accountId keeps the
+     * existing "all mailboxes" workspace behaviour; a non-null value is the Core mailbox
+     * scope used by both the web workspace and external Agent keys.
+     */
+    public PageResponse<MailboxItemResponse> list(String folder, long page, long pageSize, Long accountId) {
         Long userId = UserContext.requireUserId();
         long safePage = Math.max(page, 1);
         long safeSize = Math.min(Math.max(pageSize, 1), 50);
@@ -58,6 +67,13 @@ public class MailboxService {
             if (mailIds.isEmpty()) {
                 records = List.of();
                 total = 0;
+            } else if (accountId != null) {
+                records = mailboxMapper
+                        .listByMailIdsAndAccount(userId, accountId, mailIds, safeSize, (safePage - 1) * safeSize)
+                        .stream()
+                        .map(this::toResponse)
+                        .toList();
+                total = mailboxMapper.countByMailIdsAndAccount(userId, accountId, mailIds);
             } else {
                 records = mailboxMapper
                         .listByMailIds(userId, mailIds, safeSize, (safePage - 1) * safeSize)
@@ -68,12 +84,21 @@ public class MailboxService {
             }
         } else {
             String normalized = normalizeFolder(folder);
-            records = mailboxMapper
-                    .listByFolder(userId, normalized, safeSize, (safePage - 1) * safeSize)
-                    .stream()
-                    .map(this::toResponse)
-                    .toList();
-            total = mailboxMapper.countByFolder(userId, normalized);
+            if (accountId != null) {
+                records = mailboxMapper
+                        .listByAccountFolder(userId, accountId, normalized, safeSize, (safePage - 1) * safeSize)
+                        .stream()
+                        .map(this::toResponse)
+                        .toList();
+                total = mailboxMapper.countByAccountFolder(userId, accountId, normalized);
+            } else {
+                records = mailboxMapper
+                        .listByFolder(userId, normalized, safeSize, (safePage - 1) * safeSize)
+                        .stream()
+                        .map(this::toResponse)
+                        .toList();
+                total = mailboxMapper.countByFolder(userId, normalized);
+            }
         }
 
         return new PageResponse<>(records, total, safePage, safeSize);

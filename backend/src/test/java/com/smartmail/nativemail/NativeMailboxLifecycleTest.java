@@ -171,8 +171,8 @@ class NativeMailboxLifecycleTest {
                 "VALUES(?, 'legacy.txt', ?, 'BOUND', ?)", userId, attachmentPath, mailId);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_analysis_task WHERE mail_id=?", Long.class, mailId))
                 .isGreaterThanOrEqualTo(0);
-        jdbc.update("INSERT INTO agent_api_key(user_id, mailbox_type, mailbox_id, status) " +
-                "VALUES(?, 'ACCOUNT', ?, 'ACTIVE')", userId, id);
+        jdbc.update("INSERT INTO agent_api_key(user_id, mailbox_type, mailbox_id, name, key_prefix, key_hash, status) " +
+                "VALUES(?, 'ACCOUNT', ?, 'e2e', 'smk_e2e', ?, 'ACTIVE')", userId, id, "hash-" + id);
         jdbc.update("INSERT INTO agent_send_request(request_id, user_id, mailbox_id, status) " +
                 "VALUES(?,?,?,'PENDING')", "req-" + id, userId, id);
 

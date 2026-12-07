@@ -149,12 +149,26 @@ public class AttachmentService {
     }
 
     public org.springframework.core.io.Resource download(Long attachmentId) {
+        return download(attachmentId, null);
+    }
+
+    public org.springframework.core.io.Resource download(Long attachmentId, Long accountId) {
         Long userId = UserContext.requireUserId();
         MailAttachment attachment = mailAttachmentMapper.selectById(attachmentId);
         if (attachment == null) {
             throw new BusinessException(404, "附件不存在");
         }
-        if (attachment.getMailId() != null) {
+        if (accountId != null) {
+            // Scoped callers must resolve the attachment through a mail in that mailbox.
+            // A detached upload is not addressable through a mailbox scope, and missing
+            // versus inaccessible IDs intentionally return the same 404.
+            var item = attachment.getMailId() == null
+                    ? null
+                    : mailboxItemMapper.findVisibleByUserAndMailAndAccount(userId, attachment.getMailId(), accountId);
+            if (item == null) {
+                throw new BusinessException(404, "附件不存在或无权访问");
+            }
+        } else if (attachment.getMailId() != null) {
             var item = mailboxItemMapper.findVisibleByUserAndMail(userId, attachment.getMailId());
             if (item == null) {
                 throw new BusinessException(403, "无权下载该附件");
@@ -199,15 +213,21 @@ public class AttachmentService {
     }
 
     public List<AttachmentResponse> getAttachmentsForMail(Long mailId) {
+        return getAttachmentsForMail(mailId, null);
+    }
+
+    public List<AttachmentResponse> getAttachmentsForMail(Long mailId, Long accountId) {
         List<MailAttachment> attachments = mailAttachmentMapper.listByMailId(mailId);
         List<AttachmentResponse> result = new ArrayList<>();
         for (MailAttachment a : attachments) {
+            String downloadUrl = "/api/v1/attachments/" + a.getId() + "/download"
+                    + (accountId == null ? "" : "?accountId=" + accountId);
             result.add(new AttachmentResponse(
                     a.getId(),
                     a.getOriginalName(),
                     a.getMimeType(),
                     a.getFileSize(),
-                    "/api/v1/attachments/" + a.getId() + "/download"
+                    downloadUrl
             ));
         }
         return result;
