@@ -17,7 +17,7 @@
 
 多账号统一收件箱的阶段记录中，Spring Boot 测试 45 项、前端测试 12 项、Agent 测试 45 项，且前端生产构建通过。回环 GreenMail 联调覆盖 SMTPS 提交、IMAPS 接收、中文正文与附件、重复同步去重、账号和附件隔离、远端已读更新。Gmail 接入有本地合约测试。
 
-本轮前端在原有 12 项测试上新增账号接入、Key/审批、原生邮箱、跨账号回归、会话隔离和竞态用例，共 53 项前端测试通过，`vue-tsc` 与生产构建通过。交互测试使用 API 替身覆盖 QQ 预设、自定义 IMAP/SMTP、连接测试、连接后同步、旧 PROJECT 重连、多把 Key、独立撤销、审批明细与决定、原生邮箱创建/地址确认删除/失败重试，以及来源筛选、分页、附件和回复账号。`npm run test:e2e` 另用真实 Chromium 加 API 替身跑通账号连接、PROJECT 重连、Key 签发、审批和原生邮箱创建/删除的浏览器链路。前端接口已按 `feature/v1-mail-providers`、`feature/v1-core-keys`、`feature/v1-send-approval`、`feature/v1-native-integration` 的最终契约对齐：`CUSTOM` provider、`/mail-accounts/test`、`/mailboxes/ACCOUNT/{id}/agent-keys`、`/agent/approvals` 和 `/native-mailboxes`。这些后端分支尚未合入 `dev/main`，因此真实 Gmail OAuth、QQ 授权、通用 IMAP/SMTP、Key/审批和原生邮箱浏览器链路仍需在合并后单独留证。
+本轮前端在原有 12 项测试上新增账号接入、Key/审批、原生邮箱、跨账号回归、会话隔离和竞态用例，共 53 项前端测试通过，`vue-tsc` 与生产构建通过。交互测试使用 API 替身覆盖 QQ 预设、自定义 IMAP/SMTP、连接测试、连接后同步、旧 PROJECT 重连、多把 Key、独立撤销、审批明细与决定、原生邮箱创建/地址确认删除/失败重试，以及来源筛选、分页、附件和回复账号。`npm run test:e2e` 另用真实 Chromium 加 API 替身跑通账号连接、PROJECT 重连、Key 签发、审批和原生邮箱创建/删除的浏览器链路。前端接口已按 `feature/v1-mail-providers`、`feature/v1-core-keys`、`feature/v1-send-approval`、`feature/v1-native-integration` 的最终契约对齐：`CUSTOM` provider、`/mail-accounts/test`、`/mailboxes/ACCOUNT/{id}/agent-keys`、`/agent/approvals` 和 `/native-mailboxes`。这些后端分支已由 `integration/v1-native` 依次合入，并在真实 Server + MySQL 上完成多 Key、审批、原生邮箱删除/重建的 API 级联合验收；集成分支合入本分支的版本是 `9ae6523`，本分支后续 `afbe944` 的复审加固提交待集成分支再次合入。真实 Gmail OAuth、QQ 授权、通用 IMAP/SMTP、公网域名和真实浏览器 Key/审批/原生邮箱链路仍需单独留证。
 
 ## 代码审查记录
 
@@ -53,7 +53,8 @@
 - 环境：`feature/v1-mail-providers`（`15cb915`）的 Spring Boot + H2 开发配置，Java 21，端口 8080；本工作包前端经 Vite 代理到该后端。
 - 已完成：通过 API 注册测试用户，真实 Chromium 登录工作台并打开邮箱账号弹窗；提交自定义 IMAP 测试后，后端返回 HTTP 500，页面显示「服务器内部错误」且「测试连接」按钮恢复可用。
 - 结论：前端真实请求、错误反馈和 loading 解除路径可用；但 A01.3 的 `POST /mail-accounts/test` 对 `imap.qq.com`、`imap.gmail.com` 和 `127.0.0.1` 都返回 500，真实连接测试与收发被后端缺陷阻塞，需要 A01.3 修复后复测。
-- 缺口：A03/A04/A05 后端分支尚未合入 `dev/main`，本次未用真实 Key、审批、原生邮箱和公网投递完成浏览器链路；真实 Gmail/QQ 凭据、测试域名和 SMTP `RCPT TO` 证据仍未取得。
+- 缺口：A03/A04/A05 后端分支尚未合入 `dev/main`；本次未用真实 Key、审批、原生邮箱和公网投递完成浏览器链路；真实 Gmail/QQ 凭据、测试域名和 SMTP `RCPT TO` 证据仍未取得。
+- 集成分支证据（由集成组执行，非本工作包本轮命令）：`integration/v1-native` 合入 `dev/server`、A01.3、A03、A04 与本分支 `9ae6523` 后，后端 165 项、Server 29 项、前端 51 项测试通过；真实 Server + MySQL 验证了同一原生邮箱三把 Key 的读取/禁止发信/逐封审批/直发、单独撤销、错误与正确地址删除、待审批取消、SMTP `550 5.1.1`、同址重建和重启持久化。该记录仍注明工作台 UI 与真实后端的 Key/审批/原生邮箱链路未做真实浏览器联调。
 - 浏览器替身证据：`npm run test:e2e` 使用真实 Chromium 和按最终契约实现的 `e2e/mock-api.mjs`，覆盖账号连接、PROJECT 重连、Key 签发、审批详情/批准、原生邮箱创建、地址不一致拒绝和完整地址删除。替身不代表真实后端，合并后仍需按上面清单重跑。
 
 ## 真实联调记录
