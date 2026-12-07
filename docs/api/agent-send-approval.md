@@ -101,7 +101,7 @@ Content-Type: application/json
 - `clientRequestId` 可选，用于 Agent 重试去重。同一 Key 的相同 `clientRequestId` 返回原请求；请求内容不同时返回 409。
 - 发信身份固定为 Key 绑定邮箱，请求不能指定 `from`。
 
-`DIRECT` 成功返回立即提交结果；`APPROVAL_REQUIRED` 返回 `202` 和 `requestId`。待审批请求只有在用户批准并实际提交后才变为 `SUBMITTED`。
+`DIRECT` 成功返回立即提交结果；`APPROVAL_REQUIRED` 返回 `202` 和 `requestId`。待审批请求只有在用户批准并实际提交后才变为 `SUBMITTED`。样例见 [agent-send-direct.json](samples/agent-send-direct.json) 与 [agent-send-pending.json](samples/agent-send-pending.json)。
 
 ## 3. 待审批状态
 

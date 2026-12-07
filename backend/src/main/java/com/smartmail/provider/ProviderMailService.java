@@ -290,6 +290,22 @@ public class ProviderMailService {
         }));
     }
 
+    /** Agent 发信使用显式账户和邮箱 ID，不依赖 Web 会话。 */
+    public MailSendResponse sendForUser(long userId, long accountId, SendMailRequest request) {
+        MailSendResponse response = tx.execute(status -> {
+            var account = accounts.require(userId, accountId, true);
+            if (account.secret() == null) throw new BusinessException(400, "发件账号已断开，请先连接");
+            return send(account, request);
+        });
+        if (response == null) throw new BusinessException(400, "邮件提交失败或结果未知");
+        return response;
+    }
+
+    /** 读取已连接邮箱的当前地址，用于确认 Agent Key 的绑定身份没有变化。 */
+    public String mailboxEmail(long userId, long accountId) {
+        return accounts.require(userId, accountId, false).email();
+    }
+
     private MailSendResponse send(MailProvider.Account account, SendMailRequest request) {
         LocalDateTime now = LocalDateTime.now();
         MailMessage message = new MailMessage();

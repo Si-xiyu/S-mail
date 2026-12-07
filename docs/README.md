@@ -9,6 +9,7 @@
 | [运行与部署指南](../RUNNING_GUIDE.md) | 本地启动、MySQL 持久化、构建测试和公网联调 |
 | [前端开发指南](FRONTEND_GUIDE.md) | 查工作台、邮箱选择、发送与详情组件 |
 | [前端 API](api/frontend-api.md) | 查当前 Spring Boot 业务接口 |
+| [Agent 发信与审批 API](api/agent-send-approval.md) | 查 Key 校验、三种发信模式、审批接口与对接契约 |
 | [Agent Plugin API](api/agent-plugin-api.md) | 查 Java 与 Python Agent 之间的内部接口 |
 | [Agent 开发说明](../agent/README.md) | 启动和验证 FastAPI 服务 |
 

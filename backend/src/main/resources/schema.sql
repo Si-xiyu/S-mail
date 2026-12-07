@@ -1,5 +1,7 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS agent_send_attachment;
+DROP TABLE IF EXISTS agent_send_request;
 DROP TABLE IF EXISTS mail_provider_message;
 DROP TABLE IF EXISTS ai_analysis_task;
 DROP TABLE IF EXISTS mail_ai_result;
@@ -195,3 +197,53 @@ CREATE TABLE IF NOT EXISTS mail_provider_message (
 );
 CREATE INDEX idx_provider_mail ON mail_provider_message(account_id, mail_id);
 CREATE INDEX idx_provider_thread ON mail_provider_message(account_id, thread_key);
+
+-- Agent 发信审批：一张请求对应一封具体邮件，附件与正文在批准前固定下来。
+CREATE TABLE IF NOT EXISTS agent_send_request (
+    request_id VARCHAR(64) PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    mailbox_id BIGINT NOT NULL,
+    mailbox_kind VARCHAR(16) NOT NULL DEFAULT 'CONNECTED',
+    mailbox_email VARCHAR(128) NOT NULL,
+    key_id VARCHAR(64) NOT NULL,
+    send_policy VARCHAR(24) NOT NULL,
+    client_request_id VARCHAR(128),
+    payload_hash VARCHAR(64) NOT NULL,
+    recipients_json TEXT NOT NULL,
+    subject VARCHAR(255) NOT NULL,
+    content_text TEXT,
+    content_html TEXT,
+    attachment_count INT NOT NULL DEFAULT 0,
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    reject_reason VARCHAR(500),
+    cancel_reason VARCHAR(500),
+    error_message VARCHAR(500),
+    result_json TEXT,
+    attempts INT NOT NULL DEFAULT 0,
+    version BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_at TIMESTAMP NULL,
+    rejected_at TIMESTAMP NULL,
+    cancelled_at TIMESTAMP NULL,
+    submitting_at TIMESTAMP NULL,
+    submitted_at TIMESTAMP NULL,
+    completed_at TIMESTAMP NULL
+);
+CREATE UNIQUE INDEX uq_agent_send_request_client ON agent_send_request(key_id, client_request_id);
+CREATE INDEX idx_agent_send_request_user_status ON agent_send_request(user_id, status, created_at);
+CREATE INDEX idx_agent_send_request_mailbox ON agent_send_request(user_id, mailbox_id, status);
+
+CREATE TABLE IF NOT EXISTS agent_send_attachment (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    request_id VARCHAR(64) NOT NULL,
+    pending_attachment_id BIGINT,
+    original_name VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(128),
+    file_size BIGINT NOT NULL DEFAULT 0,
+    sha256 VARCHAR(64),
+    storage_path VARCHAR(500) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (request_id) REFERENCES agent_send_request(request_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_agent_send_attachment_request ON agent_send_attachment(request_id);

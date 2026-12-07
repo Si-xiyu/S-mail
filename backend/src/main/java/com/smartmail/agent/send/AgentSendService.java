@@ -1,0 +1,372 @@
+package com.smartmail.agent.send;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartmail.agent.approval.ApprovalStatus;
+import com.smartmail.agent.dto.AgentSendAcceptResponse;
+import com.smartmail.agent.dto.AgentSendMailRequest;
+import com.smartmail.agent.entity.AgentSendAttachment;
+import com.smartmail.agent.entity.AgentSendRequest;
+import com.smartmail.agent.key.AgentKeyPrincipal;
+import com.smartmail.agent.key.AgentKeyService;
+import com.smartmail.agent.key.SendPolicy;
+import com.smartmail.agent.mapper.AgentSendAttachmentMapper;
+import com.smartmail.agent.mapper.AgentSendRequestMapper;
+import com.smartmail.attachment.entity.PendingAttachment;
+import com.smartmail.attachment.service.AttachmentService;
+import com.smartmail.common.exception.BusinessException;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * A04.1：校验 Key 后按 FORBIDDEN / APPROVAL_REQUIRED / DIRECT 处理发信请求。
+ * 发信身份取 Key 绑定邮箱，待审批请求会保存固定后的收件人、正文和附件摘要。
+ */
+@Service
+public class AgentSendService {
+
+    private final AgentKeyService keys;
+    private final AgentMailboxGateway gateway;
+    private final AgentSendRequestMapper requests;
+    private final AgentSendAttachmentMapper attachmentRows;
+    private final AttachmentService attachmentService;
+    private final ObjectMapper json;
+    private final TransactionTemplate tx;
+
+    public AgentSendService(AgentKeyService keys, AgentMailboxGateway gateway,
+                            AgentSendRequestMapper requests, AgentSendAttachmentMapper attachmentRows,
+                            AttachmentService attachmentService, ObjectMapper json, TransactionTemplate tx) {
+        this.keys = keys;
+        this.gateway = gateway;
+        this.requests = requests;
+        this.attachmentRows = attachmentRows;
+        this.attachmentService = attachmentService;
+        this.json = json;
+        this.tx = tx;
+    }
+
+    public AgentSendAcceptResponse send(String rawKey, AgentSendMailRequest request) {
+        AgentKeyPrincipal principal = keys.authenticate(rawKey);
+        if (principal.sendPolicy() == SendPolicy.FORBIDDEN) {
+            throw new BusinessException(403, "该 Agent Key 禁止发信");
+        }
+        Normalized normalized = normalize(request);
+        String mailboxEmail = gateway.resolveEmail(principal);
+        if (!mailboxEmail.equalsIgnoreCase(principal.mailboxEmail())) {
+            throw new BusinessException(409, "Key 绑定邮箱与当前邮箱身份不一致，请重新签发或绑定 Key");
+        }
+
+        List<DecodedAttachment> decoded = decodeAttachments(request.attachments());
+        String payloadHash = payloadHash(normalized, decoded, principal);
+
+        if (hasText(request.clientRequestId())) {
+            AgentSendRequest existing = requests.findByKeyAndClientRequestId(
+                    principal.keyId(), request.clientRequestId().trim());
+            if (existing != null) {
+                if (!payloadHash.equals(existing.getPayloadHash())) {
+                    throw new BusinessException(409, "clientRequestId 已用于不同的发信内容");
+                }
+                return responseFor(existing, "请求已存在，返回当前状态");
+            }
+        }
+
+        List<PendingAttachment> stored = new ArrayList<>();
+        AgentSendRequest row = newRequest(principal, mailboxEmail, normalized, decoded, payloadHash, request);
+        boolean direct = principal.sendPolicy() == SendPolicy.DIRECT;
+        row.setStatus(direct ? ApprovalStatus.APPROVED : ApprovalStatus.PENDING);
+        if (direct) {
+            row.setApprovedAt(LocalDateTime.now());
+        }
+        try {
+            for (DecodedAttachment file : decoded) {
+                stored.add(attachmentService.storeForUser(
+                        principal.userId(), file.name(), file.mimeType(), file.content()));
+            }
+            persist(row, stored);
+        } catch (RuntimeException ex) {
+            for (PendingAttachment pending : stored) {
+                attachmentService.discardPendingForUser(pending.getId(), principal.userId());
+            }
+            throw ex;
+        }
+
+        if (!direct) {
+            return new AgentSendAcceptResponse(row.getRequestId(), ApprovalStatus.PENDING,
+                    principal.sendPolicy().name(), mailboxEmail, null, "已创建待审批请求，用户批准后才会提交");
+        }
+        return executeDirect(principal, row);
+    }
+
+    private AgentSendAcceptResponse executeDirect(AgentKeyPrincipal principal, AgentSendRequest row) {
+        LocalDateTime now = LocalDateTime.now();
+        int claimed = requests.claimForSubmission(row.getRequestId(), row.getUserId(), ApprovalStatus.APPROVED, now);
+        if (claimed == 0) {
+            AgentSendRequest current = requests.findByRequestIdAndUser(row.getRequestId(), row.getUserId());
+            return responseFor(current, "请求已被其他执行者处理，返回当前状态");
+        }
+        AgentOutgoingMessage message = outgoing(row, attachmentRows.listByRequestId(row.getRequestId()));
+        AgentSubmission result = submitAndRecord(principal, row, message);
+        return new AgentSendAcceptResponse(row.getRequestId(), result.status(), principal.sendPolicy().name(),
+                row.getMailboxEmail(), result, directMessage(result));
+    }
+
+    AgentSubmission submitAndRecord(AgentKeyPrincipal principal, AgentSendRequest row, AgentOutgoingMessage message) {
+        AgentSubmission result;
+        try {
+            result = gateway.submit(principal, row.getMailboxEmail(), message);
+        } catch (RuntimeException ex) {
+            result = AgentSubmission.unknown("邮件已发起提交但结果未知，请先检查发件箱再决定是否重试");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        String resultJson;
+        try {
+            resultJson = json.writeValueAsString(result);
+        } catch (Exception ex) {
+            resultJson = null;
+        }
+        LocalDateTime submittedAt = ApprovalStatus.SUBMITTED.equals(result.status()) ? now : null;
+        requests.completeSubmission(row.getRequestId(), row.getUserId(), result.status(), resultJson,
+                result.error(), submittedAt, now);
+        return result;
+    }
+
+    private void persist(AgentSendRequest row, List<PendingAttachment> stored) {
+        tx.executeWithoutResult(status -> {
+            requests.insert(row);
+            for (PendingAttachment pending : stored) {
+                AgentSendAttachment attachment = new AgentSendAttachment();
+                attachment.setRequestId(row.getRequestId());
+                attachment.setPendingAttachmentId(pending.getId());
+                attachment.setOriginalName(pending.getOriginalName());
+                attachment.setMimeType(pending.getMimeType());
+                attachment.setFileSize(pending.getFileSize());
+                attachment.setSha256(pending.getSha256());
+                attachment.setStoragePath(pending.getStoragePath());
+                attachment.setCreatedAt(LocalDateTime.now());
+                attachmentRows.insert(attachment);
+            }
+        });
+    }
+
+    private AgentSendRequest newRequest(AgentKeyPrincipal principal, String mailboxEmail, Normalized normalized,
+                                        List<DecodedAttachment> decoded, String payloadHash,
+                                        AgentSendMailRequest request) {
+        AgentSendRequest row = new AgentSendRequest();
+        row.setRequestId("asr_" + UUID.randomUUID().toString().replace("-", ""));
+        row.setUserId(principal.userId());
+        row.setMailboxId(principal.mailboxId());
+        row.setMailboxKind(principal.mailboxKind().name());
+        row.setMailboxEmail(mailboxEmail);
+        row.setKeyId(principal.keyId());
+        row.setSendPolicy(principal.sendPolicy().name());
+        row.setClientRequestId(hasText(request.clientRequestId()) ? request.clientRequestId().trim() : null);
+        row.setPayloadHash(payloadHash);
+        row.setRecipientsJson(writeJson(recipients(normalized)));
+        row.setSubject(normalized.subject());
+        row.setContentText(normalized.contentText());
+        row.setContentHtml(normalized.contentHtml());
+        row.setAttachmentCount(decoded.size());
+        row.setAttempts(0);
+        row.setVersion(0L);
+        row.setCreatedAt(LocalDateTime.now());
+        row.setUpdatedAt(row.getCreatedAt());
+        return row;
+    }
+
+    AgentOutgoingMessage outgoing(AgentSendRequest row, List<AgentSendAttachment> attachments) {
+        Recipients recipients = readRecipients(row.getRecipientsJson());
+        return new AgentOutgoingMessage(recipients.to(), recipients.cc(), recipients.bcc(), row.getSubject(),
+                row.getContentText(), row.getContentHtml(),
+                attachments.stream().map(AgentSendAttachment::getPendingAttachmentId).toList());
+    }
+
+    private AgentSendAcceptResponse responseFor(AgentSendRequest existing, String message) {
+        if (existing == null) {
+            throw new BusinessException(404, "发信请求不存在");
+        }
+        AgentSubmission result = null;
+        if (hasText(existing.getResultJson())) {
+            try {
+                result = json.readValue(existing.getResultJson(), AgentSubmission.class);
+            } catch (Exception ignored) {
+                result = AgentSubmission.statusOnly(existing.getStatus(), existing.getErrorMessage());
+            }
+        } else if (!ApprovalStatus.PENDING.equals(existing.getStatus())
+                && !ApprovalStatus.APPROVED.equals(existing.getStatus())) {
+            result = AgentSubmission.statusOnly(existing.getStatus(), existing.getErrorMessage());
+        }
+        return new AgentSendAcceptResponse(existing.getRequestId(), existing.getStatus(), existing.getSendPolicy(),
+                existing.getMailboxEmail(), result, message);
+    }
+
+    private String directMessage(AgentSubmission result) {
+        return switch (result.status()) {
+            case ApprovalStatus.SUBMITTED -> "邮件已提交";
+            case ApprovalStatus.FAILED -> "邮件未提交，请修复后重试";
+            default -> "邮件提交结果未知，请先检查发件箱";
+        };
+    }
+
+    private Normalized normalize(AgentSendMailRequest request) {
+        String subject = request.subject() == null ? "" : request.subject().trim();
+        if (subject.isBlank()) {
+            throw new BusinessException(400, "邮件主题不能为空");
+        }
+        String text = request.contentText();
+        String html = request.contentHtml();
+        if (!hasText(text) && !hasText(html)) {
+            throw new BusinessException(400, "正文不能为空");
+        }
+        if (!hasText(text)) {
+            text = html.replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+        }
+        List<String> to = addresses(request.to(), "收件人", true);
+        List<String> cc = addresses(request.cc(), "抄送", false);
+        List<String> bcc = addresses(request.bcc(), "密送", false);
+        return new Normalized(to, cc, bcc, subject, text, html);
+    }
+
+    private List<String> addresses(List<String> values, String field, boolean required) {
+        if (values == null || values.isEmpty()) {
+            if (required) {
+                throw new BusinessException(400, field + "不能为空");
+            }
+            return List.of();
+        }
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        for (String value : values) {
+            if (value == null || value.isBlank()) {
+                throw new BusinessException(400, field + "地址不能为空");
+            }
+            try {
+                InternetAddress address = new InternetAddress(value.trim(), true);
+                address.validate();
+                String normalized = address.getAddress();
+                if (normalized == null || normalized.isBlank() || normalized.length() > 320) {
+                    throw new BusinessException(400, "存在无效的" + field + "地址");
+                }
+                seen.add(normalized.toLowerCase(Locale.ROOT));
+            } catch (AddressException ex) {
+                throw new BusinessException(400, "存在无效的" + field + "地址");
+            }
+        }
+        if (required && seen.isEmpty()) {
+            throw new BusinessException(400, field + "不能为空");
+        }
+        return List.copyOf(seen);
+    }
+
+    private List<DecodedAttachment> decodeAttachments(List<AgentSendMailRequest.Attachment> attachments) {
+        if (attachments == null || attachments.isEmpty()) {
+            return List.of();
+        }
+        List<DecodedAttachment> decoded = new ArrayList<>();
+        for (AgentSendMailRequest.Attachment attachment : attachments) {
+            byte[] content;
+            String base64 = attachment.contentBase64() == null ? "" : attachment.contentBase64().trim();
+            try {
+                content = Base64.getDecoder().decode(base64);
+            } catch (IllegalArgumentException ex) {
+                try {
+                    content = Base64.getUrlDecoder().decode(base64);
+                } catch (IllegalArgumentException ignored) {
+                    throw new BusinessException(400, "附件内容不是有效的 Base64");
+                }
+            }
+            if (content.length == 0) {
+                throw new BusinessException(400, "附件不能为空");
+            }
+            decoded.add(new DecodedAttachment(attachment.name(), attachment.mimeType(), content));
+        }
+        return decoded;
+    }
+
+    private String payloadHash(Normalized normalized, List<DecodedAttachment> attachments, AgentKeyPrincipal principal) {
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("keyId", principal.keyId());
+        canonical.put("mailboxKind", principal.mailboxKind().name());
+        canonical.put("mailboxId", principal.mailboxId());
+        canonical.put("sendPolicy", principal.sendPolicy().name());
+        canonical.put("to", normalized.to());
+        canonical.put("cc", normalized.cc());
+        canonical.put("bcc", normalized.bcc());
+        canonical.put("subject", normalized.subject());
+        canonical.put("contentText", normalized.contentText());
+        canonical.put("contentHtml", normalized.contentHtml());
+        canonical.put("attachments", attachments.stream().map(file -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", file.name());
+            item.put("mimeType", file.mimeType());
+            item.put("size", file.content().length);
+            item.put("sha256", sha256(file.content()));
+            return item;
+        }).toList());
+        return sha256(writeJson(canonical).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private Recipients recipients(Normalized normalized) {
+        return new Recipients(normalized.to(), normalized.cc(), normalized.bcc());
+    }
+
+    private Recipients readRecipients(String value) {
+        try {
+            return json.readValue(value, Recipients.class);
+        } catch (Exception ex) {
+            throw new IllegalStateException("审批请求的收件人记录无法读取", ex);
+        }
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (Exception ex) {
+            throw new IllegalStateException("无法序列化审批请求", ex);
+        }
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder builder = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                builder.append(String.format("%02x", b));
+            }
+            return builder.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private record Normalized(List<String> to, List<String> cc, List<String> bcc, String subject,
+                              String contentText, String contentHtml) {
+    }
+
+    record Recipients(List<String> to, List<String> cc, List<String> bcc) {
+        Recipients {
+            to = to == null ? List.of() : List.copyOf(to);
+            cc = cc == null ? List.of() : List.copyOf(cc);
+            bcc = bcc == null ? List.of() : List.copyOf(bcc);
+        }
+    }
+
+    private record DecodedAttachment(String name, String mimeType, byte[] content) {
+    }
+}
