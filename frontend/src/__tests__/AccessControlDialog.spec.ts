@@ -381,6 +381,30 @@ describe('AccessControlDialog', () => {
     expect(adminStore.pendingApprovalCount).toBe(0)
   })
 
+  it('resets native loading when deletion fails while a list is in flight', async () => {
+    let resolveList!: (value: Awaited<ReturnType<typeof apiClient.listNativeMailboxes>>) => void
+    vi.mocked(apiClient.listNativeMailboxes).mockReturnValue(new Promise(resolve => {
+      resolveList = resolve
+    }))
+    vi.mocked(apiClient.deleteNativeMailbox).mockRejectedValue(new Error('delete failed'))
+
+    const adminStore = useMailboxAdminStore()
+    adminStore.nativeMailboxes = [{
+      id: 12,
+      accountId: 12,
+      address: 'review@smail.local',
+      status: 'ACTIVE',
+      createdAt: '2026-12-07T08:00:00'
+    }]
+    const stale = adminStore.loadNativeMailboxes()
+    await expect(adminStore.deleteNativeMailbox(12, 'review@smail.local')).rejects.toThrow('delete failed')
+    expect(adminStore.nativeLoading).toBe(false)
+
+    resolveList([])
+    await stale
+    expect(adminStore.nativeMailboxes.map(item => item.id)).toEqual([12])
+  })
+
   it('does not fall back to another mailbox when the requested target is missing', async () => {
     const wrapper = mountDialog({ initialAccountId: 34 })
     await flushPromises()

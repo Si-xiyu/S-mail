@@ -121,8 +121,10 @@ export const useMailStore = defineStore('mail', () => {
 
   // ============ 内部辅助 ============
   const syncUserSettings = async () => {
+    const version = sessionVersion
     try {
       const profile = await apiClient.getCurrentUser()
+      if (version !== sessionVersion) return
       user.value = {
         id: profile.id.toString(),
         email: profile.email,
@@ -249,6 +251,8 @@ export const useMailStore = defineStore('mail', () => {
     total.value = 0
     page.value = 1
     unreadCount.value = 0
+    isLoading.value = false
+    briefingLoading.value = false
     agentHealth.value = null
     userSettings.value = {
       aiEnabled: true,
@@ -868,7 +872,9 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   const updateSettings = async (patch: UpdateUserSettingsPayload): Promise<UserSettings> => {
+    const version = sessionVersion
     const updated = await apiClient.updateUserSettings(patch)
+    if (version !== sessionVersion) return updated
     const wasAi = userSettings.value.aiEnabled
     userSettings.value = updated
     if (!updated.aiEnabled && currentLabel.value in SMART_VIEW_MAP) {

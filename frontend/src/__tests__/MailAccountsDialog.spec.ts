@@ -173,6 +173,19 @@ describe('MailAccountsDialog', () => {
     expect(row.findAll('button')).toHaveLength(0)
   })
 
+  it('treats isNative accounts as read-only even without the NATIVE provider value', async () => {
+    vi.mocked(apiClient.listMailAccounts).mockResolvedValue([
+      account({ id: 35, provider: 'PROJECT', email: 'native@smail.local', isNative: true })
+    ])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const row = wrapper.findAll('.account-row').find(item => item.text().includes('native@smail.local'))!
+    expect(row.text()).toContain('请在「原生邮箱」中管理')
+    expect(row.findAll('button')).toHaveLength(0)
+  })
+
   it('restores the legacy PROJECT reconnect payload without sending IMAP fields', async () => {
     vi.mocked(apiClient.listMailAccounts).mockResolvedValue([
       account({ id: 3, provider: 'PROJECT', email: 'project@smail.local' })
