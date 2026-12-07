@@ -80,7 +80,7 @@ public class InternalAgentKeyController {
             @RequestHeader("X-Internal-Token") String token,
             @PathVariable String mailboxType,
             @PathVariable Long mailboxId,
-            @RequestBody(required = false) RevokeAgentKeysRequest request,
+            @Valid @RequestBody(required = false) RevokeAgentKeysRequest request,
             HttpServletRequest httpRequest
     ) {
         verifyToken(token);

@@ -68,7 +68,7 @@ public class AgentKeyController {
     public ApiResponse<RevokeAgentKeysResponse> revokeAll(
             @PathVariable String mailboxType,
             @PathVariable Long mailboxId,
-            @RequestBody(required = false) RevokeAgentKeysRequest request
+            @Valid @RequestBody(required = false) RevokeAgentKeysRequest request
     ) {
         Long userId = UserContext.requireUserId();
         String reason = request == null ? "owner revoked all" : request.reason();

@@ -53,7 +53,7 @@ public class AgentKeyAuthFilter extends OncePerRequestFilter {
                                     @NonNull FilterChain chain) throws ServletException, IOException {
         String rawKey = extractRawKey(request);
         if (rawKey == null || rawKey.isBlank()) {
-            auditMissing(request, null);
+            auditMissing(request);
             reject(response, "缺少 Agent Key");
             return;
         }
@@ -90,9 +90,9 @@ public class AgentKeyAuthFilter extends OncePerRequestFilter {
         }
     }
 
-    private void auditMissing(HttpServletRequest request, String reason) {
+    private void auditMissing(HttpServletRequest request) {
         auditService.record(null, null, null, null, "anonymous", "AUTHENTICATE",
-                request.getRequestURI(), false, reason == null ? "MISSING_KEY" : reason, request);
+                request.getRequestURI(), false, "MISSING_KEY", request);
     }
 
     private String extractRawKey(HttpServletRequest request) {
