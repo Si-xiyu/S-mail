@@ -60,3 +60,13 @@ smartmail:
     encryption-secret: ${SMARTMAIL_ENCRYPTION_SECRET:${smartmail.auth.token-secret}}
   storage:
     attachment-path: ${SMARTMAIL_STORAGE_PATH:./storage/attachments}
+  # 原生邮箱 Core 侧配置。Server 为独立进程，仅通过内部 HTTP 访问。
+  native:
+    base-url: ${SMARTMAIL_NATIVE_SERVER_BASE_URL:}
+    token: ${SMARTMAIL_NATIVE_SERVER_TOKEN:}
+    domain: ${SMARTMAIL_NATIVE_MAIL_DOMAIN:}
+    connect-timeout-ms: ${SMARTMAIL_NATIVE_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${SMARTMAIL_NATIVE_READ_TIMEOUT_MS:15000}
+    max-raw-bytes: ${SMARTMAIL_NATIVE_MAX_RAW_BYTES:20971520}
+    sync-page-size: ${SMARTMAIL_NATIVE_SYNC_PAGE_SIZE:100}
+    sync-max-pages: ${SMARTMAIL_NATIVE_SYNC_MAX_PAGES:10}
