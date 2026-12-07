@@ -74,3 +74,32 @@
 - **Core 侧旧 Key/旧审批失效**：属于联合验收项，尚未在本仓 Core 中实现。契约要求 Core 在删除开始前 fail-closed 关闭 Key/审批，Server 返回 `200 DELETED` 且旧 ID `GET 410` 后才标记删除完成；联调时需验证旧 Key 请求被拒、旧审批执行被取消且不能再次提交。
 - **真实删除后 `550`**：本机已验证；公网需用 `swaks --to <地址> --server <MX>:25 --quit-after RCPT` 复验，并保留 SMTP 响应。
 - 复验步骤与 DNS 示例见[原生邮箱与 SMail Server 选型](./native-mail-server.md#5-外测复验步骤)。
+
+## 代码审查轮次（Server）
+
+### 第 1 轮 · 2026-12-07
+
+- **覆盖提交**：`ab71741`、`2b27638`、`63bb8e3`、`af9da72`、`7e78e3a`、`e2d6ee1`、`f872e8d`（`dev/main..f872e8d`，55 文件）。
+- **执行方式**：DSH `subagent` 工具启动独立 reviewer `codex-reviewer-1`，由它调用本机 Codex CLI（provider `openai`、model `gpt-6.2-sol`、`-s read-only`），保持现有 DSH/Codex 配置。
+- **Codex 结果**：Codex 进程退出码 **101**，输出文件 0 字节；stderr 为 `responses_websocket failed to connect`、`Reconnecting...` 和 `failed printing to stderr: Resource temporarily unavailable`。**没有可引用的 Codex 最终报告**，未伪称成功。随后由该独立 reviewer 做只读人工核对，以下 findings 均来自 reviewer 人工审查/实测。
+- **审查发现**：1 个 P1、12 个 P2；无 P0。
+  - P1-1：一个收件人临时失败会 `break`，后续收件人从未尝试；重试耗尽时把未尝试收件人也标 `FAILED`。
+  - P2-1：主题 >998 被数据库约束拒绝后误报 `409 CONFLICT`。
+  - P2-2：DATA 后逐个收件人写入，后续收件人删除时前面已落盘却返回整封 `451`。
+  - P2-3：入站唯一键之外的完整性错误处理不精确；MySQL `TEXT` 容量不足。
+  - P2-4：缺参/类型错误/405/未知路径被兜底成 500。
+  - P2-5：启动孤儿目录清理在数据库指向错误时可能不可逆删除邮件。
+  - P2-6：chunked 请求可绕过请求体大小限制。
+  - P2-7：SMTP 入站使用无界线程池/连接内存上限偏弱。
+  - P2-8：入站未写 `Received`/`Return-Path`。
+  - P2-9：MIME 单点解析失败会丢整封元数据；递归无深度上限。
+  - P2-10：附件超过上限静默丢弃。
+  - P2-11：出站 raw 终态不清理。
+  - P2-12：`native_attachment(mailbox_id)` 缺索引。
+- **修复提交**：`38d2c29`。
+  - 逐收件人 `attempts`、`lastError`，临时失败不再 `break`；只有该收件人自身重试耗尽才 `FAILED`，已送达不重投。
+  - DATA 后对全部收件人加锁并在单事务写入，任一删除则整封回滚 `451`；新增 `OutboundRetryTest`、`SmtpInboundTest.deletingRecipientAfterDataCommandRollsBackAllRecipients`。
+  - 主题长度/数据库约束错误 → 400；Spring MVC 缺参/类型/405/未知路径 → 400/405/404；chunked 提交 → 413。
+  - 增加 `lease_token` 防止过期 Worker 覆盖；终态清理出站 raw；入站附件超限 552；`Received`/`Return-Path`；MIME 深度与字段级容错；孤儿清理改为 `SMARTMAIL_NATIVE_CLEANUP_ORPHANS` 显式开关；附件 mailbox 索引与 MySQL JSON 列类型补齐。
+- **复测证据**：`cd server && mvn test` → `tests=22 failures=0 errors=0 skipped=0`。手工启动（H2 新库、`smail.test`、HTTP 18090、SMTP 12525）验证：创建 → SMTP 投递 → 列表读取 → 原文含 `Received`/`Return-Path` → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 同地址重建新 ID → 旧 ID `GET 410` → 旧 ID 删除重试 `alreadyDeleted=true` 且新邮箱仍 `200`；长主题 `400`、缺参 `400`、未知路径 `404`、chunked `413`。
+- **仍未覆盖**：真实 Gmail/QQ 双向投递、真实域名/DNS/TLS/PTR、MySQL 真机、公网 25 端口；P2-7 的资源上限仍是“有界线程池 + 单连接超时”，未做流式落盘/按 IP 限流；MIME 已在字段级容错并限制深度，但单个损坏 part 仍可能跳过其兄弟 part；Core 旧 Key/旧审批失效仍属联合验收项。
