@@ -86,21 +86,29 @@ public class InternalAgentKeyController {
     public ApiResponse<RevokeAgentKeysResponse> revokeAll(
             @RequestHeader(value = "X-Internal-Token", required = false) String token,
             @PathVariable String mailboxType,
-            @PathVariable Long mailboxId,
+            @PathVariable String mailboxId,
             @Valid @RequestBody(required = false) RevokeAgentKeysRequest request,
             HttpServletRequest httpRequest
     ) {
         String resource = "mailbox:" + mailboxType + ":" + mailboxId;
         if (!tokenMatches(token)) {
-            auditService.record(null, null, mailboxType, mailboxId, "internal", "KEY_REVOKE_ALL",
+            auditService.record(null, null, mailboxType, null, "internal", "KEY_REVOKE_ALL",
                     resource, false, "INVALID_INTERNAL_TOKEN", httpRequest);
             throw new BusinessException(403, "无效 internal token");
         }
+        long parsedMailboxId;
+        try {
+            parsedMailboxId = Long.parseLong(mailboxId);
+        } catch (NumberFormatException ex) {
+            auditService.record(null, null, mailboxType, null, "internal", "KEY_REVOKE_ALL",
+                    resource, false, "INVALID_MAILBOX_REF", httpRequest);
+            throw new BusinessException(400, "邮箱 ID 无效");
+        }
         MailboxRef mailbox;
         try {
-            mailbox = MailboxRef.of(mailboxType, mailboxId);
+            mailbox = MailboxRef.of(mailboxType, parsedMailboxId);
         } catch (BusinessException ex) {
-            auditService.record(null, null, mailboxType, mailboxId, "internal", "KEY_REVOKE_ALL",
+            auditService.record(null, null, mailboxType, parsedMailboxId, "internal", "KEY_REVOKE_ALL",
                     resource, false, "INVALID_MAILBOX_REF", httpRequest);
             throw ex;
         }

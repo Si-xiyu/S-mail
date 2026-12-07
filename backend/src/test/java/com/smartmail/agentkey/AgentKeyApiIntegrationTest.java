@@ -263,6 +263,15 @@ class AgentKeyApiIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"should not run\"}"))
                 .andExpect(status().isForbidden());
+        http.perform(post("/internal/v1/mailboxes/ACCOUNT/not-a-number/agent-keys/revoke-all")
+                        .header("X-Internal-Token", INTERNAL_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"bad id\"}"))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE action='KEY_REVOKE_ALL' AND decision='DENY' AND reason='INVALID_MAILBOX_REF'
+                """, Integer.class)).isGreaterThanOrEqualTo(1);
 
         // Internal approval verification sees mailbox identity, read and send policy.
         http.perform(post("/internal/v1/agent-keys/verify")

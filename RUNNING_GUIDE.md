@@ -42,7 +42,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库依次执行一次 [03_mail_accounts.sql](./backend/src/main/resources/db/mysql/03_mail_accounts.sql) 和 [04_agent_keys.sql](./backend/src/main/resources/db/mysql/04_agent_keys.sql)。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库：尚未执行过 03 的库依次执行 [03_mail_accounts.sql](./backend/src/main/resources/db/mysql/03_mail_accounts.sql) 和 [04_agent_keys.sql](./backend/src/main/resources/db/mysql/04_agent_keys.sql)；已经执行过 03 的库只执行 04。04 使用幂等建表和索引检查，可重复执行。持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
 ```bash
 cd backend

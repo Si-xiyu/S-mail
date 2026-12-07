@@ -41,3 +41,19 @@ CREATE TABLE IF NOT EXISTS agent_access_audit (
     INDEX idx_agent_audit_mailbox (mailbox_type, mailbox_id, created_at),
     INDEX idx_agent_audit_decision (decision, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Databases that created agent_api_key with an earlier script may lack this index.
+SET @agent_key_mailbox_idx = (
+    SELECT COUNT(*) FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'agent_api_key'
+      AND index_name = 'idx_agent_key_mailbox_id'
+);
+SET @agent_key_mailbox_sql = IF(
+    @agent_key_mailbox_idx = 0,
+    'ALTER TABLE agent_api_key ADD INDEX idx_agent_key_mailbox_id (mailbox_type, mailbox_id, status)',
+    'SELECT 1'
+);
+PREPARE agent_key_mailbox_stmt FROM @agent_key_mailbox_sql;
+EXECUTE agent_key_mailbox_stmt;
+DEALLOCATE PREPARE agent_key_mailbox_stmt;
