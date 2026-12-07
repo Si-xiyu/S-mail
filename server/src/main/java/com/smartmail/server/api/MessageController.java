@@ -1,13 +1,19 @@
 package com.smartmail.server.api;
 
 import com.smartmail.server.service.NativeMessageService;
+import com.smartmail.server.service.OutboundSubmissionService;
+import jakarta.validation.Valid;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -19,9 +25,20 @@ import java.nio.charset.StandardCharsets;
 @RequestMapping("/internal/v1/native/mailboxes/{mailboxId}/messages")
 public class MessageController {
     private final NativeMessageService messages;
+    private final OutboundSubmissionService submissions;
 
-    public MessageController(NativeMessageService messages) {
+    public MessageController(NativeMessageService messages, OutboundSubmissionService submissions) {
         this.messages = messages;
+        this.submissions = submissions;
+    }
+
+    @PostMapping
+    public ResponseEntity<SubmissionDtos.SubmissionResponse> submit(
+            @PathVariable String mailboxId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody SubmissionDtos.SubmitRequest request) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(submissions.submit(mailboxId, idempotencyKey, request));
     }
 
     @GetMapping
