@@ -167,18 +167,30 @@ public class DeliveryService {
 
     /** Removes raw files whose status was already terminal when the process crashed. */
     public void cleanupTerminalRawFiles() {
-        for (Submission submission : repository.terminalSubmissions(1000)) {
-            if (submission.rawPath() != null && storage.exists(submission.rawPath())) {
-                cleanupRaw(submission);
+        for (int round = 0; round < 100; round++) {
+            List<Submission> rows = repository.terminalSubmissionsWithRaw(1000);
+            if (rows.isEmpty()) return;
+            boolean progress = false;
+            for (Submission submission : rows) {
+                if (!storage.exists(submission.rawPath())) {
+                    repository.clearRawPath(submission.id());
+                    progress = true;
+                } else if (cleanupRaw(submission)) {
+                    progress = true;
+                }
             }
+            if (!progress || rows.size() < 1000) return;
         }
     }
 
-    private void cleanupRaw(Submission submission) {
+    private boolean cleanupRaw(Submission submission) {
         try {
             storage.delete(submission.rawPath());
+            repository.clearRawPath(submission.id());
+            return true;
         } catch (RuntimeException ex) {
             log.warn("Could not remove terminal outbound raw file for {}", submission.id(), ex);
+            return false;
         }
     }
 

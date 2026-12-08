@@ -104,6 +104,8 @@ public class MessageStorage {
             for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);
             }
+        } catch (java.nio.file.NoSuchFileException alreadyGone) {
+            // Another concurrent deletion completed first; the filesystem goal is satisfied.
         }
     }
 

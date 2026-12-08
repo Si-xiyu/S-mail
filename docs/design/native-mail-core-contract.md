@@ -250,9 +250,10 @@ Idempotency-Key: <Core 生成的唯一键，建议 UUID>
 - `Idempotency-Key` 相同且邮箱相同：返回第一次创建的 submission（`202` 或当前状态），不会重复发送。建议 Core 对同一审批固定使用一个 Key。
 - 未带 Key：每次请求创建新 submission；Core 应在超时后先查询该邮箱的 submissions，避免重复发送。
 - 邮箱不存在/已删除/正在删除：`404`/`410`/`409`。
-- 收件人为空、地址非法、附件超限、正文超限：`400`，不会创建 submission。
+- 收件人为空、地址非法、附件数量超限：`400`，不会创建 submission；正文/请求体/附件总量超过大小上限：`413 MESSAGE_TOO_LARGE`。
 - 发件地址固定为该原生邮箱地址；Core 不能通过请求覆盖 `From`。
 - 附件以 base64 内联提交；请求体、构建后的 `.eml` 和附件总量都受 `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES` 约束，超出返回 `413 {"code":"MESSAGE_TOO_LARGE"}`。
+- V1 的提交接口要求带 `Content-Length`；`Transfer-Encoding: chunked` 返回 `413 MESSAGE_TOO_LARGE`，Core 应使用普通 JSON 请求体。
 - 只接受单个 mailbox 地址；RFC 邮件组会被拒绝，避免绕过实际收件人数上限。
 - 同一 submission 的 SMTP 投递采用**至少一次**语义：连接在 DATA 后中断时可能重复投递。Core 不应在未查询状态前重新提交；重复投递由对端按 `Message-ID` 处理。
 

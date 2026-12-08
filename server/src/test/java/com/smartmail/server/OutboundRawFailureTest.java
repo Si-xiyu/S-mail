@@ -87,6 +87,12 @@ class OutboundRawFailureTest {
         assertThat(repository.claimSubmission(submissionId, "old-token", now)).isEqualTo(1);
         repository.requeueStaleDelivering(now + 1000, now);
         assertThat(repository.claimSubmission(submissionId, "new-token", now + 2000)).isEqualTo(1);
+        String address = repository.listSubmissionRecipients(submissionId).get(0).address();
+        assertThat(repository.updateSubmissionRecipient(submissionId, address, "FAILED", 1,
+                "old worker", "old-token")).isZero();
+        assertThat(repository.listSubmissionRecipients(submissionId).get(0).status()).isEqualTo("PENDING");
+        assertThat(repository.updateSubmissionRecipient(submissionId, address, "DELIVERED", 1,
+                null, "new-token")).isEqualTo(1);
         Submission stale = withStatus(repository.findSubmission(submissionId).orElseThrow(), "FAILED", now);
         assertThat(repository.updateSubmissionIfDelivering(stale, "old-token")).isZero();
         assertThat(repository.updateSubmissionIfDelivering(stale, "new-token")).isEqualTo(1);

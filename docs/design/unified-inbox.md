@@ -257,6 +257,30 @@ A04.1–A04.2 阶段新增后端测试覆盖 Key 校验、直发/审批/禁止�
 - **复测证据**：`cd server && mvn test` → `tests=29 failures=0 errors=0 skipped=0`。新增测试：`OutboundRawFailureTest`（raw 缺失终态、lease 过期保护）、`SmtpLimitTest`（552）、`SmtpInboundTest`（无 Message-ID、命名 text 附件、附件 552）、`MailboxLifecycleTest`（DELETING 重试、非法 localPart）、`OutboundSubmissionTest`（chunked 413、null 附件）。手工启动最终版本再次验证：创建 → SMTP 投递 → 原文含 `Received`/`Return-Path` → 未知 RCPT `550 5.1.1` → 删除 → 删除后 RCPT `550 5.1.1` → 同地址重建 → 旧 ID `410` → 旧 ID 删除重试 `alreadyDeleted=true` 且新邮箱 `200`；非法地址查询 `400`、chunked `413`。
 - **仍未覆盖**：F9 资源上限仍为“有界线程池 + 单连接超时”，未流式落盘/按 IP 限流；F8 的 lease 并发压测、真实进程崩溃恢复仍以单元/顺序测试为主；MySQL 真机迁移未执行；真实 Gmail/QQ/公网 DNS/25 端口/Core 旧 Key 与审批失效仍属外测/联合验收。
 
+### 第 3 轮 · 2026-12-07（最终修复后 DSH 复审）
+
+- **覆盖提交**：`e57acd6..38b394f`（第二轮修复后的最终代码），并在完整 `dev/main..38b394f` 上回归。
+- **执行方式**：Codex 因 usage limit/网络不可用，改用 DSH 原生 subagent。首次 `final-reviewer` 未产出结果即失败；重试的 `final-reviewer-2` 完成只读审查。无 Codex 输出，未伪称。
+- **审查发现**：1 个 P1、11 个 P2；无 P0。
+  - P1-1：552 后的 `drainData()` 无总字节/时长上限，恶意连接可长期占用 SMTP worker。
+  - P2-1：lease 测试只覆盖 submission 行，未直接覆盖 recipient 行。
+  - P2-2：MySQL 升级脚本不可重入，`recipients_json MODIFY` 丢 `NOT NULL`。
+  - P2-3：envelope 头使恰好达 SIZE 上限的邮件被 552。
+  - P2-4：所有 chunked 提交一律 413，未在契约声明。
+  - P2-5：契约正文/附件超限同时写 400 与 413。
+  - P2-6：顶层 `text/plain; name=` 正文可能被误判为附件。
+  - P2-7：并发 DELETE 未真并发；purge 竞争可能 503。
+  - P2-8：终态 raw 启动清理只取前 1000 条。
+  - P2-9：未断言已送达收件人只投递一次。
+  - P2-10：命名内联附件的 `inline` 恒 false。
+  - P2-11：`SmtpSession` 死分支与重复 import。
+- **修复提交**：`38b394f`。
+  - `drainData` 限制 5 秒/邮件上限 +64KiB，并设置短读超时，超限关闭连接。
+  - 增加 recipient 级 lease 直接测试；入站大小按添加 Received/Return-Path 前的原始 DATA 计算；命名 text part 仅在非顶层/非正文时按附件处理；inline 按 disposition/Content-ID；删除死分支/重复 import。
+  - 终端 raw 启动清理分页并清空 `raw_path`；删除目录对并发已完成幂等。
+  - 升级脚本补 `NOT NULL` 与一次性执行说明；契约统一为大小超限 413、数量超限 400，chunked 提交 413。
+- **复测证据**：`cd server && mvn test` → `tests=29 failures=0 errors=0 skipped=0`。新增/加强断言：recipient 级 lease 旧 token 更新为 0、已送达 good 地址计数为 1。最终 29 项通过，P1-1 已关闭。
+- **仍未覆盖**：F9 入站全量内存缓冲/按 IP 限流未实现；真实 Gmail/QQ、真实 DNS/TLS/PTR、公网 25、MySQL 真机升级、Core 旧 Key/旧审批失效仍为外测/联合验收；并发 DELETE/多实例/崩溃恢复仍以顺序或单进程测试为主。
 
 ## A03 阶段记录
 

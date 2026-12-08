@@ -8,23 +8,21 @@ import com.smartmail.server.service.MailboxService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.Socket;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocket;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 final class SmtpSession {
     private static final Logger log = LoggerFactory.getLogger(SmtpSession.class);
@@ -202,11 +200,6 @@ final class SmtpSession {
             resetState();
             return;
         }
-        if (raw.length > properties.getMaxMessageBytes()) {
-            write("552 5.3.4 Message size exceeds fixed maximum message size");
-            resetState();
-            return;
-        }
         String firstId = null;
         try {
             List<byte[]> deliveryMessages = new ArrayList<>();
@@ -268,24 +261,46 @@ final class SmtpSession {
     }
 
     private void drainData() throws IOException {
-        while (true) {
-            byte[] line;
-            try {
-                line = readLine(input, 4096);
-            } catch (TooLargeException ex) {
-                discardLine();
-                continue;
+        long deadline = System.currentTimeMillis() + 5000;
+        long drained = 0;
+        int previousTimeout = socket.getSoTimeout();
+        try {
+            socket.setSoTimeout(Math.min(previousTimeout, 5000));
+            while (true) {
+                if (System.currentTimeMillis() > deadline
+                        || drained > properties.getMaxMessageBytes() + 65536) {
+                    socket.close();
+                    return;
+                }
+                byte[] line;
+                try {
+                    line = readLine(input, 4096);
+                } catch (TooLargeException ex) {
+                    drained += discardLine();
+                    continue;
+                }
+                if (line == null) return;
+                drained += line.length + 2;
+                if (line.length == 1 && line[0] == '.') return;
             }
-            if (line == null) return;
-            if (line.length == 1 && line[0] == '.') return;
+        } catch (java.net.SocketTimeoutException ex) {
+            socket.close();
+        } finally {
+            if (!socket.isClosed()) socket.setSoTimeout(previousTimeout);
         }
     }
 
-    private void discardLine() throws IOException {
+    private long discardLine() throws IOException {
+        long drained = 0;
         int value;
         while ((value = input.read()) >= 0 && value != '\n') {
-            // discard the rest of an overlong DATA line
+            drained++;
+            if (drained > 65536) {
+                socket.close();
+                return drained;
+            }
         }
+        return drained;
     }
 
     private void reset() throws IOException {

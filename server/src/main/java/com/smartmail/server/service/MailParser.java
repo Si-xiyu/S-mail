@@ -94,7 +94,7 @@ public class MailParser {
         boolean isMultipart = part.isMimeType("multipart/*");
         boolean isText = part.isMimeType("text/plain") || part.isMimeType("text/html");
         boolean explicitlyAttached = Part.ATTACHMENT.equalsIgnoreCase(disposition);
-        boolean namedPart = filename != null;
+        boolean namedPart = filename != null && (depth > 0 || !isText);
 
         if (isMultipart) {
             Object content = part.getContent();
@@ -106,8 +106,9 @@ public class MailParser {
             return;
         }
         if (explicitlyAttached || namedPart) {
+            boolean inline = Part.INLINE.equalsIgnoreCase(disposition) || contentId != null;
             addAttachment(collector, filename == null ? defaultName(contentType) : filename,
-                    contentType, read(part), false, contentId);
+                    contentType, read(part), inline, contentId);
             return;
         }
         if (part.isMimeType("message/rfc822")) {
