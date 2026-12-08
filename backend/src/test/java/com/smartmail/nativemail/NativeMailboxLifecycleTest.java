@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -16,8 +17,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -76,6 +83,7 @@ class NativeMailboxLifecycleTest {
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @SpyBean NativeServerClient client;
 
     @BeforeEach
     void prepare() {
@@ -454,6 +462,40 @@ class NativeMailboxLifecycleTest {
         assertThat(resumed.path("data").path("status").asText()).isEqualTo("ACTIVE");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM native_mailbox WHERE address='review-lost@smail.test'",
                 Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentCreateResumesSameMailboxWithoutDeletingIt() throws Exception {
+        String token = login();
+        String localPart = "review-concurrent";
+        var remoteCreated = new CountDownLatch(1);
+        var resumeFirst = new CountDownLatch(1);
+        var firstInvocation = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            boolean first = firstInvocation.getAndSet(false);
+            var result = invocation.callRealMethod();
+            if (first) {
+                remoteCreated.countDown();
+                assertThat(resumeFirst.await(5, TimeUnit.SECONDS)).isTrue();
+            }
+            return result;
+        }).when(client).createMailbox(eq(localPart), eq("Concurrent"));
+
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var first = executor.submit(() -> create(token, localPart, "Concurrent").path("data"));
+            try {
+                assertThat(remoteCreated.await(5, TimeUnit.SECONDS)).isTrue();
+                var resumed = create(token, localPart, "Concurrent").path("data");
+                resumeFirst.countDown();
+                assertThat(first.get(5, TimeUnit.SECONDS).path("id")).isEqualTo(resumed.path("id"));
+                assertThat(client.findMailboxByAddress(localPart + "@smail.test")).isNotNull();
+            } finally {
+                resumeFirst.countDown();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test

@@ -34,7 +34,8 @@ class AgentKeyServiceTest {
     void setUp() {
         keyMapper = mock(AgentApiKeyMapper.class);
         mailboxDirectory = mock(MailboxDirectory.class);
-        service = new AgentKeyService(keyMapper, mailboxDirectory);
+        service = new AgentKeyService(keyMapper, mailboxDirectory,
+                org.mockito.Mockito.mock(com.smartmail.nativemail.NativeMailboxRepository.class));
         when(mailboxDirectory.findOwned(1L, MailboxRef.account(10L)))
                 .thenReturn(Optional.of(new MailboxIdentity(MailboxRef.account(10L), 1L, "box@example.com", "PROJECT")));
         when(mailboxDirectory.find(MailboxRef.account(10L)))

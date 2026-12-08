@@ -1,5 +1,6 @@
 package com.smartmail.nativemail;
 
+import com.smartmail.common.exception.BusinessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -94,6 +95,14 @@ public class NativeMailboxRepository {
         var rows = jdbc.query("SELECT status FROM native_mailbox WHERE id=? FOR UPDATE",
                 (rs, row) -> rs.getString(1), id);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** Serializes creation of Key and approval records with native mailbox deletion. */
+    public void requireWritableIfNative(long id) {
+        String status = lockRow(id);
+        if (status != null && !"ACTIVE".equals(status)) {
+            throw new BusinessException(409, "原生邮箱已关闭或正在删除");
+        }
     }
 
     public void setServerMailboxId(long id, String serverMailboxId, int generation) {

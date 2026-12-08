@@ -4,7 +4,7 @@
 
 ## 前置
 
-- JDK 21、Maven、Python 3.10+、MySQL 8（可选，验证持久化与授权钩子）。
+- JDK 21、Maven、Python 3.10+、MySQL 8（脚本通过 MySQL 客户端核对持久化与授权状态）。
 - 已合入或可访问 `dev/server` 的 Server 实现与 `backend` 的 Core 实现。
 - 本机可用端口：Core `8080`、Server HTTP `8090`、Server SMTP `2525`、Relay sink `2526`。
 
@@ -26,10 +26,10 @@ export SMARTMAIL_NATIVE_RELAY_PORT=2526
 export SMARTMAIL_NATIVE_RELAY_STARTTLS=false
 export SMARTMAIL_NATIVE_RELAY_STARTTLS_REQUIRED=false
 export SMARTMAIL_NATIVE_RELAY_SSL=false
-mvn -o -q test-compile
+mvn -q compile org.apache.maven.plugins:maven-dependency-plugin:3.7.0:build-classpath -Dmdep.outputFile=target/cp.txt
 java -cp "target/classes:$(cat target/cp.txt)" com.smartmail.server.NativeMailServerApplication
 
-# 3. Core（在 backend/ 目录；MySQL profile 需要先执行 01_schema.sql）
+# 3. Core（在 backend/ 目录；按运行指南在专用测试库初始化 MySQL）
 export SMARTMAIL_DB_URL='jdbc:mysql://127.0.0.1:3306/smartmail?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true'
 export SMARTMAIL_DB_USERNAME=root
 export SMARTMAIL_DB_PASSWORD=''
@@ -39,12 +39,14 @@ export SMARTMAIL_NATIVE_SERVER_TOKEN=e2e-server-token
 export SMARTMAIL_NATIVE_MAIL_DOMAIN=smail.local
 export SMARTMAIL_AI_ENABLED=false
 export SMARTMAIL_LLM_ENABLED=false
-mvn -o -q test-compile
+mvn -q compile org.apache.maven.plugins:maven-dependency-plugin:3.7.0:build-classpath -Dmdep.outputFile=target/cp.txt
 java -cp "target/classes:$(cat target/cp.txt)" com.smartmail.SmartMailApplication \
   --spring.profiles.active=mysql --server.address=127.0.0.1
 ```
 
 ## 执行
+
+在仓库根目录运行。脚本需要 Python 的 `requests` 依赖，可在 Agent 的 Python 环境执行 `python -m pip install requests`。
 
 ```bash
 export CORE_BASE=http://127.0.0.1:8080/api/v1
@@ -52,7 +54,7 @@ export SERVER_BASE=http://127.0.0.1:8090
 export SERVER_TOKEN=e2e-server-token
 export MAIL_DOMAIN=smail.local
 export SINK_DIR=/tmp/smail-e2e/inbound
-# 可选：提供 mysql 客户端命令以验证 Key/审批兜底表和删除计数
+# 指向本次联调的测试库，脚本会核对邮箱和审批状态
 export MYSQL_CMD='/opt/homebrew/opt/mysql/bin/mysql -uroot -N -B smartmail'
 python3 scripts/e2e/native_e2e.py
 ```

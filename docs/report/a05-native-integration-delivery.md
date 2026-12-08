@@ -36,6 +36,7 @@
 4. `06_agent_keys.sql`
 5. `07_native_mail.sql`
 6. `08_provider_body_retry.sql`
+7. `09_native_address_width.sql`
 
 `07` 新增 `native_mailbox`、`native_submission`，并对已有库把 `mail_account.email` 从 128 放宽到 190（与 Server 地址上限对齐）；不触碰邮件、映射和附件内容。已有旧库升级后保留原邮箱连接、`enc:v1:` 凭据、邮件、条目、Provider 映射和附件记录，07 可对早期版本重复执行补齐列和唯一索引。
 
@@ -83,3 +84,13 @@
 | 第 4 轮 | `7befdaa`（最终复核） | 无 BLOCKER；MAJOR：`01_schema.sql` 未同步 07 的原生唯一索引、07 对 `mail_account.email` 的放宽未在文档披露、客户端成功响应丢失后重试的重复发信风险未记录；MINOR：H2 `mail_account.email` 列宽未同步、内部 token 缺头返回 500、Key 自检文档路径过期。修复见 `af66c38`。 | 后端 188、Server 29、前端 54 项通过；复核结论“修正后可交付” |
 
 审查环境与限制：Codex 通过 DSH subagent 只读运行；第 3 轮未启动真实 MySQL/Server/Gmail/QQ，真实联调由主代理在修复后执行。最终残余缺口见上节。
+
+
+## 验收分支复测
+
+`integration/v1-acceptance` 基于 `integration/v1-native`，合入 Server 的最终 SMTP 与投递修复。总验收使用一次 Codex 独立审查，修复了并发开户误删、删除期间可能新建 Key 或审批记录，以及长原生邮箱地址的字段长度不一致。
+
+- Core 189 项，Server 29 项，Python Agent 45 项，前端 54 项，均通过。前端生产构建、浏览器契约替身的 13 项断言通过。
+- 用真实 Core、Server、MySQL 和本机 SMTP sink 分别运行两个回环脚本。普通域名和超过 128 字符的邮箱地址均完成了入站、附件读取、直发与人工审批、撤销、删除后的 SMTP 550 和同地址重建。MySQL 版本为本机 Homebrew 26.10.0，Server 使用文件型 H2。
+- 在临时 MySQL 库上从应用 09 前的结构执行 `09_native_address_width.sql`，核对五个相关字段均放宽到 190。
+- 真实 Gmail、QQ、另一个 IMAP/SMTP 服务与项目域名公网互投仍需部署环境验收。浏览器对真实 Core 的完整流程也需要人工补验。运行入口见 [运行指南](../../RUNNING_GUIDE.md) 和[本机联调脚本说明](../../scripts/e2e/README.md)。

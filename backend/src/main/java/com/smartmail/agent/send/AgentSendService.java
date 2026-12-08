@@ -18,6 +18,7 @@ import com.smartmail.attachment.service.AttachmentService;
 import com.smartmail.common.exception.BusinessException;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
+import com.smartmail.nativemail.NativeMailboxRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
@@ -52,6 +53,7 @@ public class AgentSendService {
     private final ObjectMapper json;
     private final TransactionTemplate tx;
     private final AttachmentStorageConfig storage;
+    private final NativeMailboxRepository nativeMailboxes;
     private final long submittingTimeoutSeconds;
     private final long maxAttachmentTotalBytes;
 
@@ -59,6 +61,7 @@ public class AgentSendService {
                             AgentSendRequestMapper requests, AgentSendAttachmentMapper attachmentRows,
                             AttachmentService attachmentService, ObjectMapper json, TransactionTemplate tx,
                             AttachmentStorageConfig storage,
+                            NativeMailboxRepository nativeMailboxes,
                             @Value("${smartmail.agent-approval.submitting-timeout-seconds:600}")
                             long submittingTimeoutSeconds,
                             @Value("${smartmail.agent-approval.max-attachment-total-bytes:20971520}")
@@ -71,6 +74,7 @@ public class AgentSendService {
         this.json = json;
         this.tx = tx;
         this.storage = storage;
+        this.nativeMailboxes = nativeMailboxes;
         this.submittingTimeoutSeconds = submittingTimeoutSeconds;
         this.maxAttachmentTotalBytes = maxAttachmentTotalBytes;
     }
@@ -298,6 +302,7 @@ public class AgentSendService {
 
     private void persist(AgentSendRequest row, List<PendingAttachment> stored) {
         tx.executeWithoutResult(status -> {
+            nativeMailboxes.requireWritableIfNative(row.getMailboxId());
             requests.insert(row);
             for (PendingAttachment pending : stored) {
                 AgentSendAttachment attachment = new AgentSendAttachment();

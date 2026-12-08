@@ -1,3 +1,4 @@
+from urllib.parse import urljoin
 import json, os, smtplib, subprocess, sys, time, pathlib, email
 from email.message import EmailMessage
 import requests
@@ -58,7 +59,10 @@ mail=items[0]; assert mail['subject']=='First native message', mail
 detail=requests.get(BASE+f"/mails/{mail['mailId']}",headers=H(t),timeout=10).json()['data']
 assert 'Hello from external SMTP' in (detail['contentText'] or ''), detail
 atts=detail['attachments']; assert atts, detail
-data=requests.get('http://127.0.0.1:8080'+atts[0]['downloadUrl'] if atts[0].get('downloadUrl') else BASE+f"/attachments/{atts[0]['id']}/download",headers=H(t),timeout=10).content
+url = urljoin(BASE + '/', atts[0]['downloadUrl']) if atts[0].get('downloadUrl') else BASE + f"/attachments/{atts[0]['id']}/download"
+attachment = requests.get(url, headers=H(t), timeout=10)
+attachment.raise_for_status()
+data = attachment.content
 assert data==b'inbound-file-content', data
 EVID['inbound_read']={'mailId':mail['mailId'],'subject':mail['subject'],'attachmentBytes':len(data)}
 

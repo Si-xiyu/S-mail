@@ -8,6 +8,7 @@ import com.smartmail.agentkey.dto.IssuedAgentKeyResponse;
 import com.smartmail.agentkey.entity.AgentApiKey;
 import com.smartmail.agentkey.mapper.AgentApiKeyMapper;
 import com.smartmail.common.exception.BusinessException;
+import com.smartmail.nativemail.NativeMailboxRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,16 +35,20 @@ public class AgentKeyService implements AgentKeyVerifier {
 
     private final AgentApiKeyMapper keyMapper;
     private final MailboxDirectory mailboxDirectory;
+    private final NativeMailboxRepository nativeMailboxes;
     private final SecureRandom random = new SecureRandom();
 
-    public AgentKeyService(AgentApiKeyMapper keyMapper, MailboxDirectory mailboxDirectory) {
+    public AgentKeyService(AgentApiKeyMapper keyMapper, MailboxDirectory mailboxDirectory,
+                           NativeMailboxRepository nativeMailboxes) {
         this.keyMapper = keyMapper;
         this.mailboxDirectory = mailboxDirectory;
+        this.nativeMailboxes = nativeMailboxes;
     }
 
     @Transactional
     public IssuedAgentKeyResponse issue(Long userId, MailboxRef mailbox, IssueAgentKeyRequest request) {
         MailboxIdentity identity = requireOwnedMailbox(userId, mailbox);
+        nativeMailboxes.requireWritableIfNative(mailbox.id());
         String raw = generateRawKey();
         SendPolicy sendPolicy = SendPolicy.parse(request.sendPolicy());
         LocalDateTime now = LocalDateTime.now();

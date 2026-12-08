@@ -118,18 +118,22 @@ public class NativeMailboxService {
             mailboxes.deletePendingRow(row.id());
             throw new BusinessException(503, "原生邮箱服务返回的地址与配置不一致，请检查域名配置");
         }
+        return activateMailbox(row.id(), created, display);
+    }
+
+    private MailboxView activateMailbox(long id, NativeServerClient.Mailbox mailbox, String display) {
         try {
-            if (mailboxes.markActive(row.id(), created.id(), created.generation(), display) == 0) {
-                compensateServerMailbox(created);
-                throw new BusinessException(409, "邮箱状态已变化，请刷新后重试");
+            mailboxes.markActive(id, mailbox.id(), mailbox.generation(), display);
+            var current = mailboxes.findById(id);
+            if (current.isPresent() && current.get().active()
+                    && mailbox.id().equals(current.get().serverMailboxId())) {
+                return MailboxView.from(current.get(), properties.getDomain());
             }
-        } catch (BusinessException ex) {
-            throw ex;
         } catch (RuntimeException ex) {
-            compensateServerMailbox(created);
-            throw new BusinessException(503, "原生邮箱创建未完成，请稍后重试");
+            // 远端已开通。保留占位供重试对账，避免删除已被并发请求激活的邮箱。
+            throw new BusinessException(503, "原生邮箱创建结果未确认，请稍后用相同地址重试");
         }
-        return MailboxView.from(mailboxes.findById(row.id()).orElseThrow(), properties.getDomain());
+        throw new BusinessException(409, "邮箱状态已变化，请刷新后重试");
     }
 
     private MailboxView handleCreateFailure(NativeMailboxRepository.Row row, String local, String display,
@@ -164,10 +168,7 @@ public class NativeMailboxService {
                 mailboxes.deletePendingRow(row.id());
                 throw new BusinessException(409, "该地址已被占用，请更换地址前缀");
             }
-            if (mailboxes.markActive(row.id(), existing.id(), existing.generation(), display) == 0) {
-                throw new BusinessException(409, "邮箱状态已变化，请刷新后重试");
-            }
-            return MailboxView.from(mailboxes.findById(row.id()).orElseThrow(), properties.getDomain());
+            return activateMailbox(row.id(), existing, display);
         }
         // 超时、5xx 或连接失败：保留 PENDING 行，按地址查询仍失败的靠用户用同一地址重试。
         throw new BusinessException(503, "原生邮箱创建结果未确认，请稍后用相同地址重试");

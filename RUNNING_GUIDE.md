@@ -52,7 +52,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库先备份，再按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`。各脚本按注释可重复执行，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库先备份，再按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`、`09_native_address_width.sql`。按各脚本注释执行，已应用的 `03_mail_accounts.sql` 应跳过，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
 ```bash
 cd backend
@@ -92,7 +92,8 @@ java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=m
 **最小验证**
 
 ```bash
-# 登录后创建原生邮箱（示例 token 由 /api/v1/auth/login 返回）
+# 按上文配置并启动原生邮箱服务与 Core 后，登录创建邮箱。
+# TOKEN 取自登录响应，MAILBOX_ID 取自本次创建响应的 data.id。
 curl -sS -X POST http://127.0.0.1:8080/api/v1/native-mailboxes \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"localPart":"review","displayName":"Review Agent"}'
@@ -107,11 +108,11 @@ with smtplib.SMTP('127.0.0.1',2525) as s: s.send_message(m)
 PY
 
 # 同步并读取
-curl -sS -X POST http://127.0.0.1:8080/api/v1/native-mailboxes/1/sync -H "Authorization: Bearer $TOKEN"
-curl -sS 'http://127.0.0.1:8080/api/v1/workspace/mail-items?view=inbox&accountId=1' -H "Authorization: Bearer $TOKEN"
+curl -sS -X POST http://127.0.0.1:8080/api/v1/native-mailboxes/$MAILBOX_ID/sync -H "Authorization: Bearer $TOKEN"
+curl -sS "http://127.0.0.1:8080/api/v1/workspace/mail-items?view=inbox&accountId=$MAILBOX_ID" -H "Authorization: Bearer $TOKEN"
 
 # 永久删除：确认地址必须与邮箱完全一致；失败可重复调用同一 ID
-curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/1 \
+curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/$MAILBOX_ID \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"confirmAddress":"review@smail.local"}'
 ```
