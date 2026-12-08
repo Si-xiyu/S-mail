@@ -93,4 +93,15 @@
 - Core 189 项，Server 29 项，Python Agent 45 项，前端 54 项，均通过。前端生产构建、浏览器契约替身的 13 项断言通过。
 - 用真实 Core、Server、MySQL 和本机 SMTP sink 分别运行两个回环脚本。普通域名和超过 128 字符的邮箱地址均完成了入站、附件读取、直发与人工审批、撤销、删除后的 SMTP 550 和同地址重建。MySQL 版本为本机 Homebrew 26.10.0，Server 使用文件型 H2。
 - 在临时 MySQL 库上从应用 09 前的结构执行 `09_native_address_width.sql`，核对五个相关字段均放宽到 190。
-- 真实 Gmail、QQ、另一个 IMAP/SMTP 服务与项目域名公网互投仍需部署环境验收。浏览器对真实 Core 的完整流程也需要人工补验。运行入口见 [运行指南](../../RUNNING_GUIDE.md) 和[本机联调脚本说明](../../scripts/e2e/README.md)。
+- 真实 Gmail、QQ、另一个 IMAP/SMTP 服务与项目域名公网互投仍需部署环境验收。运行入口见 [运行指南](../../RUNNING_GUIDE.md) 和[本机联调脚本说明](../../scripts/e2e/README.md)。
+
+
+### 工作台与真实后端验收
+
+在 `integration/v1-acceptance` 的 `4c50b5d` 上使用 Chromium，经 Vite 代理连接真实 Core。Core 使用独立的本机 MySQL 测试库，Server 使用文件型 H2，出站投递到本机 SMTP sink。
+
+- 通过真实登录打开工作台，检查第三方邮箱配置入口，在未绑定第三方账号时创建原生邮箱。
+- 通过真实 SMTP 投递邮件，经 Core 同步后，在浏览器打开正文并下载附件，核对附件字节。
+- 在工作台签发只读、逐封审批和直接发送三类 Key。只读 Key 发信返回 403。逐封审批和直接发送分别在本机 sink 收到一封信。
+- 在工作台单独撤销 Key，核对旧 Key 返回 401，其余 Key 仍可用。错误删除地址被界面拦截，正确删除撤销剩余两把 Key 并取消一条待审批。旧地址在 SMTP 返回 550，重建得到新 ID，旧 ID 返回 410。
+- 验收过程未观察到未捕获的页面异常或 API 5xx。真实 Gmail、QQ 授权及公网投递仍需在部署环境验收。
