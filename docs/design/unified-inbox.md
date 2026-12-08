@@ -154,3 +154,7 @@
   - 升级脚本补 `NOT NULL` 与一次性执行说明；契约统一为大小超限 413、数量超限 400，chunked 提交 413。
 - **复测证据**：`cd server && mvn test` → `tests=29 failures=0 errors=0 skipped=0`。新增/加强断言：recipient 级 lease 旧 token 更新为 0、已送达 good 地址计数为 1。最终 29 项通过，P1-1 已关闭。
 - **仍未覆盖**：F9 入站全量内存缓冲/按 IP 限流未实现；真实 Gmail/QQ、真实 DNS/TLS/PTR、公网 25、MySQL 真机升级、Core 旧 Key/旧审批失效仍为外测/联合验收；并发 DELETE/多实例/崩溃恢复仍以顺序或单进程测试为主。
+
+### 后续审查约定
+
+自 2026-12-07 起，后续阶段的 diff、回归和修复复审统一使用 **DSH 内置 subagent（reviewer 选 DeepSeek）**；不再按阶段调用 Codex。Codex 仅由主会话用于**最终集成成果的总验收**。已完成的第 1–3 轮不因此重复审查。每轮仍记录覆盖提交、发现、修复和复测证据；工具调用失败如实记录。
