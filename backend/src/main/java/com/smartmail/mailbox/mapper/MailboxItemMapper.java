@@ -57,23 +57,19 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             """)
     long countByAccountFolder(Long userId, Long accountId, String folder);
 
-    @Select("""
-            SELECT * FROM mailbox_item
-            WHERE user_id = #{userId} AND account_id = #{accountId}
-              AND deleted_flag = FALSE
-              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
-            ORDER BY received_at DESC, id DESC
-            LIMIT #{limit} OFFSET #{offset}
-            """)
-    List<MailboxItem> listByAccountFolderExact(Long userId, Long accountId, String folder, long limit, long offset);
+    /**
+     * 大小写敏感的精确文件夹匹配。SQL 方言不同（MySQL/H2 用 BINARY 转换，
+     * SQLite 用默认 BINARY 排序规则），映射放在 mapper/MailboxItemMapper.xml。
+     */
+    List<MailboxItem> listByAccountFolderExact(@Param("userId") Long userId,
+                                               @Param("accountId") Long accountId,
+                                               @Param("folder") String folder,
+                                               @Param("limit") long limit,
+                                               @Param("offset") long offset);
 
-    @Select("""
-            SELECT COUNT(*) FROM mailbox_item
-            WHERE user_id = #{userId} AND account_id = #{accountId}
-              AND deleted_flag = FALSE
-              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
-            """)
-    long countByAccountFolderExact(Long userId, Long accountId, String folder);
+    long countByAccountFolderExact(@Param("userId") Long userId,
+                                   @Param("accountId") Long accountId,
+                                   @Param("folder") String folder);
 
     @Select("""
             SELECT * FROM mailbox_item
@@ -93,24 +89,12 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             """)
     long countByFolder(Long userId, String folder);
 
-    @Select("""
-            SELECT * FROM mailbox_item
-            WHERE user_id = #{userId}
-              AND deleted_flag = FALSE
-              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
-            ORDER BY received_at DESC, id DESC
-            LIMIT #{limit} OFFSET #{offset}
-            """)
-    List<MailboxItem> listByFolderExact(Long userId, String folder, long limit, long offset);
+    List<MailboxItem> listByFolderExact(@Param("userId") Long userId,
+                                        @Param("folder") String folder,
+                                        @Param("limit") long limit,
+                                        @Param("offset") long offset);
 
-    @Select("""
-            SELECT COUNT(*)
-            FROM mailbox_item
-            WHERE user_id = #{userId}
-              AND deleted_flag = FALSE
-              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
-            """)
-    long countByFolderExact(Long userId, String folder);
+    long countByFolderExact(@Param("userId") Long userId, @Param("folder") String folder);
 
     @Select("""
             SELECT COUNT(*)

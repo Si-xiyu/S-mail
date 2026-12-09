@@ -13,8 +13,8 @@ public interface BotSessionMapper extends BaseMapper<BotSession> {
 
     /**
      * 锁定会话行，串行化同一会话的并发写入。必须在事务内调用。
+     * SQLite 单写者事务不需要 FOR UPDATE，方言差异见 mapper/BotSessionMapper.xml。
      */
-    @Select("SELECT * FROM bot_session WHERE id = #{sessionId} FOR UPDATE")
     BotSession selectByIdForUpdate(@Param("sessionId") Long sessionId);
 
     /**

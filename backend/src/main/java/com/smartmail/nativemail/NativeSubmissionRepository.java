@@ -7,7 +7,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,9 +30,12 @@ public class NativeSubmissionRepository {
 
     public String createIntent(long mailboxId, String payloadHash, String subject) {
         String key = UUID.randomUUID().toString();
+        // 显式写本地 ISO 时间，避免 SQLite 默认 UTC 与 findReusable 的本地 cutoff 混用。
+        LocalDateTime now = LocalDateTime.now();
         requiresNew.executeWithoutResult(status -> jdbc.update(
-                "INSERT INTO native_submission(mailbox_id, idempotency_key, payload_hash, subject, status) " +
-                        "VALUES(?, ?, ?, ?, 'QUEUED')", mailboxId, key, payloadHash, cap(subject, 255)));
+                "INSERT INTO native_submission(mailbox_id, idempotency_key, payload_hash, subject, status, " +
+                        "submitted_at, updated_at) VALUES(?, ?, ?, ?, 'QUEUED', ?, ?)",
+                mailboxId, key, payloadHash, cap(subject, 255), now, now));
         return key;
     }
 
@@ -119,15 +121,14 @@ public class NativeSubmissionRepository {
     }
 
     private Row map(java.sql.ResultSet rs) throws java.sql.SQLException {
-        Timestamp submitted = rs.getTimestamp("submitted_at");
-        Timestamp updated = rs.getTimestamp("updated_at");
+        LocalDateTime submitted = rs.getObject("submitted_at", LocalDateTime.class);
+        LocalDateTime updated = rs.getObject("updated_at", LocalDateTime.class);
         return new Row(rs.getLong("id"), rs.getLong("mailbox_id"), rs.getObject("mail_id", Long.class),
                 rs.getString("idempotency_key"), rs.getString("server_submission_id"),
                 rs.getString("rfc_message_id"), rs.getString("payload_hash"), rs.getString("subject"),
                 rs.getString("status"), rs.getString("recipients"),
                 rs.getString("recipient_results"), rs.getString("last_error"),
-                submitted == null ? null : submitted.toLocalDateTime(),
-                updated == null ? null : updated.toLocalDateTime());
+                submitted, updated);
     }
 
     private static String cap(String value, int max) {

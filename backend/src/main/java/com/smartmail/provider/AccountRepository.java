@@ -2,6 +2,7 @@ package com.smartmail.provider;
 
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.security.ApiKeyCryptoService;
+import com.smartmail.common.storage.StorageDialect;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,10 +18,12 @@ class AccountRepository {
             "preset, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security";
     private final JdbcTemplate jdbc;
     private final ApiKeyCryptoService crypto;
+    private final StorageDialect dialect;
 
-    AccountRepository(JdbcTemplate jdbc, ApiKeyCryptoService crypto) {
+    AccountRepository(JdbcTemplate jdbc, ApiKeyCryptoService crypto, StorageDialect dialect) {
         this.jdbc = jdbc;
         this.crypto = crypto;
+        this.dialect = dialect;
     }
 
     List<Map<String, Object>> list(long user) {
@@ -53,7 +56,7 @@ class AccountRepository {
     }
 
     MailProvider.Account require(long user, long id, boolean lock) {
-        return accounts("WHERE id = ? AND user_id = ?" + (lock ? " FOR UPDATE" : ""), id, user)
+        return accounts("WHERE id = ? AND user_id = ?" + (lock ? dialect.forUpdateClause() : ""), id, user)
                 .stream().findFirst().orElseThrow(() -> new BusinessException(404, "邮箱账号不存在"));
     }
 
@@ -77,30 +80,55 @@ class AccountRepository {
     @Transactional
     long bind(long user, String provider, String email, String secret, ImapSmtpSettings settings,
               boolean resetCursor) {
+        // 客户端 SQLite 不落地上游 Gmail OAuth / IMAP / SMTP 凭证；服务端委托与系统
+        // 钥匙串契约尚未实现，这里拒绝写入，避免把明文/密文误存进本地库。
+        if (secret != null && !secret.isBlank() && !dialect.allowsUpstreamCredentialStorage()) {
+            throw new BusinessException(409, "客户端 SQLite 配置档不保存上游邮箱凭证，请在服务端完成邮箱接入");
+        }
         String encrypted = crypto.encryptExact(secret);
         // The caller resets the UID cursor only when the upstream server actually changed.
         String reset = resetCursor ? "sync_cursor = NULL, " : "";
-        jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
-                        "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE credential = ?, preset = ?, imap_host = ?, imap_port = ?, " +
-                        "imap_security = ?, smtp_host = ?, smtp_port = ?, smtp_security = ?, " + reset +
-                        "sync_error = NULL, revision = revision + 1",
-                user, provider, email, encrypted,
-                settings == null ? null : settings.preset(),
-                settings == null ? null : settings.imapHost(),
-                settings == null ? null : settings.imapPort(),
-                settings == null ? null : settings.imapSecurity(),
-                settings == null ? null : settings.smtpHost(),
-                settings == null ? null : settings.smtpPort(),
-                settings == null ? null : settings.smtpSecurity(),
-                encrypted,
-                settings == null ? null : settings.preset(),
-                settings == null ? null : settings.imapHost(),
-                settings == null ? null : settings.imapPort(),
-                settings == null ? null : settings.imapSecurity(),
-                settings == null ? null : settings.smtpHost(),
-                settings == null ? null : settings.smtpPort(),
-                settings == null ? null : settings.smtpSecurity());
+        if (dialect.isSqlite()) {
+            // SQLite 的 upsert 语法，参数只绑定 INSERT 的 11 列。
+            jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
+                            "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                            "ON CONFLICT(user_id, provider, email) DO UPDATE SET " +
+                            "credential = excluded.credential, preset = excluded.preset, " +
+                            "imap_host = excluded.imap_host, imap_port = excluded.imap_port, " +
+                            "imap_security = excluded.imap_security, smtp_host = excluded.smtp_host, " +
+                            "smtp_port = excluded.smtp_port, smtp_security = excluded.smtp_security, " + reset +
+                            "sync_error = NULL, revision = revision + 1",
+                    user, provider, email, encrypted,
+                    settings == null ? null : settings.preset(),
+                    settings == null ? null : settings.imapHost(),
+                    settings == null ? null : settings.imapPort(),
+                    settings == null ? null : settings.imapSecurity(),
+                    settings == null ? null : settings.smtpHost(),
+                    settings == null ? null : settings.smtpPort(),
+                    settings == null ? null : settings.smtpSecurity());
+        } else {
+            jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
+                            "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                            "ON DUPLICATE KEY UPDATE credential = ?, preset = ?, imap_host = ?, imap_port = ?, " +
+                            "imap_security = ?, smtp_host = ?, smtp_port = ?, smtp_security = ?, " + reset +
+                            "sync_error = NULL, revision = revision + 1",
+                    user, provider, email, encrypted,
+                    settings == null ? null : settings.preset(),
+                    settings == null ? null : settings.imapHost(),
+                    settings == null ? null : settings.imapPort(),
+                    settings == null ? null : settings.imapSecurity(),
+                    settings == null ? null : settings.smtpHost(),
+                    settings == null ? null : settings.smtpPort(),
+                    settings == null ? null : settings.smtpSecurity(),
+                    encrypted,
+                    settings == null ? null : settings.preset(),
+                    settings == null ? null : settings.imapHost(),
+                    settings == null ? null : settings.imapPort(),
+                    settings == null ? null : settings.imapSecurity(),
+                    settings == null ? null : settings.smtpHost(),
+                    settings == null ? null : settings.smtpPort(),
+                    settings == null ? null : settings.smtpSecurity());
+        }
         return jdbc.queryForObject("SELECT id FROM mail_account WHERE user_id=? AND provider=? AND email=?",
                 Long.class, user, provider, email);
     }
