@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
@@ -13,6 +13,7 @@ import type {
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
+  embedded?: boolean
   initialAccountId?: number
   initialTab?: 'keys' | 'approvals'
 }>(), {
@@ -20,9 +21,14 @@ const props = withDefaults(defineProps<{
   initialTab: 'keys'
 })
 
+const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const mailStore = useMailStore()
 const adminStore = useMailboxAdminStore()
+
+onBeforeUnmount(() => {
+  if (props.embedded) adminStore.clearLastIssuedKey()
+})
 
 const activeTab = ref<'keys' | 'approvals'>('keys')
 const selectedAccountId = ref<number | undefined>(undefined)
@@ -319,13 +325,12 @@ const changeApprovalMailbox = () => {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
-    title="Key 与发信审批"
-    width="min(820px, 96vw)"
+  <component
+    :is="embedded ? 'section' : dialog"
+    v-bind="embedded ? {} : { modelValue, title: 'Key 与发信审批', width: 'min(820px, 96vw)' }"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <div class="tab-bar" role="tablist" aria-label="权限页面">
+    <div v-if="!embedded" class="tab-bar" role="tablist" aria-label="权限页面">
       <button
         type="button"
         role="tab"
@@ -416,6 +421,7 @@ const changeApprovalMailbox = () => {
               <div class="key-main">
                 <strong>{{ key.name }}</strong>
                 <code>{{ key.keyPrefix }}…</code>
+                <span v-if="embedded" class="tag">{{ selectedAccount?.email }} · 外部</span>
                 <span class="tag">{{ key.readEnabled ? '可读取' : '禁止读取' }}</span>
                 <span class="tag" :class="`policy-${key.sendPolicy.toLowerCase()}`">{{ sendPolicyLabels[key.sendPolicy] }}</span>
                 <small>签发于 {{ formatTime(key.createdAt) }} · 最近使用 {{ formatTime(key.lastUsedAt) }}</small>
@@ -442,6 +448,12 @@ const changeApprovalMailbox = () => {
                 <div class="key-main">
                   <strong>{{ key.name }}</strong>
                   <code>{{ key.keyPrefix }}…</code>
+                  <template v-if="embedded">
+                    <span class="tag">{{ selectedAccount?.email }} · 外部</span>
+                    <span class="tag">{{ key.readEnabled ? '可读取' : '禁止读取' }}</span>
+                    <span class="tag">{{ sendPolicyLabels[key.sendPolicy] }}</span>
+                    <small>最近使用 {{ formatTime(key.lastUsedAt) }}</small>
+                  </template>
                   <small>撤销于 {{ formatTime(key.revokedAt) }}</small>
                 </div>
               </li>
@@ -569,7 +581,7 @@ const changeApprovalMailbox = () => {
         </div>
       </section>
     </template>
-  </el-dialog>
+  </component>
 </template>
 
 <style scoped>
