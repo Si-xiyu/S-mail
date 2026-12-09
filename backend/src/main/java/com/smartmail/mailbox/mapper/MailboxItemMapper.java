@@ -59,6 +59,24 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
 
     @Select("""
             SELECT * FROM mailbox_item
+            WHERE user_id = #{userId} AND account_id = #{accountId}
+              AND deleted_flag = FALSE
+              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+            ORDER BY received_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<MailboxItem> listByAccountFolderExact(Long userId, Long accountId, String folder, long limit, long offset);
+
+    @Select("""
+            SELECT COUNT(*) FROM mailbox_item
+            WHERE user_id = #{userId} AND account_id = #{accountId}
+              AND deleted_flag = FALSE
+              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+            """)
+    long countByAccountFolderExact(Long userId, Long accountId, String folder);
+
+    @Select("""
+            SELECT * FROM mailbox_item
             WHERE user_id = #{userId}
               AND folder = #{folder}
               AND deleted_flag = FALSE
@@ -76,12 +94,31 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
     long countByFolder(Long userId, String folder);
 
     @Select("""
+            SELECT * FROM mailbox_item
+            WHERE user_id = #{userId}
+              AND deleted_flag = FALSE
+              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+            ORDER BY received_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<MailboxItem> listByFolderExact(Long userId, String folder, long limit, long offset);
+
+    @Select("""
+            SELECT COUNT(*)
+            FROM mailbox_item
+            WHERE user_id = #{userId}
+              AND deleted_flag = FALSE
+              AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+            """)
+    long countByFolderExact(Long userId, String folder);
+
+    @Select("""
             SELECT COUNT(*)
             FROM mailbox_item
             WHERE user_id = #{userId}
               AND deleted_flag = FALSE
               AND read_flag = FALSE
-              AND folder IN ('INBOX', 'JUNK')
+              AND UPPER(folder) IN ('INBOX', 'JUNK')
             """)
     long countUnread(Long userId);
 

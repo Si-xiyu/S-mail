@@ -40,16 +40,18 @@ public class MailboxTreeRepository {
 
     public List<FolderCount> countFolders(long userId) {
         return jdbc.query("""
-                SELECT account_id, folder, COUNT(*) AS total,
+                SELECT account_id, folder, UPPER(folder) AS folder_upper, COUNT(*) AS total,
                        SUM(CASE WHEN read_flag = FALSE THEN 1 ELSE 0 END) AS unread
                 FROM mailbox_item
                 WHERE user_id = ?
                   AND account_id IS NOT NULL
                   AND deleted_flag = FALSE
-                GROUP BY account_id, folder
+                GROUP BY account_id, folder, UPPER(folder)
+                ORDER BY account_id, folder
                 """, (rs, rowNum) -> new FolderCount(
                 rs.getLong("account_id"),
                 rs.getString("folder"),
+                rs.getString("folder_upper"),
                 rs.getLong("total"),
                 rs.getLong("unread")), userId);
     }
@@ -58,6 +60,6 @@ public class MailboxTreeRepository {
                              boolean hasCredential, String nativeStatus) {
     }
 
-    public record FolderCount(long accountId, String folder, long total, long unread) {
+    public record FolderCount(long accountId, String folder, String folderUpper, long total, long unread) {
     }
 }

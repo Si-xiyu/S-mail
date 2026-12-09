@@ -2,6 +2,7 @@ package com.smartmail.mailbox;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +21,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -41,6 +43,7 @@ class MailboxTreeApiTest {
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MailboxItemMapper mailboxItemMapper;
 
     private long userId;
 
@@ -153,9 +156,31 @@ class MailboxTreeApiTest {
     }
 
     @Test
+    void groupsLowercaseStandardFolderKeysLikeCountUnread() throws Exception {
+        long account = account(userId, "QQ", "tree-lowercase@qq.com", "QQ", null);
+        item(userId, account, "tree-lowercase@qq.com", "inbox", false);
+        item(userId, account, "tree-lowercase@qq.com", "Inbox", true);
+        item(userId, account, "tree-lowercase@qq.com", "junk", false);
+
+        String auth = authorization("demo@smartmail.local");
+        JsonNode treeAccount = tree(auth).path("accounts").get(0);
+
+        assertThat(count(treeAccount, "INBOX")).isEqualTo(2L);
+        assertThat(unread(treeAccount, "INBOX")).isEqualTo(1L);
+        assertThat(count(treeAccount, "JUNK")).isEqualTo(1L);
+        assertThat(unread(treeAccount, "JUNK")).isEqualTo(1L);
+        assertThat(folderKeys(treeAccount.path("folders"))).doesNotContain("inbox", "Inbox", "junk");
+        assertThat(treeAccount.path("unreadCount").asLong()).isEqualTo(2L);
+        // The account badge and the legacy notification count must classify lowercase
+        // standard folders the same way.
+        assertThat(mailboxItemMapper.countUnread(userId)).isEqualTo(2L);
+    }
+
+    @Test
     void exactFolderQueriesRawKeysIncludingProjectsAnd2024() throws Exception {
         long account = account(userId, "QQ", "tree-exact@qq.com", "QQ", null);
         item(userId, account, "tree-exact@qq.com", "Projects", false);
+        item(userId, account, "tree-exact@qq.com", "projects", true);
         item(userId, account, "tree-exact@qq.com", "2024", true);
 
         String auth = authorization("demo@smartmail.local");
@@ -163,16 +188,30 @@ class MailboxTreeApiTest {
 
         assertThat(folder(treeAccount, "Projects").path("kind").asText()).isEqualTo("other");
         assertThat(folder(treeAccount, "Projects").path("count").asLong()).isEqualTo(1L);
+        assertThat(folder(treeAccount, "projects").path("kind").asText()).isEqualTo("other");
+        assertThat(folder(treeAccount, "projects").path("count").asLong()).isEqualTo(1L);
         assertThat(folder(treeAccount, "2024").path("kind").asText()).isEqualTo("other");
         assertThat(folder(treeAccount, "2024").path("count").asLong()).isEqualTo(1L);
 
+        // exactFolder=true is case-sensitive: each raw key returns only its own item.
         assertThat(listTotal(auth, account, "Projects", true)).isEqualTo(1L);
+        assertThat(listTotal(auth, account, "projects", true)).isEqualTo(1L);
         assertThat(listTotal(auth, account, "2024", true)).isEqualTo(1L);
+        assertThat(listTotal(auth, account, "PROJECTS", true)).isZero();
 
         // Default behaviour stays compatible: names are upper-cased and digit-only
         // values keep their historical category-id meaning.
         assertThat(listTotal(auth, account, "Projects", false)).isZero();
         assertThat(listTotal(auth, account, "2024", false)).isZero();
+    }
+
+    @Test
+    void rejectsInvalidExactFolderBooleanWithBadRequest() throws Exception {
+        http.perform(get("/api/v1/mailbox")
+                        .param("exactFolder", "abc")
+                        .header("Authorization", authorization("demo@smartmail.local")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
     }
 
     @Test

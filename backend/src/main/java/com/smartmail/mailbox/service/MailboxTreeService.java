@@ -10,6 +10,7 @@ import com.smartmail.mailbox.mapper.MailboxTreeRepository.FolderCount;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,11 +64,23 @@ public class MailboxTreeService {
         List<MailboxTreeAccount> accounts = new ArrayList<>();
         for (AccountRow account : repository.listAccounts(userId)) {
             Map<String, FolderCount> counts = countsByAccount.getOrDefault(account.accountId(), Map.of());
+            Map<String, FolderCount> standardCounts = new LinkedHashMap<>();
+            List<FolderCount> otherCounts = new ArrayList<>();
+            for (FolderCount count : counts.values()) {
+                String key = count.folderUpper() == null ? normalize(count.folder()) : count.folderUpper();
+                if (isStandard(key)) {
+                    // Case variants such as inbox/INBOX belong to the same standard folder.
+                    standardCounts.merge(key, count, MailboxTreeService::merge);
+                } else {
+                    otherCounts.add(count);
+                }
+            }
+
             List<MailboxTreeFolder> folders = new ArrayList<>();
             long accountUnread = 0;
 
             for (StandardFolder standard : STANDARD_FOLDERS) {
-                FolderCount count = counts.get(standard.key());
+                FolderCount count = standardCounts.get(standard.key());
                 long total = count == null ? 0 : count.total();
                 long unread = count == null ? 0 : count.unread();
                 folders.add(new MailboxTreeFolder(standard.key(), standard.label(), KIND_STANDARD, total, unread));
@@ -77,15 +90,11 @@ public class MailboxTreeService {
             }
 
             // A grouped row only exists when at least one visible item is in that folder,
-            // so empty non-standard folders are naturally omitted. Sort by key for a
+            // so empty non-standard folders are naturally omitted. Sort by raw key for a
             // stable tree across requests. Other folders never contribute to the account badge.
-            List<Map.Entry<String, FolderCount>> others = counts.entrySet().stream()
-                    .filter(entry -> !isStandard(entry.getKey()))
-                    .sorted(Map.Entry.comparingByKey())
-                    .toList();
-            for (Map.Entry<String, FolderCount> other : others) {
-                FolderCount count = other.getValue();
-                folders.add(new MailboxTreeFolder(other.getKey(), other.getKey(), KIND_OTHER, count.total(), count.unread()));
+            otherCounts.sort(Comparator.comparing(FolderCount::folder));
+            for (FolderCount other : otherCounts) {
+                folders.add(new MailboxTreeFolder(other.folder(), other.folder(), KIND_OTHER, other.total(), other.unread()));
             }
 
             accounts.add(new MailboxTreeAccount(
@@ -99,6 +108,11 @@ public class MailboxTreeService {
                     List.copyOf(folders)));
         }
         return new MailboxTreeResponse(List.copyOf(accounts));
+    }
+
+    private static FolderCount merge(FolderCount left, FolderCount right) {
+        return new FolderCount(left.accountId(), left.folder(), left.folderUpper(),
+                left.total() + right.total(), left.unread() + right.unread());
     }
 
     private static boolean isStandard(String key) {

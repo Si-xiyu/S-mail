@@ -92,23 +92,42 @@ public class MailboxService {
                 total = mailboxMapper.countByMailIds(userId, mailIds);
             }
         } else {
-            String queryFolder = exactFolder
-                    ? (folder == null ? "INBOX" : folder)
-                    : normalizeFolder(folder);
-            if (accountId != null) {
-                records = mailboxMapper
-                        .listByAccountFolder(userId, accountId, queryFolder, safeSize, (safePage - 1) * safeSize)
-                        .stream()
-                        .map(this::toResponse)
-                        .toList();
-                total = mailboxMapper.countByAccountFolder(userId, accountId, queryFolder);
+            String queryFolder = folder == null ? "INBOX" : folder;
+            if (exactFolder) {
+                if (accountId != null) {
+                    records = mailboxMapper
+                            .listByAccountFolderExact(userId, accountId, queryFolder, safeSize,
+                                    (safePage - 1) * safeSize)
+                            .stream()
+                            .map(this::toResponse)
+                            .toList();
+                    total = mailboxMapper.countByAccountFolderExact(userId, accountId, queryFolder);
+                } else {
+                    records = mailboxMapper
+                            .listByFolderExact(userId, queryFolder, safeSize, (safePage - 1) * safeSize)
+                            .stream()
+                            .map(this::toResponse)
+                            .toList();
+                    total = mailboxMapper.countByFolderExact(userId, queryFolder);
+                }
             } else {
-                records = mailboxMapper
-                        .listByFolder(userId, queryFolder, safeSize, (safePage - 1) * safeSize)
-                        .stream()
-                        .map(this::toResponse)
-                        .toList();
-                total = mailboxMapper.countByFolder(userId, queryFolder);
+                String normalized = normalizeFolder(folder);
+                if (accountId != null) {
+                    records = mailboxMapper
+                            .listByAccountFolder(userId, accountId, normalized, safeSize,
+                                    (safePage - 1) * safeSize)
+                            .stream()
+                            .map(this::toResponse)
+                            .toList();
+                    total = mailboxMapper.countByAccountFolder(userId, accountId, normalized);
+                } else {
+                    records = mailboxMapper
+                            .listByFolder(userId, normalized, safeSize, (safePage - 1) * safeSize)
+                            .stream()
+                            .map(this::toResponse)
+                            .toList();
+                    total = mailboxMapper.countByFolder(userId, normalized);
+                }
             }
         }
 

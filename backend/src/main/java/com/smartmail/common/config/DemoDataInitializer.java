@@ -91,7 +91,9 @@ public class DemoDataInitializer implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (userMapper.findByEmail("demo@smartmail.local") != null) {
+        SysUser existingDemo = userMapper.findByEmail("demo@smartmail.local");
+        if (existingDemo != null) {
+            upgradeDemoSeed(existingDemo);
             return;
         }
         LocalDateTime now = LocalDateTime.now();
@@ -99,7 +101,7 @@ public class DemoDataInitializer implements ApplicationRunner {
         SysUser demo = createUser("demo@smartmail.local", "李明轩", now.minusDays(5));
         SysUser teacher = createUser("teacher@smartmail.local", "张教授", now.minusDays(5));
         SysUser alice = createUser("alice@smartmail.local", "Alice", now.minusDays(5));
-        Long demoAccountId = createDemoAccount(demo);
+        Long demoAccountId = ensureDemoAccount(demo);
 
         MailCategory courseCat = createCategory(demo.getId(), "课程", "#4f46e5", 2);
         MailCategory projectCat = createCategory(demo.getId(), "项目", "#0ea5e9", 3);
@@ -358,10 +360,31 @@ public class DemoDataInitializer implements ApplicationRunner {
     }
 
     /**
+     * Old dev databases only contain the demo user and unowned seed messages. Re-link just
+     * those seed messages to the demo account; never claim mail the user created later.
+     */
+    private void upgradeDemoSeed(SysUser demo) {
+        Long accountId = ensureDemoAccount(demo);
+        jdbc.update("""
+                UPDATE mailbox_item
+                SET account_id = ?, account_email = ?
+                WHERE user_id = ?
+                  AND account_id IS NULL
+                  AND mail_id IN (SELECT id FROM mail_message WHERE message_no LIKE 'SM-DEMO-%')
+                """, accountId, DEMO_ACCOUNT_EMAIL, demo.getId());
+    }
+
+    /**
      * The demo account deliberately has no credential: it must not trigger provider sync,
      * but its seeded cached mail should still render in the default dev mailbox tree.
      */
-    private Long createDemoAccount(SysUser demo) {
+    private Long ensureDemoAccount(SysUser demo) {
+        List<Long> existing = jdbc.queryForList(
+                "SELECT id FROM mail_account WHERE user_id=? AND email=? ORDER BY id",
+                Long.class, demo.getId(), DEMO_ACCOUNT_EMAIL);
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
         jdbc.update("INSERT INTO mail_account(user_id, provider, email, revision, preset) VALUES(?, ?, ?, 0, ?)",
                 demo.getId(), "QQ", DEMO_ACCOUNT_EMAIL, "QQ");
         return jdbc.queryForObject(
