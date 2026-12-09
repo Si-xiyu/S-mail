@@ -156,7 +156,7 @@ const selectedBot = computed(
 }
 
 .bot-row.active {
-  background: var(--accent-soft);
+  background: var(--bg-hover);
 }
 
 .bot-avatar {
@@ -171,8 +171,8 @@ const selectedBot = computed(
 }
 
 .bot-row.active .bot-avatar {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .bot-copy {
@@ -219,9 +219,10 @@ const selectedBot = computed(
   gap: 4px;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--text-primary);
   font-size: 12px;
   padding: 0;
+  text-decoration: underline;
   cursor: pointer;
 }
 
@@ -229,7 +230,7 @@ const selectedBot = computed(
   width: 11px;
   height: 11px;
   border: 1.5px solid var(--border-strong);
-  border-top-color: var(--accent);
+  border-top-color: var(--text-tertiary);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }

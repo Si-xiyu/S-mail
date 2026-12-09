@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +12,153 @@ assert.match(base.origin, /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/, 'Use an i
 const artifacts = new URL('./.artifacts/workspace-acceptance/', import.meta.url)
 await mkdir(artifacts, { recursive: true })
 const snap = (page, name) => page.screenshot({ path: fileURLToPath(new URL(name + '.png', artifacts)) })
+
+// 验收第 22/23 项：用渲染后的计算样式做 DENY 检查，不只依赖源码 grep。
+const LEGACY_PURPLE = [
+  'rgb(79, 70, 229)', 'rgb(124, 58, 237)', 'rgb(139, 92, 246)',
+  'rgb(99, 102, 241)', 'rgb(67, 56, 202)', 'rgb(49, 46, 129)', 'rgb(91, 33, 182)'
+]
+
+async function denyVisualViolations(page, scopeSelector, allowedAccentSelectors, label) {
+  const offenders = await page.evaluate(({ scopeSelector, allowedAccentSelectors, legacyPurple }) => {
+    const resolveColor = value => {
+      const probe = document.createElement('span')
+      probe.style.color = value
+      document.body.appendChild(probe)
+      const resolved = getComputedStyle(probe).color
+      probe.remove()
+      return resolved
+    }
+    const accent = resolveColor('var(--accent)')
+    const accentSoft = resolveColor('var(--accent-soft)')
+    const scope = document.querySelector(scopeSelector)
+    if (!scope) return [{ why: 'scope not found', detail: scopeSelector }]
+    const colorProperties = [
+      'color', 'backgroundColor', 'borderTopColor', 'borderRightColor',
+      'borderBottomColor', 'borderLeftColor', 'outlineColor', 'textDecorationColor'
+    ]
+    const found = []
+    for (const element of [scope, ...scope.querySelectorAll('*')]) {
+      const style = getComputedStyle(element)
+      if (style.display === 'none' || style.visibility === 'hidden') continue
+      const allowed = allowedAccentSelectors.some(selector =>
+        element.matches(selector) || element.closest(selector))
+      const painted = colorProperties.filter(property =>
+        style[property] === accent || style[property] === accentSoft)
+      if (painted.length && !allowed) {
+        found.push({
+          why: 'accent outside primary action/focus/unread dot',
+          tag: element.tagName.toLowerCase(),
+          className: String(element.className || '').slice(0, 80),
+          properties: painted
+        })
+      }
+      if (/gradient/i.test(style.backgroundImage)) {
+        found.push({ why: 'gradient', tag: element.tagName.toLowerCase(), className: String(element.className || '').slice(0, 80) })
+      }
+      if (legacyPurple.includes(style.color) || legacyPurple.includes(style.backgroundColor)) {
+        found.push({ why: 'legacy purple', tag: element.tagName.toLowerCase(), className: String(element.className || '').slice(0, 80) })
+      }
+    }
+    return found
+  }, { scopeSelector, allowedAccentSelectors, legacyPurple: LEGACY_PURPLE })
+  assert.deepEqual(offenders, [], `Visual DENY (${label}): ${JSON.stringify(offenders, null, 2)}`)
+}
+
+async function denyForbiddenControls(page, label) {
+  const findings = await page.evaluate(() => {
+    const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u
+    const found = []
+    for (const element of document.querySelectorAll('button, nav, [role="tab"]')) {
+      const style = getComputedStyle(element)
+      if (style.display === 'none' || style.visibility === 'hidden') continue
+      if (emoji.test(element.textContent || '')) {
+        found.push({ why: 'emoji as icon', text: (element.textContent || '').trim().slice(0, 40) })
+      }
+    }
+    for (const element of document.querySelectorAll('.send-button, .send-btn, .primary-button, .primary-btn')) {
+      const style = getComputedStyle(element)
+      if (style.display === 'none' || style.visibility === 'hidden' || !element.offsetHeight) continue
+      const radius = Number.parseFloat(style.borderTopLeftRadius)
+      if (Number.isFinite(radius) && radius >= element.offsetHeight / 2) {
+        found.push({ why: 'pill primary button', className: String(element.className || '') })
+      }
+    }
+    return found
+  })
+  assert.deepEqual(findings, [], `Control DENY (${label}): ${JSON.stringify(findings, null, 2)}`)
+}
+
+// 源码级证据：验收第 22 项与本次确认的强调色边界，不依赖当前被验收端口服务的是哪个分支。
+const SOURCE_ROOT = fileURLToPath(new URL('../src/', import.meta.url))
+const LEGACY_PURPLE_SOURCE = /#(?:4f46e5|7c3aed|8b5cf6|6366f1|4338ca|312e81|5b21b6)\b/i
+const ACCENT_SCOPE = {
+  'views/bots/BotConversation.vue': ['.send-button', '.primary-button', 'textarea:focus'],
+  'views/bots/BotListPanel.vue': [],
+  'views/bots/BotSessionList.vue': [],
+  'views/bots/BotMessageBubble.vue': [],
+  'components/AppRail.vue': [],
+  'components/MailboxTree.vue': [':focus-visible'],
+  'components/MailList.vue': ['.unread-dot', ':focus-visible', ':focus-within'],
+  'components/DailyBriefingCard.vue': [],
+  'pages/SettingsPage.vue': [':focus-visible'],
+  'views/agent-mail/AgentMailList.vue': ['.unread-dot', ':focus-visible']
+}
+
+async function listSourceFiles(dir) {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const files = []
+  for (const entry of entries) {
+    if (entry.name === '__tests__' || entry.name.startsWith('.')) continue
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) files.push(...await listSourceFiles(path))
+    else if (/\.(vue|ts)$/.test(entry.name)) files.push(path)
+  }
+  return files
+}
+
+async function auditVisualSource() {
+  const failures = []
+  const remaining = new Map()
+  for (const file of await listSourceFiles(SOURCE_ROOT)) {
+    const relative = file.slice(SOURCE_ROOT.length).replace(/\\/g, '/')
+    const text = await readFile(file, 'utf8')
+    const style = relative.endsWith('.vue')
+      ? [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('\n')
+      : ''
+    if (relative.endsWith('.vue')) {
+      const colors = text.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g)
+      if (colors) failures.push(`${relative}: hardcoded color ${colors[0]}`)
+      if (/linear-gradient|radial-gradient|conic-gradient/i.test(text)) failures.push(`${relative}: gradient`)
+      const purple = text.match(LEGACY_PURPLE_SOURCE)
+      if (purple) failures.push(`${relative}: legacy purple ${purple[0]}`)
+      const emoji = text.match(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u)
+      if (emoji) failures.push(`${relative}: emoji ${emoji[0]}`)
+      for (const [, selector, body] of style.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!/border-radius:\s*(?:999|9999|100%|50%)/.test(body)) continue
+        if (!/(send|primary|approve)/i.test(selector)) continue
+        failures.push(`${relative}: pill primary button ${selector.trim()}`)
+      }
+      for (const [, selector, body] of style.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!/var\(--accent(?:-soft)?\)/.test(body)) continue
+        if (/accent-color:\s*var\(--accent\)/.test(body)) continue
+        const normalized = selector.trim().replace(/\s+/g, ' ')
+        const allowed = ACCENT_SCOPE[relative]
+        if (!allowed) {
+          remaining.set(relative, (remaining.get(relative) || 0) + 1)
+          continue
+        }
+        if (!allowed.some(pattern => normalized.includes(pattern))) {
+          failures.push(`${relative}: accent outside allowed control (${normalized})`)
+        }
+      }
+    }
+  }
+  assert.deepEqual(failures, [], `Visual source DENY:\n${failures.join('\n')}`)
+  const counts = [...remaining.entries()].map(([file, count]) => `${file} (${count})`)
+  console.log(`Visual source: item 22 and fixed-scope item 23 passed; remaining accent usages: ${counts.join(', ') || 'none'}`)
+}
+
 
 async function receiveLocalMail(address, subject) {
   assert.match(address, /^[a-z0-9-]+@smail\.local$/)
@@ -42,6 +190,8 @@ async function receiveLocalMail(address, subject) {
   }
 }
 
+const runtimeVisual = process.env.SMAIL_ACCEPTANCE_RUNTIME_VISUAL !== '0'
+await auditVisualSource()
 const browser = await chromium.launch({ channel: 'msedge' })
 try {
   const context = await browser.newContext()
@@ -59,10 +209,24 @@ try {
   const folderTree = page.getByRole('complementary', { name: '邮箱范围' })
   await folderTree.getByText('demo-qq@qq.com', { exact: true }).waitFor()
   const demoAccount = folderTree.locator('.account-group', { hasText: 'demo-qq@qq.com' })
+  const demoToggle = demoAccount.locator('.account-toggle')
+  if (await demoToggle.getAttribute('aria-expanded') !== 'true') await demoToggle.click()
+  await demoAccount.locator('.folder-row').first().waitFor()
   assert.deepEqual((await demoAccount.locator('.folder-row:not(.other) .folder-label').allTextContents()).sort(),
     ['收件箱', '草稿', '已发送', '已删除', '垃圾邮件', '存档'].sort())
   assert.equal(await page.getByText('合并收件箱', { exact: true }).count(), 0)
   assert.equal(await page.getByRole('button', { name: '全局助手', exact: true }).count(), 0)
+  await demoAccount.getByRole('button', { name: /收件箱/ }).click()
+  await page.waitForURL(/\/mail\/core\/\d+\/INBOX$/)
+  await page.locator('.mail-list .mail-row').first().waitFor()
+  await page.waitForTimeout(800)
+  if (runtimeVisual) {
+    await denyVisualViolations(page, 'nav[aria-label="工作台导航"]', [], 'rail')
+    await denyVisualViolations(page, '.mail-list', ['.unread-dot'], 'core list')
+  }
+  await denyForbiddenControls(page, 'core shell')
+  console.log('Visual: rail and Core list use no accent outside primary actions, focus, or unread dots ' +
+    (runtimeVisual ? '(runtime and source audit)' : '(source audit; runtime check skipped)'))
   const subject = '【紧急】软件体系结构实训中期答辩与报告提交'
   await page.locator('.mail-row', { hasText: subject }).click()
   await page.getByRole('heading', { name: subject, exact: true }).waitFor()
@@ -77,8 +241,15 @@ try {
   console.log('Core: rail, mailbox tree, detail restoration, and attachment download passed')
 
   await rail.getByRole('link', { name: 'Agent Mail' }).click()
-  await page.getByRole('region', { name: '还没有 Agent 邮箱' }).waitFor()
-  await snap(page, 'agent-mail-empty')
+  const emptyAgentMail = page.getByRole('region', { name: '还没有 Agent 邮箱' })
+  const agentMailSidebar = page.locator('.agent-sidebar')
+  await emptyAgentMail.or(agentMailSidebar).first().waitFor()
+  if (await emptyAgentMail.count()) {
+    await snap(page, 'agent-mail-empty')
+  } else {
+    assert.notEqual(process.env.SMAIL_ACCEPTANCE_CLEAN_DB, '1', 'Agent Mail must start empty on a clean database')
+    console.log('Agent Mail: shared database already holds native mailboxes; empty state is covered by component tests')
+  }
   await page.goBack()
   await page.waitForURL(coreUrl)
   await page.goForward()
@@ -103,6 +274,12 @@ try {
   await page.getByText(message, { exact: true }).first().waitFor()
   await page.locator('.message-row.assistant').waitFor()
   await snap(page, 'bots-conversation')
+  if (runtimeVisual) {
+    await denyVisualViolations(page, '.bots-space', ['.send-button', '.primary-button'], 'bots space')
+  }
+  await denyForbiddenControls(page, 'bots space')
+  console.log('Visual: Bots selection, avatar, and user bubble no longer use accent color ' +
+    (runtimeVisual ? '(runtime and source audit)' : '(source audit; runtime check skipped)'))
   const secondSession = page.waitForResponse(r => r.request().method() === 'POST' && /\/bots\/[^/]+\/sessions$/.test(r.url()))
   await page.locator('.new-button').click()
   const secondId = (await (await secondSession).json()).data.id
@@ -242,6 +419,15 @@ try {
   }
   const rejectedSubject = await submit('reject')
   const approvedSubject = await submit('approve')
+  await page.reload()
+  const railBadge = page.locator('nav[aria-label="工作台导航"] .count-badge')
+  await railBadge.waitFor()
+  assert.match(await railBadge.getAttribute('aria-label'), /^\d+ 项待审批$/)
+  if (runtimeVisual) {
+    await denyVisualViolations(page, 'nav[aria-label="工作台导航"]', [], 'rail badge')
+  }
+  console.log('Visual: rail pending-approval count badge appeared and uses a neutral background ' +
+    (runtimeVisual ? '(runtime and source audit)' : '(source audit; runtime check skipped)'))
   await rail.getByRole('link', { name: '通知', exact: true }).click()
   await page.getByText(rejectedSubject, { exact: true }).first().click()
   await page.getByRole('button', { name: '驳回', exact: true }).click()
@@ -269,6 +455,41 @@ try {
     headers: { 'X-SMail-Key': key }
   })
   assert.equal(noLongerValid.status(), 401)
+  const denyKeyResponse = await context.request.post(new URL('/api/v1/mailboxes/ACCOUNT/' + rebuilt.accountId + '/agent-keys', base).href, {
+    headers: { Authorization: 'Bearer ' + token },
+    data: { name: 'Deny ' + prefix, readAllowed: false, sendPolicy: 'FORBIDDEN' }
+  })
+  assert.ok(denyKeyResponse.ok(), 'Issue read-forbidden key: ' + denyKeyResponse.status())
+  const denyKey = (await denyKeyResponse.json()).data
+  const deniedRead = await context.request.get(
+    new URL('/api/v1/agent-api/mailboxes/ACCOUNT/' + rebuilt.accountId + '/messages?folder=INBOX&page=1', base).href,
+    { headers: { 'X-SMail-Key': denyKey.key } }
+  )
+  assert.equal(deniedRead.status(), 403, 'A key without read permission must get a real DENY, got ' + deniedRead.status())
+  assert.match(await deniedRead.text(), /READ_FORBIDDEN|forbidden|权限/i)
+  const revokeDenyKey = await context.request.delete(
+    new URL('/api/v1/mailboxes/ACCOUNT/' + rebuilt.accountId + '/agent-keys/' + denyKey.agentKey.keyId, base).href,
+    { headers: { Authorization: 'Bearer ' + token } }
+  )
+  assert.ok(revokeDenyKey.ok(), 'Revoke read-forbidden key: ' + revokeDenyKey.status())
+  console.log('Mail Key: real READ_FORBIDDEN DENY returned 403 and the key was revoked')
+  if (process.env.SMAIL_ACCEPTANCE_CONNECTION_FAILURE === '1') {
+    const failedConnection = await context.request.post(new URL('/api/v1/mail-accounts/test', base).href, {
+      headers: { Authorization: 'Bearer ' + token },
+      data: {
+        provider: 'CUSTOM', email: 'failure@example.test', secret: 'not-a-real-secret',
+        imapHost: '127.0.0.1', imapPort: 1, imapSecurity: 'NONE',
+        smtpHost: '127.0.0.1', smtpPort: 1, smtpSecurity: 'NONE'
+      }
+    })
+    const failedBody = await failedConnection.json()
+    assert.equal(failedBody.code, 0, JSON.stringify(failedBody))
+    assert.equal(failedBody.data.ok, false)
+    assert.equal(failedBody.data.imapOk, false)
+    assert.equal(failedBody.data.smtpOk, false)
+    assert.ok(failedBody.data.imapMessage)
+    console.log('Connection failure probe: IMAP and SMTP failure reported without creating an account')
+  }
   console.log('Notifications and Mail Key: issue, reject, approve for loopback delivery, and revoke passed')
   assert.deepEqual(errors, [])
 } finally {

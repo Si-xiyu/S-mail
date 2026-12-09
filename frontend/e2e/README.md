@@ -40,3 +40,17 @@ node e2e/workspace-acceptance.mjs
 ```
 
 脚本使用本机 Microsoft Edge。截图保存在 `e2e/.artifacts/workspace-acceptance/`。完整服务参数和待授权场景见[验收记录](../../docs/report/workspace-redesign-acceptance.md)。
+
+## 视觉与访问审计
+
+`workspace-acceptance.mjs` 在连接真实服务前先跑源码级 DENY 检查，并可在浏览器内复核计算样式：
+
+- 第 22 项：`.vue` 内无写死色值、无渐变、无遗留紫色、无 emoji 图标、无胶囊主按钮。
+- 第 23 项：本次修复范围（Bots、rail、邮箱树计数、AI 简报）只允许「发送/批准」类主操作、焦点和未读点使用强调色。其余文件的强调色用量会打印为剩余发现，不隐藏。
+- 浏览器内对 rail、Core 列表和 Bots 空间做计算样式 DENY；正在服务的应用必须已包含本分支改动，否则会命中旧样式。若当前端口服务的是合并前源码，可设 `SMAIL_ACCEPTANCE_RUNTIME_VISUAL=0` 只跑源码审计，合并后去掉该变量复跑。
+- 访问审计：签发 `readAllowed=false` 的 Key 后调用读取接口，要求真实返回 403（`READ_FORBIDDEN`）并撤销该 Key。
+- 可选 `SMAIL_ACCEPTANCE_CONNECTION_FAILURE=1`：向不可达的 IMAP/SMTP 端口做连接测试，要求两侧都返回失败且不创建账号。
+- `SMAIL_ACCEPTANCE_CLEAN_DB=1`：要求 Agent Mail 起始为空。共享演示库已有原生邮箱时默认跳过该空状态断言并打印说明。
+
+多地址翻页不在本脚本默认覆盖范围：All 视图按设计只合并各地址收件箱首页（见 `frontend/src/views/agent-mail/mergeInbox.ts` 注释），造多页数据会向共享库写入大量临时邮件，故留待隔离环境单独执行。
+
