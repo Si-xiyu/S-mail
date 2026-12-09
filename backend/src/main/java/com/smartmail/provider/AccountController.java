@@ -111,7 +111,8 @@ class AccountController {
                 accounts.bind(attempt.user(), "GMAIL", connected.email(), connected.refreshToken());
                 result = "connected";
             } catch (RuntimeException ex) {
-                log.warn("Gmail OAuth exchange failed: {}", ex.getMessage());
+                // HTTP client exception messages can contain the OAuth response body.
+                log.warn("Gmail OAuth exchange failed ({})", ex.getClass().getSimpleName());
             }
         }
         return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create("/mail?gmail=" + result)).build();
