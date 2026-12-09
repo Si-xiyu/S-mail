@@ -96,12 +96,15 @@ public class AgentFacadeService {
                 ? request.sessionId()
                 : "as_" + UUID.randomUUID().toString().substring(0, 8);
         UserSetting setting = userSettingService.ensure(userId);
-        Long botSessionId = resolveBotSessionId(userId, request);
+        Long botSessionId = request.botSessionId();
+        if (botSessionId != null) {
+            // 先校验归属；无效或越权一律 404，且不调用 Agent。
+            botSessionService.requireOwned(userId, botSessionId);
+        }
         if (!aiService.isGloballyEnabled() || !Boolean.TRUE.equals(setting.getAiEnabled())) {
             String disabledAnswer = "AI 插件当前已关闭，基础邮件模式仍可正常使用。";
-            BotSession botSession = botSessionService.openChatSession(userId, botSessionId);
-            botSessionService.appendMessage(botSession, "user", request.message(), null);
-            botSessionService.appendMessage(botSession, "assistant", disabledAnswer, null);
+            BotSession botSession = botSessionService.persistExchange(
+                    userId, botSessionId, request.message(), disabledAnswer, List.of());
             return new AgentChatResponse(
                     sessionId,
                     "DISABLED",
@@ -161,9 +164,6 @@ public class AgentFacadeService {
         }
         payload.put("pluginConfig", pluginConfig);
 
-        BotSession botSession = botSessionService.openChatSession(userId, botSessionId);
-        botSessionService.appendMessage(botSession, "user", request.message(), null);
-
         Map<String, Object> raw = aiService.chat(payload);
         String status = stringValue(raw.get("status"), "FAILED");
         String answer = stringValue(raw.get("answer"), "");
@@ -200,7 +200,8 @@ public class AgentFacadeService {
             answer = answer + "（已根据“自动执行写操作”设置自动完成操作）";
         }
 
-        botSessionService.appendMessage(botSession, "assistant", answer, toolCalls);
+        BotSession botSession = botSessionService.persistExchange(
+                userId, botSessionId, request.message(), answer, toolCalls);
         return new AgentChatResponse(sessionId, status, answer, mode, provider, model, fallbackReason, toolCalls, pendingActions, botSession.getId());
     }
 
@@ -252,23 +253,6 @@ public class AgentFacadeService {
                 "已执行邮件操作",
                 opPayload
         );
-    }
-
-    /**
-     * 解析聊天要写入的 Bot 会话。显式 botSessionId 优先；为兼容任务说明里的
-     * sessionId 写法，纯数字 sessionId 且确实属于当前用户时也按 Bot 会话处理，
-     * 其他 sessionId 继续作为 Python 动作会话字符串使用。
-     */
-    private Long resolveBotSessionId(Long userId, AgentChatRequest request) {
-        if (request.botSessionId() != null) {
-            return request.botSessionId();
-        }
-        String legacySessionId = request.sessionId();
-        if (legacySessionId == null || !legacySessionId.matches("\\d{1,18}")) {
-            return null;
-        }
-        Long candidate = Long.valueOf(legacySessionId);
-        return botSessionService.findOwned(userId, candidate) == null ? null : candidate;
     }
 
     private void executeBackendAction(Long userId, String type, Map<String, Object> payload) {

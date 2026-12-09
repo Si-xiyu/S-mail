@@ -15,12 +15,21 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -170,22 +179,76 @@ class BotSessionIntegrationTest {
     @Test
     void sessionsAreListedByLastMessageTimeDescending() throws Exception {
         String token = login("demo@smartmail.local");
-        long firstSession = createSession(token, Map.of("title", "较早会话"));
-        chat(token, Map.of("scope", "GLOBAL", "message", "第一条会话的问题", "botSessionId", firstSession));
+        // 较早创建的会话先不活跃，较晚创建的会话随后创建；之后让早会话重新活跃。
+        long firstSession = createSession(token, Map.of("title", "较早创建"));
+        Thread.sleep(20);
+        long secondSession = createSession(token, Map.of("title", "较晚创建"));
+        Thread.sleep(20);
+        chat(token, Map.of("scope", "GLOBAL", "message", "第一条会话稍后活跃", "botSessionId", firstSession));
 
-        long secondSession = createSession(token, Map.of("title", "较新会话"));
-        chat(token, Map.of("scope", "GLOBAL", "message", "第二条会话的问题", "botSessionId", secondSession));
-
+        assertThat(lastMessageAt(firstSession)).isAfter(lastMessageAt(secondSession));
         http.perform(get("/api/v1/bots/builtin-assistant/sessions").header("Authorization", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(2))
-                .andExpect(jsonPath("$.data[0].id").value((int) secondSession))
-                .andExpect(jsonPath("$.data[1].id").value((int) firstSession));
+                .andExpect(jsonPath("$.data[0].id").value((int) firstSession))
+                .andExpect(jsonPath("$.data[1].id").value((int) secondSession));
         http.perform(get("/api/v1/bots/builtin-assistant/sessions")
                         .param("kind", "chat")
                         .header("Authorization", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(2));
+    }
+
+    @Test
+    void concurrentChatsOnSameSessionStayPairedAndOrdered() throws Exception {
+        String token = login("demo@smartmail.local");
+        long sessionId = createSession(token, Map.of());
+
+        CountDownLatch bothAgentCalls = new CountDownLatch(2);
+        when(aiService.chat(any())).thenAnswer(invocation -> {
+            bothAgentCalls.countDown();
+            if (!bothAgentCalls.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("并发测试等待 Agent 调用超时");
+            }
+            return Map.of(
+                    "status", "SUCCEEDED",
+                    "answer", ASSISTANT_ANSWER,
+                    "mode", "rules-fallback",
+                    "provider", "RULES",
+                    "model", "deterministic-rules-v2",
+                    "toolCalls", List.of(),
+                    "pendingActions", List.of()
+            );
+        });
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<JsonNode> first = pool.submit(() -> chat(token, Map.of(
+                    "scope", "GLOBAL", "message", "并发问题一", "botSessionId", sessionId)));
+            Future<JsonNode> second = pool.submit(() -> chat(token, Map.of(
+                    "scope", "GLOBAL", "message", "并发问题二", "botSessionId", sessionId)));
+            assertThat(first.get(20, TimeUnit.SECONDS).path("botSessionId").asLong()).isEqualTo(sessionId);
+            assertThat(second.get(20, TimeUnit.SECONDS).path("botSessionId").asLong()).isEqualTo(sessionId);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        JsonNode detail = detail(token, sessionId);
+        JsonNode messages = detail.path("messages");
+        assertThat(messages.size()).isEqualTo(4);
+        // 每轮必须严格是 user + assistant 成对出现，两轮按事务串行顺序落库。
+        assertThat(messages.get(0).path("role").asText()).isEqualTo("user");
+        assertThat(messages.get(1).path("role").asText()).isEqualTo("assistant");
+        assertThat(messages.get(2).path("role").asText()).isEqualTo("user");
+        assertThat(messages.get(3).path("role").asText()).isEqualTo("assistant");
+        assertThat(messages.get(1).path("content").asText()).isEqualTo(ASSISTANT_ANSWER);
+        assertThat(messages.get(3).path("content").asText()).isEqualTo(ASSISTANT_ANSWER);
+        assertThat(messages.get(0).path("content").asText() + "|" + messages.get(2).path("content").asText())
+                .isIn("并发问题一|并发问题二", "并发问题二|并发问题一");
+        // 标题由锁内看到的首条用户消息决定，第二轮不会覆盖。
+        assertThat(detail.path("title").asText()).isEqualTo(messages.get(0).path("content").asText());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM bot_message WHERE session_id = ?", Integer.class, sessionId)).isEqualTo(4);
     }
 
     @Test
@@ -201,26 +264,38 @@ class BotSessionIntegrationTest {
         assertThat(legacy.path("sessionId").asText()).isEqualTo("global_legacy_1");
         assertThat(legacy.path("status").asText()).isEqualTo("SUCCEEDED");
         assertThat(legacy.path("answer").asText()).isEqualTo(ASSISTANT_ANSWER);
-        assertThat(legacy.path("botSessionId").asLong()).isPositive();
+        long legacyBotSessionId = legacy.path("botSessionId").asLong();
+        assertThat(legacyBotSessionId).isPositive();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM bot_session", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM bot_message", Integer.class)).isEqualTo(2);
+
+        // 响应返回的 botSessionId 可直接用于详情和续聊。
+        JsonNode continued = chat(token, Map.of(
+                "scope", "GLOBAL",
+                "message", "沿用响应里的 botSessionId 继续聊",
+                "botSessionId", legacyBotSessionId
+        ));
+        assertThat(continued.path("botSessionId").asLong()).isEqualTo(legacyBotSessionId);
+        assertThat(detail(token, legacyBotSessionId).path("messages").size()).isEqualTo(4);
 
         // 旧调用方：连 sessionId 都不传，沿用服务端生成 as_ 前缀会话字符串。
         JsonNode generated = chat(token, Map.of("scope", "GLOBAL", "message", "完全没有会话标识的提问"));
         assertThat(generated.path("sessionId").asText()).startsWith("as_");
-        assertThat(generated.path("botSessionId").asLong()).isPositive();
+        long generatedBotSessionId = generated.path("botSessionId").asLong();
+        assertThat(generatedBotSessionId).isPositive();
+        assertThat(generatedBotSessionId).isNotEqualTo(legacyBotSessionId);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM bot_session", Integer.class)).isEqualTo(2);
 
-        // 任务说明里的数字 sessionId 写法等价于 botSessionId，且只对当前用户生效。
-        long owned = generated.path("botSessionId").asLong();
-        JsonNode numericAlias = chat(token, Map.of(
-                "sessionId", owned,
+        // 数字 sessionId 仍只是旧的动作会话字符串，不会隐式落进 Bot 会话。
+        JsonNode numericLegacySessionId = chat(token, Map.of(
+                "sessionId", generatedBotSessionId,
                 "scope", "GLOBAL",
-                "message", "用数字 sessionId 继续对话"
+                "message", "数字 sessionId 只作旧语义使用"
         ));
-        assertThat(numericAlias.path("botSessionId").asLong()).isEqualTo(owned);
-        assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM bot_message WHERE session_id = ?", Integer.class, owned)).isEqualTo(4);
+        assertThat(numericLegacySessionId.path("sessionId").asText())
+                .isEqualTo(String.valueOf(generatedBotSessionId));
+        assertThat(numericLegacySessionId.path("botSessionId").asLong()).isNotEqualTo(generatedBotSessionId);
+        assertThat(detail(token, generatedBotSessionId).path("messages").size()).isEqualTo(2);
     }
 
     @Test
@@ -236,21 +311,30 @@ class BotSessionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0));
 
+        clearInvocations(aiService);
         postChat(otherToken, Map.of("scope", "GLOBAL", "message", "越权写入", "botSessionId", sessionId))
                 .andExpect(status().isNotFound());
-
-        // 数字 sessionId 别名只在归属当前用户时成立，否则按旧语义新建会话。
-        JsonNode aliasAttempt = chat(otherToken, Map.of(
-                "sessionId", sessionId,
-                "scope", "GLOBAL",
-                "message", "尝试复用别人的数字会话"
-        ));
-        assertThat(aliasAttempt.path("botSessionId").asLong()).isNotEqualTo(sessionId);
+        postChat(otherToken, Map.of("scope", "GLOBAL", "message", "不存在的会话", "botSessionId", 99999999L))
+                .andExpect(status().isNotFound());
+        // 归属校验发生在调用 Agent 之前。
+        verify(aiService, never()).chat(any());
 
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM bot_message WHERE session_id = ?", Integer.class, sessionId)).isEqualTo(2);
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM bot_message WHERE content = '越权写入'", Integer.class)).isZero();
+    }
+
+    private LocalDateTime lastMessageAt(long sessionId) {
+        return jdbc.queryForObject(
+                "SELECT last_message_at FROM bot_session WHERE id = ?", LocalDateTime.class, sessionId);
+    }
+
+    private JsonNode detail(String token, long sessionId) throws Exception {
+        MvcResult result = http.perform(get("/api/v1/sessions/" + sessionId).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andReturn();
+        return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("data");
     }
 
     private String login(String email) throws Exception {

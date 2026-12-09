@@ -341,9 +341,9 @@ CREATE TABLE IF NOT EXISTS bot_session (
     bot_id VARCHAR(64) NOT NULL,
     title VARCHAR(200) NULL,
     kind VARCHAR(16) NOT NULL DEFAULT 'chat',
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    last_message_at TIMESTAMP NULL,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    last_message_at TIMESTAMP(6) NULL,
     INDEX idx_bot_session_user_bot (user_id, bot_id, last_message_at),
     CONSTRAINT fk_bot_session_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -354,7 +354,7 @@ CREATE TABLE IF NOT EXISTS bot_message (
     role VARCHAR(16) NOT NULL,
     content TEXT NULL,
     tool_calls TEXT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     INDEX idx_bot_message_session (session_id, created_at),
     CONSTRAINT fk_bot_message_session FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -8,13 +8,15 @@ import com.smartmail.bot.entity.BotMessage;
 import com.smartmail.bot.entity.BotSession;
 import com.smartmail.bot.mapper.BotMessageMapper;
 import com.smartmail.bot.mapper.BotSessionMapper;
+import com.smartmail.bot.mapper.BotSessionSummaryRow;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.util.JsonUtil;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,31 +43,8 @@ public class BotSessionService {
         this.messageMapper = messageMapper;
     }
 
-    /**
-     * 打开聊天会话：未指定会话时新建 chat 会话，否则校验归属后复用。
-     */
-    public BotSession openChatSession(Long userId, Long sessionId) {
-        if (sessionId == null) {
-            return createChatSession(userId, BotCatalog.BUILTIN_BOT_ID, null);
-        }
-        return requireOwned(userId, sessionId);
-    }
-
     public BotSession createChatSession(Long userId, String botId, String title) {
-        LocalDateTime now = LocalDateTime.now();
-        BotSession session = new BotSession();
-        session.setUserId(userId);
-        session.setBotId(botId);
-        session.setTitle(title == null || title.isBlank()
-                ? DEFAULT_TITLE
-                : truncate(title.trim(), TITLE_COLUMN_MAX_CHARS));
-        session.setKind(KIND_CHAT);
-        session.setCreatedAt(now);
-        session.setUpdatedAt(now);
-        // 新会话还没有消息，但以创建时间作为活动时间，保证列表排序稳定且可用索引。
-        session.setLastMessageAt(now);
-        sessionMapper.insert(session);
-        return session;
+        return insertChatSession(userId, botId, title, nowMicros());
     }
 
     public BotSession requireOwned(Long userId, Long sessionId) {
@@ -88,55 +67,63 @@ public class BotSessionService {
     }
 
     /**
-     * 追加一条消息。首条用户消息会把会话标题设为消息前 40 个字符。
+     * 一轮对话的原子落库：锁定/创建会话，写入用户与助手两条消息，并更新标题与 last_message_at。
+     * 任一步失败由事务整体回滚，不会留下空会话或单条消息。
      */
-    public BotMessage appendMessage(BotSession session, String role, String content, List<Map<String, Object>> toolCalls) {
-        LocalDateTime now = LocalDateTime.now();
-        boolean firstUserMessage = "user".equals(role) && !hasUserMessage(session.getId());
+    @Transactional
+    public BotSession persistExchange(
+            Long userId,
+            Long sessionId,
+            String userContent,
+            String assistantContent,
+            List<Map<String, Object>> toolCalls
+    ) {
+        BotSession session;
+        boolean firstUserMessage;
+        LocalDateTime now;
+        if (sessionId == null) {
+            now = nowMicros();
+            session = insertChatSession(userId, BotCatalog.BUILTIN_BOT_ID, null, now);
+            firstUserMessage = true;
+        } else {
+            session = lockOwned(userId, sessionId);
+            // 锁内取时间，保证并发轮次的 created_at 与提交顺序一致；同微秒再由 id 排序。
+            now = nowMicros();
+            firstUserMessage = !hasUserMessage(session.getId());
+        }
 
-        BotMessage message = new BotMessage();
-        message.setSessionId(session.getId());
-        message.setRole(role);
-        message.setContent(content);
-        message.setToolCalls(toolCalls == null || toolCalls.isEmpty() ? null : JsonUtil.toJson(toolCalls));
-        message.setCreatedAt(now);
-        messageMapper.insert(message);
+        insertMessage(session, "user", userContent, null, now);
+        insertMessage(session, "assistant", assistantContent, toolCalls, now);
 
         if (firstUserMessage) {
-            session.setTitle(titleFrom(content));
+            session.setTitle(titleFrom(userContent));
         }
         session.setLastMessageAt(now);
         session.setUpdatedAt(now);
         sessionMapper.updateById(session);
-        return message;
+        return session;
     }
 
     /**
      * 列表按 last_message_at 倒序；kind=all 返回全部，chat/run 只返回对应类型。
+     * 最后一条消息由数据库按会话计算，只投影摘要字段，不加载历史消息。
      */
     public List<BotSessionSummary> listSessions(Long userId, String botId, String kind) {
         String filter = normalizeKindFilter(kind);
-        List<BotSession> sessions = filter == null
-                ? sessionMapper.listByUserAndBot(userId, botId)
-                : sessionMapper.listByUserAndBotAndKind(userId, botId, filter);
-        if (sessions.isEmpty()) {
-            return List.of();
-        }
-
-        Map<Long, BotMessage> latestBySession = latestMessages(sessions);
-        List<BotSessionSummary> summaries = new ArrayList<>(sessions.size());
-        for (BotSession session : sessions) {
-            BotMessage latest = latestBySession.get(session.getId());
+        List<BotSessionSummaryRow> rows = sessionMapper.listSummaries(userId, botId, filter);
+        List<BotSessionSummary> summaries = new ArrayList<>(rows.size());
+        for (BotSessionSummaryRow row : rows) {
+            boolean hasLastMessage = row.getLastMessageRole() != null;
             summaries.add(new BotSessionSummary(
-                    session.getId(),
-                    session.getBotId(),
-                    session.getTitle(),
-                    session.getKind(),
-                    latest == null ? null : preview(latest.getContent()),
-                    latest == null ? null : latest.getRole(),
-                    session.getLastMessageAt(),
-                    session.getCreatedAt(),
-                    session.getUpdatedAt()
+                    row.getId(),
+                    row.getBotId(),
+                    row.getTitle(),
+                    row.getKind(),
+                    hasLastMessage ? preview(row.getLastMessageContent()) : null,
+                    hasLastMessage ? row.getLastMessageRole() : null,
+                    row.getLastMessageAt(),
+                    row.getCreatedAt(),
+                    row.getUpdatedAt()
             ));
         }
         return summaries;
@@ -164,24 +151,54 @@ public class BotSessionService {
         );
     }
 
+    private BotSession insertChatSession(Long userId, String botId, String title, LocalDateTime now) {
+        BotSession session = new BotSession();
+        session.setUserId(userId);
+        session.setBotId(botId);
+        session.setTitle(title == null || title.isBlank()
+                ? DEFAULT_TITLE
+                : truncate(title.trim(), TITLE_COLUMN_MAX_CHARS));
+        session.setKind(KIND_CHAT);
+        session.setCreatedAt(now);
+        session.setUpdatedAt(now);
+        // 新会话还没有消息，但以创建时间作为活动时间，保证列表排序稳定且可用索引。
+        session.setLastMessageAt(now);
+        sessionMapper.insert(session);
+        return session;
+    }
+
+    private BotSession lockOwned(Long userId, Long sessionId) {
+        BotSession session = sessionMapper.selectByIdForUpdate(sessionId);
+        if (session == null || !userId.equals(session.getUserId())) {
+            throw new BusinessException(404, "会话不存在或无权访问");
+        }
+        return session;
+    }
+
+    /**
+     * 包内可见，便于同包测试注入写入失败以验证事务回滚。
+     */
+    void insertMessage(
+            BotSession session,
+            String role,
+            String content,
+            List<Map<String, Object>> toolCalls,
+            LocalDateTime createdAt
+    ) {
+        BotMessage message = new BotMessage();
+        message.setSessionId(session.getId());
+        message.setRole(role);
+        message.setContent(content);
+        message.setToolCalls(toolCalls == null || toolCalls.isEmpty() ? null : JsonUtil.toJson(toolCalls));
+        message.setCreatedAt(createdAt);
+        messageMapper.insert(message);
+    }
+
     private boolean hasUserMessage(Long sessionId) {
         Long count = messageMapper.selectCount(new QueryWrapper<BotMessage>()
                 .eq("session_id", sessionId)
                 .eq("role", "user"));
         return count != null && count > 0;
-    }
-
-    private Map<Long, BotMessage> latestMessages(List<BotSession> sessions) {
-        List<Long> ids = sessions.stream().map(BotSession::getId).toList();
-        List<BotMessage> messages = messageMapper.selectList(new QueryWrapper<BotMessage>()
-                .in("session_id", ids)
-                .orderByAsc("created_at")
-                .orderByAsc("id"));
-        Map<Long, BotMessage> latest = new HashMap<>();
-        for (BotMessage message : messages) {
-            latest.put(message.getSessionId(), message);
-        }
-        return latest;
     }
 
     private BotMessageView toView(BotMessage message) {
@@ -229,5 +246,9 @@ public class BotSessionService {
         }
         int end = value.offsetByCodePoints(0, maxCodePoints);
         return value.substring(0, end);
+    }
+
+    private static LocalDateTime nowMicros() {
+        return LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
     }
 }

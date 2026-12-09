@@ -11,19 +11,32 @@ import java.util.List;
 @Mapper
 public interface BotSessionMapper extends BaseMapper<BotSession> {
 
-    @Select("""
-            SELECT * FROM bot_session
-            WHERE user_id = #{userId} AND bot_id = #{botId}
-            ORDER BY last_message_at DESC, id DESC
-            """)
-    List<BotSession> listByUserAndBot(@Param("userId") Long userId, @Param("botId") String botId);
+    /**
+     * 锁定会话行，串行化同一会话的并发写入。必须在事务内调用。
+     */
+    @Select("SELECT * FROM bot_session WHERE id = #{sessionId} FOR UPDATE")
+    BotSession selectByIdForUpdate(@Param("sessionId") Long sessionId);
 
+    /**
+     * 会话列表一次查询完成：左连接数据库计算出的最后一条消息，只投影摘要字段。
+     */
     @Select("""
-            SELECT * FROM bot_session
-            WHERE user_id = #{userId} AND bot_id = #{botId} AND kind = #{kind}
-            ORDER BY last_message_at DESC, id DESC
+            <script>
+            SELECT s.id, s.bot_id, s.title, s.kind, s.created_at, s.updated_at, s.last_message_at,
+                   lm.role AS last_message_role, lm.content AS last_message_content
+            FROM bot_session s
+            LEFT JOIN bot_message lm ON lm.id = (
+                SELECT m.id FROM bot_message m
+                WHERE m.session_id = s.id
+                ORDER BY m.created_at DESC, m.id DESC
+                LIMIT 1
+            )
+            WHERE s.user_id = #{userId} AND s.bot_id = #{botId}
+            <if test="kind != null">AND s.kind = #{kind}</if>
+            ORDER BY s.last_message_at DESC, s.id DESC
+            </script>
             """)
-    List<BotSession> listByUserAndBotAndKind(
+    List<BotSessionSummaryRow> listSummaries(
             @Param("userId") Long userId,
             @Param("botId") String botId,
             @Param("kind") String kind

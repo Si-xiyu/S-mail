@@ -23,6 +23,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -48,7 +49,7 @@ class AgentFacadeAndControllerTest {
         botSessionService = mock(BotSessionService.class);
         BotSession session = new BotSession();
         session.setId(100L);
-        when(botSessionService.openChatSession(any(), any())).thenReturn(session);
+        when(botSessionService.persistExchange(any(), any(), anyString(), anyString(), any())).thenReturn(session);
         facade = new AgentFacadeService(aiService, settingService, mailboxMapper, categoryMapper,
                 internalToolService, botSessionService, true);
         UserContext.set(new CurrentUser(1L, "demo@smartmail.local", "Demo"));

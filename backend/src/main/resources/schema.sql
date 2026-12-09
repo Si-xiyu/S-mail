@@ -354,9 +354,9 @@ CREATE TABLE IF NOT EXISTS bot_session (
     bot_id VARCHAR(64) NOT NULL,
     title VARCHAR(200),
     kind VARCHAR(16) NOT NULL DEFAULT 'chat',
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    last_message_at TIMESTAMP NULL,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_message_at TIMESTAMP(6) NULL,
     FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_bot_session_user_bot ON bot_session(user_id, bot_id, last_message_at);
@@ -367,7 +367,7 @@ CREATE TABLE IF NOT EXISTS bot_message (
     role VARCHAR(16) NOT NULL,
     content TEXT,
     tool_calls TEXT,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_bot_message_session ON bot_message(session_id, created_at);
