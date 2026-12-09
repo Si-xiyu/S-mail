@@ -5,7 +5,7 @@ import com.smartmail.ai.dto.AgentActionExecuteResponse;
 import com.smartmail.ai.dto.AgentChatRequest;
 import com.smartmail.ai.dto.AgentChatResponse;
 import com.smartmail.ai.dto.AgentHealthResponse;
-import com.smartmail.bot.entity.BotSession;
+import com.smartmail.bot.service.BotRoundPersistResult;
 import com.smartmail.bot.service.BotSessionService;
 import com.smartmail.category.mapper.MailCategoryMapper;
 import com.smartmail.common.exception.BusinessException;
@@ -103,15 +103,17 @@ public class AgentFacadeService {
         }
         if (!aiService.isGloballyEnabled() || !Boolean.TRUE.equals(setting.getAiEnabled())) {
             String disabledAnswer = "AI 插件当前已关闭，基础邮件模式仍可正常使用。";
-            BotSession botSession = botSessionService.persistExchange(
-                    userId, botSessionId, request.message(), disabledAnswer, List.of());
+            BotRoundPersistResult persisted = botSessionService.persistRound(
+                    userId, botSessionId, request.message(), null, disabledAnswer, List.of());
+            boolean retryable = !persisted.assistantPersisted();
             return new AgentChatResponse(
                     sessionId,
-                    "DISABLED",
+                    retryable ? "PARTIAL" : "DISABLED",
                     disabledAnswer,
                     List.<Map<String, Object>>of(),
                     List.<Map<String, Object>>of(),
-                    botSession.getId()
+                    persisted.session().getId(),
+                    retryable
             );
         }
 
@@ -179,30 +181,44 @@ public class AgentFacadeService {
                 : new ArrayList<>();
 
         if (autoWrite && !pendingActions.isEmpty()) {
-            List<Map<String, Object>> executedActions = new ArrayList<>();
-            for (Map<String, Object> action : pendingActions) {
-                Map<String, Object> mutable = new LinkedHashMap<>(action);
-                String type = stringValue(mutable.get("type"), "");
-                Map<String, Object> actionPayload = mutable.get("payload") instanceof Map<?, ?> map
-                        ? (Map<String, Object>) map
-                        : Map.of();
-                try {
-                    executeBackendAction(userId, type, actionPayload);
-                    mutable.put("status", "EXECUTED");
-                    mutable.put("execution", "COMPLETED");
-                } catch (Exception ex) {
-                    mutable.put("status", "FAILED");
-                    mutable.put("error", ex.getMessage());
-                }
-                executedActions.add(mutable);
-            }
-            pendingActions = executedActions;
+            final List<Map<String, Object>> actionResults = pendingActions;
+            Runnable inTransactionActions = () -> executeAutoActions(userId, actionResults);
             answer = answer + "（已根据“自动执行写操作”设置自动完成操作）";
+            BotRoundPersistResult persisted = botSessionService.persistRound(
+                    userId, botSessionId, request.message(), inTransactionActions, answer, toolCalls);
+            boolean retryable = !persisted.assistantPersisted();
+            return new AgentChatResponse(sessionId, retryable ? "PARTIAL" : status, answer, mode, provider, model,
+                    fallbackReason, toolCalls, actionResults, persisted.session().getId(), retryable);
         }
 
-        BotSession botSession = botSessionService.persistExchange(
-                userId, botSessionId, request.message(), answer, toolCalls);
-        return new AgentChatResponse(sessionId, status, answer, mode, provider, model, fallbackReason, toolCalls, pendingActions, botSession.getId());
+        BotRoundPersistResult persisted = botSessionService.persistRound(
+                userId, botSessionId, request.message(), null, answer, toolCalls);
+        boolean retryable = !persisted.assistantPersisted();
+        return new AgentChatResponse(sessionId, retryable ? "PARTIAL" : status, answer, mode, provider, model,
+                fallbackReason, toolCalls, pendingActions, persisted.session().getId(), retryable);
+    }
+
+    /**
+     * 自动执行写操作。动作与用户轮次同事务提交，保证不会出现动作已生效但聊天无记录。
+     */
+    @SuppressWarnings("unchecked")
+    private void executeAutoActions(Long userId, List<Map<String, Object>> pendingActions) {
+        for (int i = 0; i < pendingActions.size(); i++) {
+            Map<String, Object> mutable = new LinkedHashMap<>(pendingActions.get(i));
+            String type = stringValue(mutable.get("type"), "");
+            Map<String, Object> actionPayload = mutable.get("payload") instanceof Map<?, ?> map
+                    ? (Map<String, Object>) map
+                    : Map.of();
+            try {
+                executeBackendAction(userId, type, actionPayload);
+                mutable.put("status", "EXECUTED");
+                mutable.put("execution", "COMPLETED");
+            } catch (Exception ex) {
+                mutable.put("status", "FAILED");
+                mutable.put("error", ex.getMessage());
+            }
+            pendingActions.set(i, mutable);
+        }
     }
 
     @SuppressWarnings("unchecked")

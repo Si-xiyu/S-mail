@@ -1,5 +1,5 @@
--- C2 Bot 会话与消息表的旧库增量升级。在已执行 01_schema.sql 的库上执行一次；
--- 全新安装直接使用 01_schema.sql。脚本只新增表，不改动既有数据，可重复执行。
+-- C2 Bot 会话与消息表的旧库增量升级。在已执行 01_schema.sql 的库上执行；
+-- 全新安装直接使用 01_schema.sql。脚本不改动既有数据，可重复执行。
 USE smartmail;
 
 CREATE TABLE IF NOT EXISTS bot_session (
@@ -25,3 +25,13 @@ CREATE TABLE IF NOT EXISTS bot_message (
     INDEX idx_bot_message_session (session_id, created_at),
     CONSTRAINT fk_bot_message_session FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 已部署的库可能由早期脚本建出秒级时间列，重复执行本脚本时用 MODIFY 收敛到微秒精度。
+-- MySQL 的 MODIFY COLUMN 可重复执行；数据内容与索引保持不变。
+ALTER TABLE bot_session
+    MODIFY COLUMN created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    MODIFY COLUMN updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    MODIFY COLUMN last_message_at TIMESTAMP(6) NULL;
+
+ALTER TABLE bot_message
+    MODIFY COLUMN created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);

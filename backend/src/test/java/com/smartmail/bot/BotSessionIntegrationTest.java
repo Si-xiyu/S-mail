@@ -206,13 +206,15 @@ class BotSessionIntegrationTest {
 
         CountDownLatch bothAgentCalls = new CountDownLatch(2);
         when(aiService.chat(any())).thenAnswer(invocation -> {
+            Map<String, Object> request = invocation.getArgument(0);
+            String message = String.valueOf(request.get("message"));
             bothAgentCalls.countDown();
             if (!bothAgentCalls.await(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("并发测试等待 Agent 调用超时");
             }
             return Map.of(
                     "status", "SUCCEEDED",
-                    "answer", ASSISTANT_ANSWER,
+                    "answer", "回答:" + message,
                     "mode", "rules-fallback",
                     "provider", "RULES",
                     "model", "deterministic-rules-v2",
@@ -241,8 +243,11 @@ class BotSessionIntegrationTest {
         assertThat(messages.get(1).path("role").asText()).isEqualTo("assistant");
         assertThat(messages.get(2).path("role").asText()).isEqualTo("user");
         assertThat(messages.get(3).path("role").asText()).isEqualTo("assistant");
-        assertThat(messages.get(1).path("content").asText()).isEqualTo(ASSISTANT_ANSWER);
-        assertThat(messages.get(3).path("content").asText()).isEqualTo(ASSISTANT_ANSWER);
+        // 逐对核对问题与回答，避免只检查角色序列而掩盖错配。
+        assertThat(messages.get(1).path("content").asText())
+                .isEqualTo("回答:" + messages.get(0).path("content").asText());
+        assertThat(messages.get(3).path("content").asText())
+                .isEqualTo("回答:" + messages.get(2).path("content").asText());
         assertThat(messages.get(0).path("content").asText() + "|" + messages.get(2).path("content").asText())
                 .isIn("并发问题一|并发问题二", "并发问题二|并发问题一");
         // 标题由锁内看到的首条用户消息决定，第二轮不会覆盖。
