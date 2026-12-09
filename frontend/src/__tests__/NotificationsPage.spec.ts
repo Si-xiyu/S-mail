@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as apiClient from '../api/client'
+import { listNotificationEvents, markNotificationEvent, type NotificationEvent } from '../api/notifications'
 import NotificationsPage from '../pages/NotificationsPage.vue'
 import type { SendApproval } from '../types/mail'
 
@@ -22,6 +23,31 @@ vi.mock('../api/client', () => ({
   retrySendApproval: vi.fn(),
   downloadApprovalAttachment: vi.fn()
 }))
+
+vi.mock('../api/notifications', () => ({
+  listNotificationEvents: vi.fn(),
+  markNotificationEvent: vi.fn()
+}))
+
+const denial: NotificationEvent = {
+  id: 'deny:19',
+  category: 'security-access',
+  accountEmail: null,
+  keyId: '61',
+  action: 'READ_LIST',
+  occurredAt: '2026-12-09T14:00:00',
+  state: 'UNREAD'
+}
+
+const syncFailure: NotificationEvent = {
+  id: 'sync:1:2026-12-09',
+  category: 'connection-failure',
+  accountEmail: 'writer@qq.com',
+  keyId: null,
+  action: null,
+  occurredAt: '2026-12-09T15:00:00',
+  state: 'UNREAD'
+}
 
 const approval = (overrides: Partial<SendApproval> = {}): SendApproval => ({
   id: 'req-1',
@@ -97,6 +123,7 @@ const byButtonText = (wrapper: VueWrapper<any>, text: string) => {
 beforeEach(() => {
   vi.clearAllMocks()
   allApprovals = []
+  vi.mocked(listNotificationEvents).mockResolvedValue({ records: [], total: 0 })
   vi.mocked(apiClient.listSendApprovals).mockImplementation(async (params = {}) => {
     const records = params.status === 'PENDING'
       ? allApprovals.filter(item => item.status === 'PENDING')
@@ -249,6 +276,65 @@ describe('NotificationsPage', () => {
     expect(wrapper.findAll('.notification-row')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('季度复盘')
     expect(vi.mocked(apiClient.listSendApprovals).mock.calls.length).toBe(callsBefore)
+    expect(listNotificationEvents).not.toHaveBeenCalled()
+  })
+
+  it('lists sync failures and persists denial status through the notification API', async () => {
+    vi.mocked(listNotificationEvents).mockImplementation(async category => ({
+      records: [category === 'connection-failure' ? syncFailure : denial],
+      total: 1
+    }))
+    vi.mocked(markNotificationEvent)
+      .mockResolvedValueOnce({ ...denial, state: 'READ' })
+      .mockResolvedValueOnce({ ...denial, state: 'HANDLED' })
+    const wrapper = await mountPage()
+
+    await categoryButton(wrapper, '连接或 API 失败').trigger('click')
+    await flushPromises()
+    expect(listNotificationEvents).toHaveBeenCalledWith('connection-failure', 0, 20)
+    expect(wrapper.get('.detail-head').text()).toContain('writer@qq.com')
+
+    await categoryButton(wrapper, '安全与访问').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.detail-head').text()).toContain('读取列表')
+    await byButtonText(wrapper, '标为已读').trigger('click')
+    await flushPromises()
+    expect(markNotificationEvent).toHaveBeenCalledWith('deny:19', 'READ')
+    expect(wrapper.get('.notification-row .status-chip').text()).toBe('已读')
+
+    await byButtonText(wrapper, '标为已处理').trigger('click')
+    await flushPromises()
+    expect(markNotificationEvent).toHaveBeenCalledWith('deny:19', 'HANDLED')
+    expect(wrapper.get('.notification-row .status-chip').text()).toBe('已处理')
+  })
+
+  it('includes approvals and events on the same All page', async () => {
+    allApprovals = [approval()]
+    vi.mocked(listNotificationEvents).mockResolvedValue({ records: [syncFailure, denial], total: 2 })
+    const wrapper = await mountPage()
+    await categoryButton(wrapper, '全部').trigger('click')
+    await flushPromises()
+
+    expect(listNotificationEvents).toHaveBeenCalledWith('all', 0, 19)
+    expect(wrapper.findAll('.row-subject').map(row => row.text()))
+      .toEqual(['季度复盘', '邮箱同步失败', 'Key 访问被拒绝'])
+  })
+
+  it('continues event pagination after the last approval', async () => {
+    allApprovals = Array.from({ length: 19 }, (_, index) => approval({ id: `req-${index}` }))
+    vi.mocked(listNotificationEvents).mockImplementation(async (_category, offset, limit) => ({
+      records: [syncFailure, denial].slice(offset, offset + limit),
+      total: 2
+    }))
+    const wrapper = await mountPage()
+    await categoryButton(wrapper, '全部').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.notification-row')).toHaveLength(20)
+
+    await byButtonText(wrapper, '下一页').trigger('click')
+    await flushPromises()
+    expect(listNotificationEvents).toHaveBeenLastCalledWith('all', 1, 20)
+    expect(wrapper.findAll('.row-subject').map(row => row.text())).toEqual(['Key 访问被拒绝'])
   })
 
   it('renders a retryable list error and recovers on refresh', async () => {

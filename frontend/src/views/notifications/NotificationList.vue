@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { AlertTriangle, Inbox, Layers, Paperclip, RefreshCw } from 'lucide-vue-next'
 import { computed } from 'vue'
+import type { NotificationEvent } from '../../api/notifications'
 import type { SendApproval } from '../../types/mail'
 import {
   approvalStatusLabel,
   approvalStatusTone,
+  eventStateLabels,
+  eventSummary,
+  eventTitle,
   formatDateTime,
   shortKeyId,
   type NotificationCategoryMeta
@@ -13,6 +17,7 @@ import {
 const props = defineProps<{
   category: NotificationCategoryMeta
   approvals: SendApproval[]
+  events: NotificationEvent[]
   total: number
   page: number
   pageSize: number
@@ -30,14 +35,14 @@ const emit = defineEmits<{
 
 const totalPages = computed(() => Math.max(1, Math.ceil(props.total / Math.max(1, props.pageSize))))
 const hasPagination = computed(() => props.total > props.pageSize)
-const dataSourceReady = computed(() => props.category.source === 'approvals')
+const dataSourceReady = computed(() => props.category.source !== 'unavailable')
 
 const emptyTitle = computed(() =>
   props.category.id === 'pending' ? '没有待审批的发信请求' : '还没有通知')
 const emptyHint = computed(() =>
   props.category.id === 'pending'
     ? 'Agent 通过 Key 请求发信时会出现在这里。'
-    : '当前已接入的发信审批记录会出现在这里。')
+    : '此分类暂无记录。')
 </script>
 
 <template>
@@ -80,7 +85,7 @@ const emptyHint = computed(() =>
 
       <div v-else-if="loading" class="state loading-state" role="status">正在读取通知…</div>
 
-      <div v-else-if="approvals.length === 0" class="empty-body" role="status">
+      <div v-else-if="approvals.length === 0 && events.length === 0" class="empty-body" role="status">
         <Inbox :size="26" :stroke-width="1.25" aria-hidden="true" />
         <h3>{{ emptyTitle }}</h3>
         <p>{{ emptyHint }}</p>
@@ -117,6 +122,24 @@ const emptyHint = computed(() =>
               </span>
               <span v-if="approval.attempts > 0">尝试 {{ approval.attempts }} 次</span>
             </span>
+          </button>
+        </li>
+        <li v-for="event in events" :key="event.id">
+          <button
+            type="button"
+            class="notification-row"
+            :class="{ selected: event.id === selectedId }"
+            :aria-current="event.id === selectedId ? 'true' : undefined"
+            @click="emit('select', event.id)"
+          >
+            <span class="row-top">
+              <span class="status-chip" :class="event.state === 'UNREAD' ? 'tone-pending' : 'tone-info'">
+                {{ eventStateLabels[event.state] }}
+              </span>
+              <span class="row-time">{{ formatDateTime(event.occurredAt) }}</span>
+            </span>
+            <strong class="row-subject">{{ eventTitle(event) }}</strong>
+            <span class="row-meta">{{ eventSummary(event) }}</span>
           </button>
         </li>
       </ul>
