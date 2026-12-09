@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SqliteSchemaInitializerTest {
 
     private static final String NOTIFICATION_RESOURCE = "classpath:db/mysql/11_notification_state.sql";
+    private static final String BOT_BINDING_RESOURCE = "classpath:db/mysql/12_agent_key_bot_binding.sql";
 
     // 与通知分支的跨方言脚本保持一致；测试用内存资源替代尚未合入的文件。
     private static final String NOTIFICATION_DDL = """
@@ -37,6 +38,17 @@ class SqliteSchemaInitializerTest {
             );
             """;
 
+    // 可选的 Key → Bot 绑定；使用 SQLite 方言版本验证 v3 执行路径。
+    private static final String BOT_BINDING_DDL = """
+            CREATE TABLE IF NOT EXISTS agent_key_bot_binding (
+                key_id BIGINT NOT NULL PRIMARY KEY,
+                bot_id VARCHAR(64) NOT NULL,
+                bound_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f', 'now')),
+                FOREIGN KEY (key_id) REFERENCES agent_api_key(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_key_bot ON agent_key_bot_binding(bot_id);
+            """;
+
     @TempDir
     Path temp;
 
@@ -49,10 +61,26 @@ class SqliteSchemaInitializerTest {
         assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(2);
         assertThat(tableExists(jdbc, "sys_user")).isEqualTo(1);
         assertThat(tableExists(jdbc, "notification_state")).isEqualTo(1);
+        // 可选 v3 资源在独立分支缺失，停在 v2。
+        assertThat(tableExists(jdbc, "agent_key_bot_binding")).isZero();
 
         // 已到 v2 后重跑不应重复执行或报错。
         new SqliteSchemaInitializer(dataSource, loader(true)).afterPropertiesSet();
         assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void appliesOptionalBotBindingMigrationWhenResourceExists() throws Exception {
+        DriverManagerDataSource dataSource = dataSource("bot.db");
+        new SqliteSchemaInitializer(dataSource, loader(NOTIFICATION_DDL, BOT_BINDING_DDL)).afterPropertiesSet();
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+
+        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+        assertThat(tableExists(jdbc, "notification_state")).isEqualTo(1);
+        assertThat(tableExists(jdbc, "agent_key_bot_binding")).isEqualTo(1);
+
+        new SqliteSchemaInitializer(dataSource, loader(NOTIFICATION_DDL, BOT_BINDING_DDL)).afterPropertiesSet();
+        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
     }
 
     @Test
@@ -104,19 +132,30 @@ class SqliteSchemaInitializerTest {
     }
 
     private static ResourceLoader loader(boolean notificationPresent) {
-        return loader(notificationPresent ? NOTIFICATION_DDL : null);
+        return loader(notificationPresent ? NOTIFICATION_DDL : null, null);
     }
 
     private static ResourceLoader loader(String notificationSql) {
+        return loader(notificationSql, null);
+    }
+
+    private static ResourceLoader loader(String notificationSql, String botBindingSql) {
         return new DefaultResourceLoader() {
             @Override
             public Resource getResource(String location) {
                 if (NOTIFICATION_RESOURCE.equals(location)) {
-                    return notificationSql == null
-                            ? new ClassPathResource("db/mysql/__missing_notification_for_test__.sql")
-                            : new ByteArrayResource(notificationSql.getBytes(StandardCharsets.UTF_8));
+                    return resourceOrMissing(notificationSql, "db/mysql/__missing_notification_for_test__.sql");
+                }
+                if (BOT_BINDING_RESOURCE.equals(location)) {
+                    return resourceOrMissing(botBindingSql, "db/mysql/__missing_bot_binding_for_test__.sql");
                 }
                 return super.getResource(location);
+            }
+
+            private Resource resourceOrMissing(String sql, String missingPath) {
+                return sql == null
+                        ? new ClassPathResource(missingPath)
+                        : new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8));
             }
         };
     }

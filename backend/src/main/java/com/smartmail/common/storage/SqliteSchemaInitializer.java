@@ -38,7 +38,9 @@ public class SqliteSchemaInitializer implements InitializingBean {
             new Migration(1, "classpath:db/sqlite/01_schema.sql"),
             // 通知状态表由通知分支提供，脚本为跨方言 DDL（MySQL 与 SQLite 共用）。
             // 独立存储分支上该资源可能尚未合入，缺失时停在上一版本，集成后自动补跑。
-            new Migration(2, "classpath:db/mysql/11_notification_state.sql")
+            new Migration(2, "classpath:db/mysql/11_notification_state.sql"),
+            // 可选的 Key → 内置 Bot 绑定；与 MySQL 路径共用同一个迁移文件。
+            new Migration(3, "classpath:db/mysql/12_agent_key_bot_binding.sql")
     };
 
     private final DataSource dataSource;

@@ -11,6 +11,7 @@ import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.security.UserContext;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -23,8 +24,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -197,14 +200,15 @@ public class AttachmentService {
 
     /**
      * 发信前读取并校验待绑定附件，供组装 MIME 使用；不写库。
-     * 任一附件不属于该用户或状态不再是 UPLOADED 时，在提交上游前失败。
+     * 重复 ID 在提交上游前直接拒绝；任一附件不属于该用户或状态不是 UPLOADED 时同样失败。
      */
     public List<PendingAttachment> requirePendingForUser(long userId, List<Long> pendingIds) {
-        if (pendingIds == null || pendingIds.isEmpty()) {
+        List<Long> ids = requireDistinctIds(pendingIds);
+        if (ids.isEmpty()) {
             return List.of();
         }
-        List<PendingAttachment> result = new ArrayList<>(pendingIds.size());
-        for (Long pendingId : pendingIds) {
+        List<PendingAttachment> result = new ArrayList<>(ids.size());
+        for (Long pendingId : ids) {
             PendingAttachment pending = pendingMapper.findOwnedPending(pendingId, userId);
             if (pending == null) {
                 throw new BusinessException(400, "待绑定附件不存在或无权操作: " + pendingId);
@@ -214,38 +218,115 @@ public class AttachmentService {
         return result;
     }
 
+    /**
+     * 原生邮箱发信前原子占用附件：重复 ID 直接拒绝，逐个以 UPLOADED→CLAIMED 条件更新，
+     * 并发请求中只有一条能占用成功。任一步失败整个占用事务回滚。
+     */
+    @Transactional
+    public List<PendingAttachment> claimForSend(long userId, List<Long> pendingIds) {
+        List<Long> ids = requireDistinctIds(pendingIds);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        List<PendingAttachment> claimed = new ArrayList<>(ids.size());
+        LocalDateTime now = LocalDateTime.now();
+        for (Long pendingId : ids) {
+            if (pendingMapper.claim(pendingId, userId, now) != 1) {
+                throw new BusinessException(400, "待绑定附件不存在、已被占用或无权操作: " + pendingId);
+            }
+            PendingAttachment pending = pendingMapper.findOwnedClaimed(pendingId, userId);
+            if (pending == null) {
+                throw new BusinessException(400, "待绑定附件不存在、已被占用或无权操作: " + pendingId);
+            }
+            claimed.add(pending);
+        }
+        return claimed;
+    }
+
+    /** 远程提交失败或对账命中既有邮件时释放本次占用，允许同一意图重试。 */
+    @Transactional
+    public void releaseClaims(long userId, List<Long> pendingIds) {
+        if (pendingIds == null || pendingIds.isEmpty()) {
+            return;
+        }
+        Set<Long> unique = new LinkedHashSet<>();
+        for (Long pendingId : pendingIds) {
+            if (pendingId != null) {
+                unique.add(pendingId);
+            }
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (Long pendingId : unique) {
+            pendingMapper.release(pendingId, userId, now);
+        }
+    }
+
     public void bindToMail(Long mailId, List<Long> pendingIds) {
         Long userId = UserContext.requireUserId();
         bindPendingAttachments(userId, mailId, pendingIds);
     }
 
+    /** 连接邮箱（Gmail/IMAP）沿用原有绑定：只接受 UPLOADED，重复 ID 在写库前拒绝。 */
     public int bindPendingAttachments(Long userId, Long mailId, List<Long> pendingIds) {
-        if (pendingIds == null || pendingIds.isEmpty()) {
-            return 0;
-        }
+        List<Long> ids = requireDistinctIds(pendingIds);
         int bound = 0;
-        for (Long pendingId : pendingIds) {
+        for (Long pendingId : ids) {
             PendingAttachment pending = pendingMapper.findOwnedPending(pendingId, userId);
             if (pending == null) {
                 throw new BusinessException(400, "待绑定附件不存在或无权操作: " + pendingId);
             }
-            MailAttachment attachment = new MailAttachment();
-            attachment.setMailId(mailId);
-            attachment.setUploaderId(userId);
-            attachment.setOriginalName(pending.getOriginalName());
-            attachment.setStoragePath(pending.getStoragePath());
-            attachment.setMimeType(pending.getMimeType());
-            attachment.setFileSize(pending.getFileSize());
-            attachment.setSha256(pending.getSha256());
-            attachment.setCreatedAt(LocalDateTime.now());
-            mailAttachmentMapper.insert(attachment);
-            pending.setStatus("BOUND");
-            pending.setBoundMailId(mailId);
-            pending.setUpdatedAt(LocalDateTime.now());
-            pendingMapper.updateById(pending);
+            attach(userId, mailId, pending);
             bound++;
         }
         return bound;
+    }
+
+    /** 原生邮箱发信：把已原子占用的附件落为本地邮件附件并更新为 BOUND。 */
+    public int bindClaimedAttachments(long userId, long mailId, List<Long> pendingIds) {
+        List<Long> ids = requireDistinctIds(pendingIds);
+        int bound = 0;
+        for (Long pendingId : ids) {
+            PendingAttachment pending = pendingMapper.findOwnedClaimed(pendingId, userId);
+            if (pending == null) {
+                throw new BusinessException(400, "待绑定附件不存在、已被占用或无权操作: " + pendingId);
+            }
+            attach(userId, mailId, pending);
+            bound++;
+        }
+        return bound;
+    }
+
+    private void attach(Long userId, Long mailId, PendingAttachment pending) {
+        MailAttachment attachment = new MailAttachment();
+        attachment.setMailId(mailId);
+        attachment.setUploaderId(userId);
+        attachment.setOriginalName(pending.getOriginalName());
+        attachment.setStoragePath(pending.getStoragePath());
+        attachment.setMimeType(pending.getMimeType());
+        attachment.setFileSize(pending.getFileSize());
+        attachment.setSha256(pending.getSha256());
+        attachment.setCreatedAt(LocalDateTime.now());
+        mailAttachmentMapper.insert(attachment);
+        pending.setStatus("BOUND");
+        pending.setBoundMailId(mailId);
+        pending.setUpdatedAt(LocalDateTime.now());
+        pendingMapper.updateById(pending);
+    }
+
+    private static List<Long> requireDistinctIds(List<Long> pendingIds) {
+        if (pendingIds == null || pendingIds.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> unique = new LinkedHashSet<>();
+        for (Long pendingId : pendingIds) {
+            if (pendingId == null) {
+                throw new BusinessException(400, "附件 ID 不能为空");
+            }
+            if (!unique.add(pendingId)) {
+                throw new BusinessException(400, "附件 ID 重复: " + pendingId);
+            }
+        }
+        return List.copyOf(unique);
     }
 
     public org.springframework.core.io.Resource download(Long attachmentId) {
