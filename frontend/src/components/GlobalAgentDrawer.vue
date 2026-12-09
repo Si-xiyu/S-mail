@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { Bot, Settings, X } from 'lucide-vue-next'
 import { ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
@@ -101,17 +102,26 @@ const openMail = (mailItemId?: number) => {
       <aside class="panel">
         <header class="header">
           <div>
-            <strong>✨ 全局 AI 邮箱助手</strong>
+            <strong>
+              <Bot :size="14" :stroke-width="1.5" aria-hidden="true" />
+              全局 AI 邮箱助手
+            </strong>
             <small>跨全邮箱检索并定位邮件上下文</small>
           </div>
-          <button type="button" class="close-btn" @click="emit('update:modelValue', false)">✕</button>
+          <button type="button" class="close-btn" aria-label="关闭全局助手" @click="emit('update:modelValue', false)">
+            <X :size="14" :stroke-width="1.5" />
+          </button>
         </header>
 
         <div class="engine-bar" :class="mailStore.agentHealth?.llmConfigured ? 'llm' : 'rules'">
           <span v-if="mailStore.agentHealth?.llmConfigured">
-            🤖 当前模型：{{ mailStore.agentHealth.provider }} · {{ mailStore.agentHealth.model }}
+            <Bot :size="12" :stroke-width="1.5" aria-hidden="true" />
+            当前模型：{{ mailStore.agentHealth.provider }} · {{ mailStore.agentHealth.model }}
           </span>
-          <span v-else>⚙ 当前为规则检索模式（未配置个人 API Key）</span>
+          <span v-else>
+            <Settings :size="12" :stroke-width="1.5" aria-hidden="true" />
+            当前为规则检索模式（未配置个人 API Key）
+          </span>
           <button type="button" class="engine-config-btn" @click="emit('openSettings'); emit('update:modelValue', false)">
             {{ mailStore.agentHealth?.llmConfigured ? '切换模型' : '去设置 API' }}
           </button>
@@ -127,9 +137,13 @@ const openMail = (mailItemId?: number) => {
               <p>{{ m.text }}</p>
               <div class="msg-meta">
                 <span v-if="m.source" class="source-tag">来源: {{ m.source }}</span>
-                <span v-if="m.mode === 'llm'" class="source-tag ok">🤖 {{ m.model || 'LLM' }}</span>
+                <span v-if="m.mode === 'llm'" class="source-tag ok">
+                  <Bot :size="11" :stroke-width="1.5" aria-hidden="true" />
+                  {{ m.model || 'LLM' }}
+                </span>
                 <span v-else-if="m.mode === 'rules-fallback'" class="source-tag warn">
-                  ⚙ 规则降级{{ m.fallbackReason ? '：' + m.fallbackReason : '' }}
+                  <Settings :size="11" :stroke-width="1.5" aria-hidden="true" />
+                  规则降级{{ m.fallbackReason ? '：' + m.fallbackReason : '' }}
                 </span>
               </div>
               <div v-if="m.matches && m.matches.length" class="citations">
@@ -171,16 +185,16 @@ const openMail = (mailItemId?: number) => {
   z-index: 400;
   display: flex;
   justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.25);
+  background: var(--backdrop);
 }
 
 .panel {
   width: min(460px, 95vw);
   height: 100%;
-  background: #fff;
+  background: var(--bg-surface);
   display: flex;
   flex-direction: column;
-  box-shadow: -8px 0 30px rgba(15, 23, 42, 0.16);
+  box-shadow: -8px 0 30px var(--shadow-overlay);
 }
 
 .header {
@@ -188,18 +202,27 @@ const openMail = (mailItemId?: number) => {
   justify-content: space-between;
   align-items: center;
   padding: 14px 18px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
+}
+
+.header strong,
+.engine-bar span,
+.source-tag,
+.close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .header small {
   display: block;
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
 .close-btn {
-  border: 1px solid #d1d5db;
-  background: #fff;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
   border-radius: 6px;
   padding: 4px 10px;
   cursor: pointer;
@@ -210,14 +233,14 @@ const openMail = (mailItemId?: number) => {
   flex-wrap: wrap;
   gap: 6px;
   padding: 10px 16px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--bg-hover);
 }
 
 .quick-prompts button {
-  border: 1px solid #ddd6fe;
-  background: #f5f3ff;
-  color: #5b21b6;
-  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
   padding: 4px 10px;
   font-size: 12px;
   cursor: pointer;
@@ -238,13 +261,13 @@ const openMail = (mailItemId?: number) => {
 }
 
 .msg.user .bubble {
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
 }
 
 .msg.assistant .bubble {
-  background: #f3f4f6;
-  color: #111827;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .bubble {
@@ -264,7 +287,7 @@ const openMail = (mailItemId?: number) => {
   display: inline-block;
   margin-top: 6px;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .engine-bar {
@@ -274,17 +297,17 @@ const openMail = (mailItemId?: number) => {
   gap: 8px;
   padding: 7px 16px;
   font-size: 12px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--bg-hover);
 }
 
 .engine-bar.llm {
-  background: #ecfdf5;
-  color: #065f46;
+  background: var(--success-soft);
+  color: var(--success-strong);
 }
 
 .engine-bar.rules {
-  background: #fffbeb;
-  color: #92400e;
+  background: var(--warning-soft);
+  color: var(--warning-strong);
 }
 
 .engine-config-btn {
@@ -304,11 +327,11 @@ const openMail = (mailItemId?: number) => {
 }
 
 .source-tag.ok {
-  color: #047857;
+  color: var(--success-strong);
 }
 
 .source-tag.warn {
-  color: #b45309;
+  color: var(--warning-strong);
 }
 
 .citations {
@@ -320,8 +343,8 @@ const openMail = (mailItemId?: number) => {
 
 .citation-card {
   text-align: left;
-  border: 1px solid #e5e7eb;
-  background: #fff;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
   border-radius: 8px;
   padding: 8px 10px;
   cursor: pointer;
@@ -331,34 +354,34 @@ const openMail = (mailItemId?: number) => {
 }
 
 .citation-card:hover:not(:disabled) {
-  border-color: #6366f1;
+  border-color: var(--accent);
 }
 
 .citation-card small {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 11px;
 }
 
 .citation-card span {
-  color: #4b5563;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
 .thinking {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .footer {
   display: flex;
   gap: 8px;
   padding: 12px 16px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border);
 }
 
 .footer input {
   flex: 1;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 13px;
@@ -366,8 +389,8 @@ const openMail = (mailItemId?: number) => {
 
 .footer button {
   border: 0;
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
   border-radius: 8px;
   padding: 8px 16px;
   cursor: pointer;

@@ -222,17 +222,17 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
 </template>
 
 <style scoped>
-.account-summary { margin: 0 0 12px; color: #475569; font-size: 13px; }
+.account-summary { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; }
 .accounts-list { display: grid; gap: 10px; margin: 0 0 4px; padding: 0; list-style: none; }
-.account-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }
+.account-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 .account-description { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
-.account-description span { font-size: 12px; color: #475569; }
-.account-description .account-error { color: #b91c1c; }
-.account-description .sync-feedback { color: #047857; }
-.native-manage-hint { color: #64748b; font-size: 12px; }
-.native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: #eef2ff; color: #4338ca; font-size: 11px; font-style: normal; }
+.account-description span { font-size: 12px; color: var(--text-secondary); }
+.account-description .account-error { color: var(--danger); }
+.account-description .sync-feedback { color: var(--success-strong); }
+.native-manage-hint { color: var(--text-secondary); font-size: 12px; }
+.native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--accent-soft); color: var(--text-primary); font-size: 11px; font-style: normal; }
 .account-actions { flex-shrink: 0; display: flex; gap: 6px; }
-.empty-accounts { color: #64748b; font-size: 13px; }
+.empty-accounts { color: var(--text-secondary); font-size: 13px; }
 .native-entry {
   margin-top: 12px;
   display: flex;
@@ -240,16 +240,16 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  border: 1px dashed #c7d2fe;
+  border: 1px dashed var(--border-strong);
   border-radius: 10px;
   padding: 12px;
-  background: #f8faff;
+  background: var(--bg-panel);
 }
-.native-entry strong { font-size: 13px; color: #312e81; }
-.native-entry p { margin: 4px 0 0; font-size: 12px; color: #475569; line-height: 1.5; }
-.connect-section { margin-top: 20px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
-.connect-section h3 { margin: 0 0 10px; color: #111827; }
-.ai-data-notice { margin: 0 0 12px; color: #475569; font-size: 13px; line-height: 1.5; }
+.native-entry strong { font-size: 13px; color: var(--text-primary); }
+.native-entry p { margin: 4px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+.connect-section { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+.connect-section h3 { margin: 0 0 10px; color: var(--text-primary); }
+.ai-data-notice { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
 .gmail-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-.gmail-hint { color: #64748b; font-size: 12px; }
+.gmail-hint { color: var(--text-secondary); font-size: 12px; }
 </style>

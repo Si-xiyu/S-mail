@@ -573,44 +573,44 @@ const changeApprovalMailbox = () => {
 </template>
 
 <style scoped>
-.tab-bar { display: flex; gap: 8px; border-bottom: 1px solid #e5e7eb; margin-bottom: 16px; }
+.tab-bar { display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
 .tab-bar button {
   border: 0;
   background: transparent;
   padding: 8px 12px;
   font-size: 14px;
-  color: #64748b;
+  color: var(--text-secondary);
   cursor: pointer;
   border-bottom: 2px solid transparent;
 }
-.tab-bar button.active { color: #4338ca; border-bottom-color: #4f46e5; font-weight: 600; }
+.tab-bar button.active { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 600; }
 .count-badge {
   margin-left: 4px;
   padding: 0 6px;
-  border-radius: 999px;
-  background: #dc2626;
-  color: #fff;
+  border-radius: var(--radius-xs);
+  background: var(--danger);
+  color: var(--accent-contrast);
   font-size: 11px;
 }
-.empty-hint { color: #64748b; font-size: 13px; }
-.hint { color: #64748b; font-size: 12px; line-height: 1.6; margin: 0 0 10px; }
-.warning-text { color: #b45309; font-size: 12px; }
-.error-text { color: #b91c1c; font-size: 12px; }
-.account-picker { display: grid; gap: 4px; font-size: 12px; color: #475569; margin-bottom: 12px; }
+.empty-hint { color: var(--text-secondary); font-size: 13px; }
+.hint { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 0 0 10px; }
+.warning-text { color: var(--warning-strong); font-size: 12px; }
+.error-text { color: var(--danger); font-size: 12px; }
+.account-picker { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); margin-bottom: 12px; }
 .account-picker select, .approval-toolbar select {
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   min-height: 34px;
   padding: 4px 8px;
   font: inherit;
-  background: #fff;
+  background: var(--bg-surface);
 }
-.issue-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; background: #f8fafc; }
-.issue-card h3 { margin: 0 0 4px; font-size: 14px; color: #111827; }
+.issue-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--bg-panel); }
+.issue-card h3 { margin: 0 0 4px; font-size: 14px; color: var(--text-primary); }
 .key-form { display: grid; gap: 10px; }
-.key-form label { display: grid; gap: 4px; font-size: 12px; color: #475569; }
+.key-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 .key-form input[type="text"], .key-form input:not([type]) {
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   min-height: 34px;
   padding: 4px 8px;
@@ -618,7 +618,7 @@ const changeApprovalMailbox = () => {
 }
 .checkbox-label { display: flex !important; grid-auto-flow: column; justify-content: start; align-items: center; gap: 6px; }
 .send-policy { border: 0; display: flex; flex-wrap: wrap; gap: 12px; padding: 0; }
-.send-policy legend { font-size: 12px; color: #475569; margin-bottom: 4px; }
+.send-policy legend { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
 .send-policy label { display: inline-flex; align-items: center; gap: 4px; }
 .primary-btn, .secondary-btn, .danger-btn {
   border-radius: 8px;
@@ -628,28 +628,28 @@ const changeApprovalMailbox = () => {
   font-weight: 600;
   cursor: pointer;
 }
-.primary-btn { border: 0; background: #4f46e5; color: #fff; justify-self: start; }
-.secondary-btn { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
-.danger-btn { border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; }
+.primary-btn { border: 0; background: var(--text-primary); color: var(--bg-surface); justify-self: start; }
+.secondary-btn { border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary); }
+.danger-btn { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); }
 .primary-btn:disabled, .secondary-btn:disabled, .danger-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-.new-key-panel { border: 1px solid #a7f3d0; background: #ecfdf5; border-radius: 10px; padding: 12px; margin-top: 12px; }
+.new-key-panel { border: 1px solid var(--success); background: var(--success-soft); border-radius: 10px; padding: 12px; margin-top: 12px; }
 .new-key-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.new-key-panel p { margin: 6px 0; font-size: 12px; color: #047857; }
+.new-key-panel p { margin: 6px 0; font-size: 12px; color: var(--success-strong); }
 .plain-key-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .plain-key {
   flex: 1;
   min-width: 220px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #fff;
-  border: 1px solid #a7f3d0;
+  background: var(--bg-surface);
+  border: 1px solid var(--success);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 .key-list { margin-top: 18px; }
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.list-head h3 { margin: 0; font-size: 14px; color: #111827; }
-.link-btn { border: 0; background: transparent; color: #4338ca; font-size: 12px; cursor: pointer; padding: 0; }
+.list-head h3 { margin: 0; font-size: 14px; color: var(--text-primary); }
+.link-btn { border: 0; background: transparent; color: var(--text-primary); font-size: 12px; cursor: pointer; padding: 0; }
 .key-rows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .key-row {
   display: flex;
@@ -657,65 +657,65 @@ const changeApprovalMailbox = () => {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
 }
 .key-row.revoked { opacity: 0.65; }
 .key-main { display: grid; gap: 3px; min-width: 0; }
-.key-main code { font-size: 11px; color: #64748b; }
-.key-main small { font-size: 11px; color: #94a3b8; }
+.key-main code { font-size: 11px; color: var(--text-secondary); }
+.key-main small { font-size: 11px; color: var(--text-tertiary); }
 .key-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.confirm-text { font-size: 11px; color: #b91c1c; }
+.confirm-text { font-size: 11px; color: var(--danger); }
 .tag {
   display: inline-block;
   margin-right: 4px;
   padding: 0 6px;
   border-radius: 4px;
-  background: #eef2ff;
-  color: #4338ca;
+  background: var(--accent-soft);
+  color: var(--text-primary);
   font-size: 11px;
 }
-.tag.policy-forbidden { background: #fef2f2; color: #b91c1c; }
-.tag.policy-approval_required { background: #fef3c7; color: #b45309; }
-.tag.policy-allowed { background: #ecfdf5; color: #047857; }
-.revoked-group { margin-top: 12px; font-size: 12px; color: #64748b; }
+.tag.policy-forbidden { background: var(--danger-soft); color: var(--danger); }
+.tag.policy-approval_required { background: var(--warning-soft); color: var(--warning-strong); }
+.tag.policy-allowed { background: var(--success-soft); color: var(--success-strong); }
+.revoked-group { margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
 .revoked-group summary { cursor: pointer; }
 .approval-toolbar { display: flex; align-items: end; gap: 10px; margin-bottom: 8px; }
-.approval-toolbar label { display: grid; gap: 4px; font-size: 12px; color: #475569; }
+.approval-toolbar label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 .approval-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
-.approval-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; }
+.approval-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
 .approval-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .approval-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.status-chip { padding: 1px 8px; border-radius: 999px; font-size: 11px; background: #f3f4f6; color: #4b5563; flex-shrink: 0; }
-.status-chip.status-pending { background: #fef3c7; color: #b45309; }
-.status-chip.status-sent, .status-chip.status-approved { background: #ecfdf5; color: #047857; }
-.status-chip.status-rejected, .status-chip.status-failed { background: #fef2f2; color: #b91c1c; }
-.status-chip.status-executing { background: #eef2ff; color: #4338ca; }
-.approval-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: #64748b; }
-.approval-detail { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #e2e8f0; font-size: 12px; color: #475569; }
+.status-chip { padding: 1px 8px; border-radius: var(--radius-xs); font-size: 11px; background: var(--bg-hover); color: var(--text-secondary); flex-shrink: 0; }
+.status-chip.status-pending { background: var(--warning-soft); color: var(--warning-strong); }
+.status-chip.status-sent, .status-chip.status-approved { background: var(--success-soft); color: var(--success-strong); }
+.status-chip.status-rejected, .status-chip.status-failed { background: var(--danger-soft); color: var(--danger); }
+.status-chip.status-executing { background: var(--accent-soft); color: var(--text-primary); }
+.approval-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
+.approval-detail { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--text-secondary); }
 .approval-detail p { margin: 4px 0; }
 .mail-body {
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 10px;
   font-family: inherit;
   font-size: 12px;
 }
 .attachment-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.attachment-link { border: 1px solid #cbd5e1; background: #f1f5f9; border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; color: #334155; }
-.status-chip.status-submitted { background: #ecfdf5; color: #047857; }
-.status-chip.status-submitting { background: #eef2ff; color: #4338ca; }
-.execution-line { color: #475569; }
-.rejection-line { color: #b91c1c; }
+.attachment-link { border: 1px solid var(--border-strong); background: var(--bg-hover); border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; color: var(--text-secondary); }
+.status-chip.status-submitted { background: var(--success-soft); color: var(--success-strong); }
+.status-chip.status-submitting { background: var(--accent-soft); color: var(--text-primary); }
+.execution-line { color: var(--text-secondary); }
+.rejection-line { color: var(--danger); }
 .approval-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-.pagination-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; font-size: 12px; color: #64748b; }
-.pagination-row button { border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+.pagination-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
+.pagination-row button { border: 1px solid var(--border-strong); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
 .pagination-row button:disabled { opacity: 0.45; cursor: default; }
-.reject-reason { border: 1px solid #cbd5e1; border-radius: 6px; min-height: 34px; padding: 4px 8px; font: inherit; flex: 1; min-width: 140px; }
+.reject-reason { border: 1px solid var(--border-strong); border-radius: 6px; min-height: 34px; padding: 4px 8px; font: inherit; flex: 1; min-width: 140px; }
 </style>
