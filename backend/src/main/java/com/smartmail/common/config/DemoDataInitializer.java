@@ -26,6 +26,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
@@ -42,6 +43,7 @@ import java.util.Map;
 @ConditionalOnProperty(name = "smartmail.demo-seed.enabled", havingValue = "true", matchIfMissing = true)
 public class DemoDataInitializer implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(DemoDataInitializer.class);
+    private static final String DEMO_ACCOUNT_EMAIL = "demo-qq@qq.com";
 
     private final SysUserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
@@ -55,6 +57,7 @@ public class DemoDataInitializer implements ApplicationRunner {
     private final MailAiResultMapper aiResultMapper;
     private final AiAnalysisTaskMapper taskMapper;
     private final AttachmentStorageConfig storageConfig;
+    private final JdbcTemplate jdbc;
 
     public DemoDataInitializer(
             SysUserMapper userMapper,
@@ -68,7 +71,8 @@ public class DemoDataInitializer implements ApplicationRunner {
             MailAttachmentMapper attachmentMapper,
             MailAiResultMapper aiResultMapper,
             AiAnalysisTaskMapper taskMapper,
-            AttachmentStorageConfig storageConfig
+            AttachmentStorageConfig storageConfig,
+            JdbcTemplate jdbc
     ) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
@@ -82,11 +86,14 @@ public class DemoDataInitializer implements ApplicationRunner {
         this.aiResultMapper = aiResultMapper;
         this.taskMapper = taskMapper;
         this.storageConfig = storageConfig;
+        this.jdbc = jdbc;
     }
 
     @Override
     public void run(ApplicationArguments args) {
-        if (userMapper.findByEmail("demo@smartmail.local") != null) {
+        SysUser existingDemo = userMapper.findByEmail("demo@smartmail.local");
+        if (existingDemo != null) {
+            upgradeDemoSeed(existingDemo);
             return;
         }
         LocalDateTime now = LocalDateTime.now();
@@ -94,6 +101,7 @@ public class DemoDataInitializer implements ApplicationRunner {
         SysUser demo = createUser("demo@smartmail.local", "李明轩", now.minusDays(5));
         SysUser teacher = createUser("teacher@smartmail.local", "张教授", now.minusDays(5));
         SysUser alice = createUser("alice@smartmail.local", "Alice", now.minusDays(5));
+        Long demoAccountId = ensureDemoAccount(demo);
 
         MailCategory courseCat = createCategory(demo.getId(), "课程", "#4f46e5", 2);
         MailCategory projectCat = createCategory(demo.getId(), "项目", "#0ea5e9", 3);
@@ -113,7 +121,8 @@ public class DemoDataInitializer implements ApplicationRunner {
         createSampleAttachment(m1.getId(), teacher.getId(), "实训中期答辩模板.txt",
                 "SmartMail 实训中期汇报模板\n1. 背景与目标\n2. 三服务系统架构\n3. 核心功能演示清单\n");
         createMailboxItem(teacher.getId(), m1.getId(), "SENT", true, false, "NORMAL", now.minusHours(3));
-        MailboxItem demoItem1 = createMailboxItem(demo.getId(), m1.getId(), "INBOX", false, true, "URGENT", now.minusHours(3));
+        MailboxItem demoItem1 = createMailboxItem(demo.getId(), m1.getId(), "INBOX", false, true, "URGENT",
+                now.minusHours(3), demoAccountId, DEMO_ACCOUNT_EMAIL);
         categoryService.assignCategoryForUser(m1.getId(), demo.getId(), courseCat.getId(), "AI");
         saveAnalysis(demoItem1, m1.getId(), demo.getId(), Map.of(
                 "status", "SUCCEEDED",
@@ -137,7 +146,8 @@ public class DemoDataInitializer implements ApplicationRunner {
         mailMapper.updateById(m2);
         addRecipient(m2.getId(), demo, "TO");
         createMailboxItem(alice.getId(), m2.getId(), "SENT", true, false, "NORMAL", now.minusDays(1).minusHours(4));
-        createMailboxItem(demo.getId(), m2.getId(), "INBOX", true, false, "HIGH", now.minusDays(1).minusHours(4));
+        createMailboxItem(demo.getId(), m2.getId(), "INBOX", true, false, "HIGH", now.minusDays(1).minusHours(4),
+                demoAccountId, DEMO_ACCOUNT_EMAIL);
 
         MailMessage m3 = createMail(
                 demo,
@@ -146,7 +156,8 @@ public class DemoDataInitializer implements ApplicationRunner {
                 null, false, m2.getThreadId(), m2.getId(), now.minusDays(1).minusHours(2)
         );
         addRecipient(m3.getId(), alice, "TO");
-        createMailboxItem(demo.getId(), m3.getId(), "SENT", true, false, "NORMAL", now.minusDays(1).minusHours(2));
+        createMailboxItem(demo.getId(), m3.getId(), "SENT", true, false, "NORMAL", now.minusDays(1).minusHours(2),
+                demoAccountId, DEMO_ACCOUNT_EMAIL);
         MailboxItem aliceItem3 = createMailboxItem(alice.getId(), m3.getId(), "INBOX", false, false, "HIGH", now.minusDays(1).minusHours(2));
         saveAnalysis(aliceItem3, m3.getId(), alice.getId(), Map.of(
                 "status", "SUCCEEDED",
@@ -167,7 +178,8 @@ public class DemoDataInitializer implements ApplicationRunner {
         );
         addRecipient(m4.getId(), demo, "TO");
         createMailboxItem(alice.getId(), m4.getId(), "SENT", true, false, "NORMAL", now.minusHours(5));
-        MailboxItem demoItem4 = createMailboxItem(demo.getId(), m4.getId(), "INBOX", false, false, "HIGH", now.minusHours(5));
+        MailboxItem demoItem4 = createMailboxItem(demo.getId(), m4.getId(), "INBOX", false, false, "HIGH",
+                now.minusHours(5), demoAccountId, DEMO_ACCOUNT_EMAIL);
         categoryService.assignCategoryForUser(m4.getId(), demo.getId(), projectCat.getId(), "AI");
         saveAnalysis(demoItem4, m4.getId(), demo.getId(), Map.of(
                 "status", "SUCCEEDED",
@@ -190,7 +202,8 @@ public class DemoDataInitializer implements ApplicationRunner {
         addRecipient(m5.getId(), demo, "TO");
         addRecipient(m5.getId(), alice, "CC");
         createMailboxItem(teacher.getId(), m5.getId(), "SENT", true, false, "NORMAL", now.minusHours(8));
-        MailboxItem demoItem5 = createMailboxItem(demo.getId(), m5.getId(), "INBOX", true, true, "HIGH", now.minusHours(8));
+        MailboxItem demoItem5 = createMailboxItem(demo.getId(), m5.getId(), "INBOX", true, true, "HIGH",
+                now.minusHours(8), demoAccountId, DEMO_ACCOUNT_EMAIL);
         categoryService.assignCategoryForUser(m5.getId(), demo.getId(), meetingCat.getId(), "AI");
         saveAnalysis(demoItem5, m5.getId(), demo.getId(), Map.of(
                 "status", "SUCCEEDED",
@@ -211,7 +224,8 @@ public class DemoDataInitializer implements ApplicationRunner {
                 null, false, null, null, now.minusHours(2)
         );
         addRecipient(m6.getId(), demo, "TO");
-        MailboxItem demoItem6 = createMailboxItem(demo.getId(), m6.getId(), "INBOX", false, false, "LOW", now.minusHours(2));
+        MailboxItem demoItem6 = createMailboxItem(demo.getId(), m6.getId(), "INBOX", false, false, "LOW",
+                now.minusHours(2), demoAccountId, DEMO_ACCOUNT_EMAIL);
         categoryService.assignCategoryForUser(m6.getId(), demo.getId(), otherCat.getId(), "AI");
         saveAnalysis(demoItem6, m6.getId(), demo.getId(), Map.of(
                 "status", "SUCCEEDED",
@@ -236,7 +250,8 @@ public class DemoDataInitializer implements ApplicationRunner {
                 null, false, null, null, now.minusDays(2)
         );
         addRecipient(m7.getId(), demo, "TO");
-        MailboxItem demoItem7 = createMailboxItem(demo.getId(), m7.getId(), "JUNK", false, false, "LOW", now.minusDays(2));
+        MailboxItem demoItem7 = createMailboxItem(demo.getId(), m7.getId(), "JUNK", false, false, "LOW",
+                now.minusDays(2), demoAccountId, DEMO_ACCOUNT_EMAIL);
         if (junkCat != null) {
             categoryService.assignCategoryForUser(m7.getId(), demo.getId(), junkCat.getId(), "AI");
         }
@@ -344,6 +359,39 @@ public class DemoDataInitializer implements ApplicationRunner {
         recipientMapper.insert(r);
     }
 
+    /**
+     * Old dev databases only contain the demo user and unowned seed messages. Re-link just
+     * those seed messages to the demo account; never claim mail the user created later.
+     */
+    private void upgradeDemoSeed(SysUser demo) {
+        Long accountId = ensureDemoAccount(demo);
+        jdbc.update("""
+                UPDATE mailbox_item
+                SET account_id = ?, account_email = ?
+                WHERE user_id = ?
+                  AND account_id IS NULL
+                  AND mail_id IN (SELECT id FROM mail_message WHERE message_no LIKE 'SM-DEMO-%')
+                """, accountId, DEMO_ACCOUNT_EMAIL, demo.getId());
+    }
+
+    /**
+     * The demo account deliberately has no credential: it must not trigger provider sync,
+     * but its seeded cached mail should still render in the default dev mailbox tree.
+     */
+    private Long ensureDemoAccount(SysUser demo) {
+        List<Long> existing = jdbc.queryForList(
+                "SELECT id FROM mail_account WHERE user_id=? AND email=? ORDER BY id",
+                Long.class, demo.getId(), DEMO_ACCOUNT_EMAIL);
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        jdbc.update("INSERT INTO mail_account(user_id, provider, email, revision, preset) VALUES(?, ?, ?, 0, ?)",
+                demo.getId(), "QQ", DEMO_ACCOUNT_EMAIL, "QQ");
+        return jdbc.queryForObject(
+                "SELECT id FROM mail_account WHERE user_id=? AND provider='QQ' AND email=?",
+                Long.class, demo.getId(), DEMO_ACCOUNT_EMAIL);
+    }
+
     private MailboxItem createMailboxItem(
             Long userId,
             Long mailId,
@@ -353,9 +401,25 @@ public class DemoDataInitializer implements ApplicationRunner {
             String priority,
             LocalDateTime receivedAt
     ) {
+        return createMailboxItem(userId, mailId, folder, read, starred, priority, receivedAt, null, null);
+    }
+
+    private MailboxItem createMailboxItem(
+            Long userId,
+            Long mailId,
+            String folder,
+            boolean read,
+            boolean starred,
+            String priority,
+            LocalDateTime receivedAt,
+            Long accountId,
+            String accountEmail
+    ) {
         MailboxItem item = new MailboxItem();
         item.setUserId(userId);
         item.setMailId(mailId);
+        item.setAccountId(accountId);
+        item.setAccountEmail(accountEmail);
         item.setFolder(folder);
         item.setReadFlag(read);
         item.setStarFlag(starred);

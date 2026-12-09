@@ -88,7 +88,9 @@ class ProviderWorkflowTest {
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", unrelated))
                 .andExpect(status().isNotFound());
         http.perform(get("/api/v1/mail-accounts").header("Authorization", owner))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].email").value("remote@gmail.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.email=='remote@gmail.com')].email")
+                        .value(org.hamcrest.Matchers.hasItem("remote@gmail.com")))
                 .andExpect(jsonPath("$.data[0].credential").doesNotExist());
 
         var received = new MailProvider.Change("incoming", "thread", "INBOX", false, false,
