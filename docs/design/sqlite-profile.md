@@ -49,6 +49,10 @@ SQLite 档不持久化令牌正文，也不保存上游凭证；签名密钥必�
     MySQL 与 SQLite 共用。独立存储分支上该资源可能尚未随通知分支合入：初始化只告警并停在
     v1，不会跳过该版本；集成树中资源存在时自动升到 v2。`NotificationSchema` 只在
     `spring.sql.init.mode=always` 的 H2 开发档执行，SQLite 档由本初始化器负责，二者不重复。
+  - v3：`db/mysql/12_agent_key_bot_binding.sql`（可选 Key → 内置 Bot 绑定）。独立存储分支
+    上该资源缺失时停在 v2；集成树中资源存在时升到 v3。注意当前归因分支里的该文件仍是
+    MySQL 专有写法（`USE`、`ENGINE`、内联 `INDEX`），合入前需像 v2 一样改成跨方言脚本，
+    否则 SQLite 迁移会失败。
 
 ## 3. 运行时 SQL 适配
 
@@ -67,19 +71,25 @@ MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分�
 
 ## 4. 发信事务边界
 
-`ProviderMailService` 不再用一个外层写事务包住整次发信。现在的边界是：
+发信事务按 **Provider 行为** 选择，不按存储 profile 分支：
 
-1. **账号校验**：`requireSendableAccount` 在短事务内读取账号并做状态检查，提交后立即释放
-   连接/行锁。
-2. **组装**：MIME 与待绑定附件在事务外校验和组装，不写本地库。
-3. **投递**：调用 Provider 提交。原生邮箱的 submission 意图由 `NativeSubmissionRepository`
-   在独立事务（`REQUIRES_NEW`）中先落库，保持响应丢失后用同一 Idempotency-Key 重试；
-   网络提交期间不持有任何数据库事务。
-4. **本地落地**：提交成功后，本地邮件、附件绑定、`SENT` 条目、收件人、Provider 映射与账号
-   revision 在一个短事务内写入；原生 `afterSend` 的 `bindMail` 加入该事务，不再 `REQUIRES_NEW`。
+- **Gmail / IMAP 等连接邮箱**：保留原有单事务行为。账号校验、MIME 组装、本地邮件与附件
+  绑定、Provider 提交、映射写入都在同一事务内完成，失败整体回滚。
+- **原生邮箱（NATIVE）**：拆成三段边界。
+  1. **意图与占用**：账号校验用短事务；重复附件 ID 在远程提交前直接拒绝；原生邮箱先用
+     `UPDATED→CLAIMED` 条件更新原子占用每个待发附件，再重验邮箱生命周期，缩小并发与
+     删除/重建窗口。任一步失败整个占用事务回滚。
+  2. **投递**：`NativeSubmissionRepository` 在独立事务（`REQUIRES_NEW`）中先落库
+     submission 意图，网络提交期间不持有本地数据库事务；失败或结果未知时释放本次附件占用，
+     允许用同一意图与附件重试。
+  3. **本地落地**：成功后在短事务内按已存在的 Provider 映射对账；同一远端 submission
+     已落地时直接返回既有本地邮件并释放多余占用，否则写入本地邮件、已占用附件、`SENT`
+     条目、收件人、映射与账号 revision。`afterSend` 的 `bindMail` 加入该事务，不再
+     `REQUIRES_NEW`。
 
-这样单写者 SQLite 连接池（1 条连接）不会在等待第二条连接时死锁，MySQL/H2 仍走同一套代码。
-发信失败重试的幂等依据是 `native_submission` 意图，而不是外层事务。
+这样单写者 SQLite 连接池（1 条连接）不会在等待第二条连接时死锁，MySQL/H2 的连接邮箱路径
+保持原有事务语义。原生发信失败重试的幂等依据是 `native_submission` 意图与同一
+Idempotency-Key，而不是外层事务。
 
 ## 5. 凭证边界与未落地契约
 
@@ -105,21 +115,22 @@ MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分�
 
 自动化（`backend/`）：
 
-- `mvn -o test`：233 个测试全部通过，其中新增
+- `mvn -o test`：237 个测试全部通过，其中新增
   `SqliteProfileIntegrationTest`（6 项）、`SqliteCredentialBoundaryTest`（2 项）、
-  `SqliteSchemaInitializerTest`（3 项）、`SqliteSecurityGuardTest`（2 项）与
-  `SqliteNativeSendIntegrationTest`（3 项）。
+  `SqliteSchemaInitializerTest`（4 项）、`SqliteSecurityGuardTest`（2 项）与
+  `SqliteNativeSendIntegrationTest`（6 项）。
 - `SqliteProfileIntegrationTest` 覆盖：真实 schema 初始化、WAL、外键、UTC 默认时间、
   注册/登录、站内本地投递、列表、详情、原生邮箱缓存同步（进程内 `NativeServerStub`，
   不访问真实上游）、JSON 文本、`AUTOINCREMENT` 生成 ID、窗口函数、读写一致性、
   精确文件夹大小写、`FOR UPDATE` 兼容查询。
 - `SqliteNativeSendIntegrationTest` 覆盖：Hikari 连接池为 1、原生邮箱真实发信与投递状态、
   响应丢失后的同 Idempotency-Key 重试、不重复创建 submission、失败时没有本地落地、
-  重试成功后只有一封本地邮件；SMail Server 由进程内替身提供。
+  重试成功后只有一封本地邮件；重复附件 ID 在远程提交前被拒绝；同一附件并发提交只有一个
+  成功占用；同一幂等意图并发重试只落地一封本地邮件。SMail Server 由进程内替身提供。
 - `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支、
   旧 credential 残留读取时被屏蔽。
-- `SqliteSchemaInitializerTest` 覆盖：通知迁移资源存在时执行到 v2 且可幂等重跑；资源缺失时
-  停在 v1；迁移语句失败时整版回滚。
+- `SqliteSchemaInitializerTest` 覆盖：通知迁移 v2 与可选 Bot 绑定 v3 资源存在时执行且可
+  幂等重跑；资源缺失时停在上一版本；迁移语句失败时整版回滚。
 - `SqliteSecurityGuardTest` 覆盖：空值、过短或已知默认签名密钥被拒绝。
 
 真启动（`mvn clean package` 后的 jar，端口 8280，独立数据库文件）已实际执行：
@@ -142,6 +153,7 @@ MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分�
    写本地时间，两种来源混用。本档只保证默认值路径为 UTC，并在原生邮箱/发信意图路径显式
    使用本地时间以保持同一路径一致；全局统一 UTC 需要单独改造时间策略。
 2. **缓存容量/失效与整库加密**：仍按存储架构文档列为未确定项。
-3. **增量迁移**：当前登记 v1（核心表）与 v2（通知状态表），后续版本按
-   `SqliteSchemaInitializer` 的版本列表追加；每版原子提交。
+3. **增量迁移**：当前登记 v1（核心表）、v2（通知状态表）与 v3（可选 Bot 绑定），后续版本按
+   `SqliteSchemaInitializer` 的版本列表追加；每版原子提交。v3 的共享 MySQL 脚本仍需在合入前
+   改成跨方言写法（当前归因分支包含 `USE`/`ENGINE`/内联 `INDEX`）。
 4. **服务端委托与钥匙串**：如第 5 节所述，尚无契约与实现。

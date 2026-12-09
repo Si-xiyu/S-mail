@@ -10,6 +10,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -20,12 +21,19 @@ import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -160,7 +168,78 @@ class SqliteNativeSendIntegrationTest {
                 Integer.class, mailboxId, mailId)).isEqualTo(1);
     }
 
+    @Test
+    void duplicateAttachmentIdsAreRejectedBeforeRemoteSubmit() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+        long pendingId = upload(token, "duplicate.txt");
+
+        MvcResult rejected = postMails(token, sendBodyWithAttachments(
+                mailboxId, "Duplicate attachment", "body", List.of(pendingId, pendingId)));
+        assertThat(rejected.getResponse().getStatus()).isEqualTo(400);
+        assertThat(SERVER.submissionCount(serverMailboxId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM pending_attachment WHERE id=?",
+                String.class, pendingId)).isEqualTo("UPLOADED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_message WHERE subject='Duplicate attachment'",
+                Integer.class)).isZero();
+    }
+
+    @Test
+    void concurrentSameAttachmentOnlyOneSendClaimsIt() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+        long pendingId = upload(token, "race.txt");
+        String body = sendBodyWithAttachments(mailboxId, "Concurrent attachment", "body", List.of(pendingId));
+
+        List<Integer> statuses = runConcurrently(token, body);
+        assertThat(statuses).containsExactlyInAnyOrder(200, 400);
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_message WHERE subject='Concurrent attachment'",
+                Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM pending_attachment WHERE id=?",
+                String.class, pendingId)).isEqualTo("BOUND");
+    }
+
+    @Test
+    void concurrentSameIntentLandsOnlyOneLocalMail() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+        SERVER.failNextSubmitsAfterCreating(1);
+        String body = sendBody(mailboxId, "Concurrent idempotent", "same body");
+        assertThat(postMails(token, body).getResponse().getStatus()).isEqualTo(503);
+
+        List<Integer> statuses = runConcurrently(token, body);
+        assertThat(statuses).containsOnly(200);
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_message WHERE subject='Concurrent idempotent'",
+                Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=? AND mail_id IS NOT NULL",
+                Integer.class, mailboxId)).isEqualTo(1);
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private List<Integer> runConcurrently(String token, String body) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> call = () -> postMails(token, body).getResponse().getStatus();
+            List<Future<Integer>> futures = pool.invokeAll(List.of(call, call));
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> future : futures) {
+                statuses.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return statuses;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 
     private String register() throws Exception {
         String email = "native-send-" + UUID.randomUUID() + "@example.test";
@@ -206,12 +285,41 @@ class SqliteNativeSendIntegrationTest {
         return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
+    private long upload(String token, String filename) throws Exception {
+        MvcResult result = http.perform(multipart("/api/v1/compose/attachments")
+                        .file(new MockMultipartFile("file", filename, "text/plain",
+                                ("content-" + filename).getBytes(StandardCharsets.UTF_8)))
+                        .header("Authorization", bearer(token)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("pendingAttachmentId").asLong();
+    }
+
+    private MvcResult postMails(String token, String body) throws Exception {
+        return http.perform(post("/api/v1/mails")
+                        .header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andReturn();
+    }
+
     private String sendBody(long mailboxId, String subject, String content) throws Exception {
         return json.writeValueAsString(Map.of(
                 "accountId", mailboxId,
                 "to", List.of("bob@gmail.com"),
                 "subject", subject,
                 "contentText", content));
+    }
+
+    private String sendBodyWithAttachments(long mailboxId, String subject, String content,
+                                           List<Long> pendingIds) throws Exception {
+        return json.writeValueAsString(Map.of(
+                "accountId", mailboxId,
+                "to", List.of("bob@gmail.com"),
+                "subject", subject,
+                "contentText", content,
+                "pendingAttachmentIds", pendingIds));
     }
 
     private static String bearer(String token) {

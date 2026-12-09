@@ -230,7 +230,15 @@ class NativeMailProvider implements MailProvider {
 
     private Submission doSend(NativeMailboxRepository.Row mailbox, NativeServerClient.SubmitRequest request) {
         String payloadHash = payloadHash(mailbox.id(), request);
-        String idempotencyKey = submissions.findReusable(mailbox.id(), payloadHash)
+        var existing = submissions.findReusable(mailbox.id(), payloadHash);
+        if (existing.isPresent() && existing.get().mailId() != null) {
+            if (existing.get().serverSubmissionId() == null) {
+                throw new BusinessException(503, "发信记录状态异常，请先在发件箱核对");
+            }
+            // 同一意图已落地过：不再重复提交远端，返回既有 submission 交给本地落地对账。
+            return new Submission("native:" + existing.get().serverSubmissionId(), null);
+        }
+        String idempotencyKey = existing
                 .map(NativeSubmissionRepository.Row::idempotencyKey)
                 .orElseGet(() -> submissions.createIntent(mailbox.id(), payloadHash, request.subject()));
         try {
