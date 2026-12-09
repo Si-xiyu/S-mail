@@ -115,6 +115,7 @@ const ACCENT_SCOPE = {
   'views/agent-mail/AgentMailList.vue': ['.unread-dot', ':focus-visible'],
   'views/agent-mail/AgentMailSidebar.vue': [],
   'views/notifications/NotificationDetail.vue': ['.primary-btn'],
+  'views/notifications/NotificationList.vue': [],
   'views/notifications/NotificationsSidebar.vue': []
 }
 // 已无引用的旧全局助手抽屉，不参与实际渲染面的强调色统计。

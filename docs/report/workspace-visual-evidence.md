@@ -5,8 +5,8 @@
 ## 1. 结论
 
 - 第 22 项：`frontend/src` 的 `.vue` 文件无写死色值、无渐变、无遗留紫色、无 emoji 图标；主操作按钮均为 6–8px 圆角，不是胶囊。
-- 第 23 项：实际渲染面的非主操作强调色已改为背景/文字语义变量，覆盖 Bots、rail、邮箱树、AI 简报、撰写、邮件详情、设置、登录、Agent Mail 与通知详情。规范定义的未读圆点、发送/批准主操作、`:focus-visible` 焦点和选中灰底保持不变。
-- 唯一保留的渲染中强调色在 `views/notifications/NotificationList.vue:332`：该文件正被待迁移修复 `f91f676` 改动，属于明确重叠，本轮未动，留待迁移分支合并时一并处理。
+- 第 23 项：实际渲染面的非主操作强调色已全部改为背景/文字语义变量，覆盖 Bots、rail、邮箱树、AI 简报、撰写、邮件详情、设置、登录、Agent Mail 与通知。规范定义的未读圆点、发送/批准主操作、`:focus-visible` 焦点和选中灰底保持不变。
+- 与通知迁移修复的重叠已按协调意见处理：`views/notifications/NotificationList.vue:332` 的 `tone-info` 已改中性色；通知工作树只改跨方言迁移与说明，不再写该文件，集成时由 Lead 核对冲突。
 
 ## 2. 本轮颜色改动
 
@@ -24,6 +24,7 @@
 | `AgentMailEmptyState.vue` | 空状态圆形标记 `accent-soft` → `bg-subtle`/`text-secondary`；创建主操作保留强调色 |
 | `AgentMailSidebar.vue` | All 标记与计数角标 `accent-soft`/`accent` → `bg-subtle`/`bg-hover` + `text-secondary`/`text-primary` |
 | `NotificationDetail.vue` | 信息状态 chip `accent-soft` → `bg-hover`/`text-secondary`；批准主操作保留强调色 |
+| `NotificationList.vue` | 信息状态 chip `accent-soft` → `bg-hover`/`text-secondary`（协调后修改） |
 | `NotificationsSidebar.vue` | 通知计数角标 `accent`/`accent-contrast` → `text-secondary`/`bg-surface` |
 
 上一轮已改的 Bots 选中底色与头像、用户气泡、rail 待审批角标、邮箱树未读计数与 AI 简报保持有效，细节见提交 `1aac77c`。
@@ -47,7 +48,7 @@ node e2e/workspace-acceptance.mjs
 ```
 
 ```text
-Visual source: item 22 and fixed-scope item 23 passed; remaining accent usages: views/notifications/NotificationList.vue (1)
+Visual source: item 22 and fixed-scope item 23 passed; remaining accent usages: none
 Visual source audit completed; browser acceptance skipped by SMAIL_ACCEPTANCE_SOURCE_ONLY=1
 ```
 
@@ -57,9 +58,10 @@ Visual source audit completed; browser acceptance skipped by SMAIL_ACCEPTANCE_SO
 
 | 文件 | 行 | 状态 |
 | --- | --- | --- |
-| `views/notifications/NotificationList.vue` | 332 | 信息状态 chip 仍用 `accent-soft`；该文件被待迁移修复 `f91f676` 改动，按任务要求先协调，未修改 |
 | `components/GlobalAgentDrawer.vue` | 241、357 | 旧全局助手抽屉，全仓库已无引用，不属于实际渲染面；未改，证据脚本按死代码排除 |
 | `frontend/src/api/client.ts` | 721 | `createCategory` 默认色 `#667eea`，分类入口已移除，属遗留死代码，不在组件渲染路径 |
+
+`NotificationList.vue` 原来的 `tone-info` 强调色已按协调意见改掉，源码 DENY 的剩余用量为零。
 
 ## 5. 证据脚本新增
 
