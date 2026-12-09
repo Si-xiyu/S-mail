@@ -100,12 +100,12 @@ public class MailItemKeyAttributionService {
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
-        Map<Long, AgentKeyBotView> bots = botViewsFor(keyIds);
+        Map<Long, BoundBot> bots = botViewsFor(userId, accountId, keyIds);
 
         List<MailItemKeyAttributionResponse.Attribution> entries = new ArrayList<>();
         for (RawAttribution raw : rawEntries) {
             entries.add(new MailItemKeyAttributionResponse.Attribution(
-                    raw.operation(), raw.maskedKey(), raw.occurredAt(), bots.get(raw.keyId())));
+                    raw.operation(), raw.maskedKey(), raw.occurredAt(), botFor(raw, bots)));
         }
         entries.sort((left, right) -> compareNewestFirst(left.occurredAt(), right.occurredAt()));
         if (entries.size() > MAX_ENTRIES) {
@@ -131,7 +131,7 @@ public class MailItemKeyAttributionService {
             scanned += batch.size();
             for (AgentSendRequest row : batch) {
                 if (mailId.equals(submittedMailId(row.getResultJson()))) {
-                    found.add(sendRaw(userId, row));
+                    found.add(sendRaw(userId, accountId, row));
                     if (found.size() >= MAX_ENTRIES) {
                         break;
                     }
@@ -154,32 +154,55 @@ public class MailItemKeyAttributionService {
         );
     }
 
-    private RawAttribution sendRaw(Long userId, AgentSendRequest row) {
+    private RawAttribution sendRaw(Long userId, Long accountId, AgentSendRequest row) {
         AgentApiKey key = findKey(row.getKeyId());
-        String prefix = key != null && userId.equals(key.getUserId()) ? key.getKeyPrefix() : null;
+        boolean owned = key != null
+                && userId.equals(key.getUserId())
+                && accountId.equals(key.getMailboxId());
+        String prefix = owned ? key.getKeyPrefix() : null;
         LocalDateTime occurredAt = row.getSubmittedAt() != null
                 ? row.getSubmittedAt()
                 : (row.getCompletedAt() != null ? row.getCompletedAt() : row.getCreatedAt());
         return new RawAttribution(
                 OPERATION_SEND,
-                key == null ? null : key.getId(),
+                owned ? key.getId() : null,
                 maskKey(prefix),
                 occurredAt
         );
     }
 
-    private Map<Long, AgentKeyBotView> botViewsFor(List<Long> keyIds) {
+    /**
+     * 只把当前用户、当前邮箱下确实存在的 Key 绑定映射成展示对象；历史审计里的
+     * null/非法/已删除 key_id 不会进入这个映射，调用方按外部 Key 安全降级。
+     */
+    private Map<Long, BoundBot> botViewsFor(Long userId, Long accountId, List<Long> keyIds) {
         if (keyIds.isEmpty()) {
             return Map.of();
         }
-        Map<Long, AgentKeyBotView> views = new HashMap<>();
-        for (AgentKeyBotBinding binding : bindings.listByKeyIds(keyIds)) {
+        Map<Long, BoundBot> views = new HashMap<>();
+        for (AgentKeyBotBinding binding : bindings.listOwnedByKeyIds(userId, accountId, keyIds)) {
             BotSummary bot = botCatalog.find(binding.getBotId()).orElse(null);
             if (bot != null) {
-                views.put(binding.getKeyId(), new AgentKeyBotView(bot.id(), bot.name()));
+                views.put(binding.getKeyId(), new BoundBot(
+                        new AgentKeyBotView(bot.id(), bot.name()), binding.getBoundAt()));
             }
         }
         return views;
+    }
+
+    /**
+     * 只有事件时间不早于绑定时间时才展示 Bot。时间缺失、Key 归属不明或绑定不存在
+     * 都回退为外部 Key，不猜测。
+     */
+    private AgentKeyBotView botFor(RawAttribution raw, Map<Long, BoundBot> bots) {
+        if (raw.keyId() == null || raw.occurredAt() == null) {
+            return null;
+        }
+        BoundBot bound = bots.get(raw.keyId());
+        if (bound == null || bound.boundAt() == null) {
+            return null;
+        }
+        return raw.occurredAt().isBefore(bound.boundAt()) ? null : bound.view();
     }
 
     private String principalPrefix(String principal) {
@@ -248,6 +271,12 @@ public class MailItemKeyAttributionService {
             Long keyId,
             String maskedKey,
             LocalDateTime occurredAt
+    ) {
+    }
+
+    private record BoundBot(
+            AgentKeyBotView view,
+            LocalDateTime boundAt
     ) {
     }
 }

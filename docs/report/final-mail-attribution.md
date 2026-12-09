@@ -42,8 +42,9 @@ GET /api/v1/mailbox/items/{itemId}/key-attribution
 
 1. 读取归因：`agent_access_audit` 中 `action=READ_DETAIL`、`decision=ALLOW`，`user_id=当前用户`，`mailbox_id=item.accountId`，且 `resource` 精确等于 `mailbox:ACCOUNT:<accountId>/item:<itemId>` 或 `mailbox:NATIVE:<accountId>/item:<itemId>`。拒绝事件已在通知中展示，不进入详情归因。
 2. 发信归因：邮件位于 `SENT` 文件夹时，按用户和邮箱分页扫描 `agent_send_request` 的 `SUBMITTED` 记录，在 Java 中解析 `result_json` 并对 `mailId` 做完全相等校验。扫描固定批次推进，直到收集够真实命中、记录用完或达到上限；不使用 `LIKE` 粗筛。
-3. Bot 归因：上述每条记录按 `key_id` 读取 `agent_key_bot_binding`，且 `bot_id` 必须仍是 `BotCatalog` 中的合法内置 Bot 才返回 `bot` 对象。历史无绑定、绑定到已移除 Bot、或该记录不是该 Key 的真实记录时一律不显示 Bot，前端按「外部 Key」展示。
+3. Bot 归因：每条记录先按 `key_id` 关联 `agent_api_key`，只有 Key 的 `user_id` 属于当前用户且 `mailbox_id` 等于当前邮箱时才读取绑定；随后要求事件时间不早于 `bound_at`，且 `bot_id` 仍是 `BotCatalog` 中的合法内置 Bot，才返回 `bot` 对象。`key_id` 为 null、非数字、Key 已删除、跨用户/跨邮箱、历史无绑定、绑定到已移除 Bot、或事件早于绑定时一律回退为无 Bot 的外部 Key，不抛错也不猜测。
 4. 返回字段只有 `operation`、`maskedKey`、`occurredAt` 和可选的 `bot`；不返回拒绝原因、Key 名称或其他非必要字段。`maskedKey` 固定截断为前缀前 8 个字符加 `...`。
+5. 前端把带绑定的记录标为「外部 Key · 绑定 <Bot 名>」，不只用 Bot 名称或图标，避免让人误以为这封邮件由内置 Bot 运行时执行。
 
 边界：
 
@@ -61,7 +62,7 @@ GET /api/v1/mailbox/items/{itemId}/key-attribution
 - `backend/src/main/java/com/smartmail/agentkey/dto/IssueAgentKeyRequest.java`：新增可选 `botId`。
 - `backend/src/main/java/com/smartmail/bot/service/BotCatalog.java`：提供合法 Bot 查询，未知 Bot 不展示。
 - `backend/src/main/java/com/smartmail/agentkey/service/AgentKeyService.java`：签发时校验并持久化绑定；列表批量读取绑定；权限逻辑不变。
-- `backend/src/main/java/com/smartmail/agentkey/service/MailItemKeyAttributionService.java`：把绑定附加到确切真实记录上。
+- `backend/src/main/java/com/smartmail/agentkey/service/MailItemKeyAttributionService.java`：归属校验、Key 归属确认、绑定时间过滤、有界分批发信扫描、Key 掩码和归因排序。
 - `backend/src/main/java/com/smartmail/agentkey/dto/MailItemKeyAttributionResponse.java`：归因条目增加可选 `bot`。
 - `backend/src/main/resources/schema.sql`：H2 测试/开发建表。
 - `backend/src/main/resources/db/mysql/12_agent_key_bot_binding.sql`：独立 MySQL 迁移。
@@ -69,8 +70,8 @@ GET /api/v1/mailbox/items/{itemId}/key-attribution
 前端：
 
 - `frontend/src/types/mail.ts`、`api/client.ts`：Key 与归因类型增加可选 Bot。
-- `frontend/src/components/AccessControlDialog.vue`：签发时可选合法 Bot，默认「外部使用（默认）」；Key 行显示 Bot 或「外部」。
-- `frontend/src/views/agent-mail/AgentMailThread.vue`：真实记录带声明 Bot 时用 Bot 标记显示名称，否则显示「外部 Key」。
+- `frontend/src/components/AccessControlDialog.vue`：签发时可选合法 Bot，默认「外部使用（默认）」；Key 行显示 Bot 或「外部」；换邮箱、关闭弹窗或 Bot 列表变化时清掉失效选择。
+- `frontend/src/views/agent-mail/AgentMailThread.vue`：带绑定的真实记录标为「外部 Key · 绑定 <Bot 名>」，不把 Bot 名称/图标当作内置运行时身份。
 
 文档：
 
@@ -83,10 +84,11 @@ GET /api/v1/mailbox/items/{itemId}/key-attribution
 - `mvn -q -Dtest=AgentKeyBotBindingApiTest test`：通过。覆盖显式绑定持久化、默认外部、非法 Bot 404 且不创建 Key、列表显示、绑定不改变读取/发信权限、未绑定不猜测、撤销后绑定仍保留、外部客户端不能用绑定获得工作台身份。
 - `mvn -q -Dtest=AgentKeyServiceTest test`：通过。覆盖签发持久化、非法 Bot 提前拒绝、无绑定不写表、列表按绑定显示、指向已移除 Bot 的旧绑定不显示。
 - `mvn -q -Dtest=MailItemKeyAttributionApiTest test`：通过。覆盖允许读取、DENY 排除、精确 item、跨账号隔离、发信 `mailId` 精确匹配、同前缀记录超出首批仍能命中、历史无绑定 `bot=null`。
+- `mvn -q -Dtest=AgentKeyAttributionDegradationTest test`：通过。覆盖旧记录 `key_id=null`、发信 `key_id` 非数字、Key 属于其他用户/其他邮箱、读取与发信事件早于绑定时间均安全回退为无 Bot 的外部 Key 且不抛 500。
 - SQLite 迁移核实：用 Spring `ScriptUtils` 与 sqlite-jdbc 3.46.1.3 原样执行 `12_agent_key_bot_binding.sql`；脚本无 `USE`，建表成功，`PRAGMA foreign_key_check` 为空，删除 `agent_api_key` 后绑定行按外键级联删除。
 - H2 建库核实：`schema.sql` 先 DROP `agent_key_bot_binding` 再 DROP `agent_api_key`，建表保留指向 Key 表的外键；全部后端测试均从空 H2 库执行该顺序。
 - `mvn -q test`：全量后端测试通过。
-- `npm run test`：17 个测试文件、107 项全部通过。
+- `npm run test`：17 个测试文件、109 项全部通过；新增换邮箱/重新打开后的失效 Bot 选择清理，以及「外部 Key · 绑定」标注回归。
 - `npm run build`：`vue-tsc -b` 与 `vite build` 成功。esbuild 在沙箱内需要更宽的进程与临时目录权限，构建时改用工作区临时目录完成；产物在已忽略的 `dist/`。
 
 ## 缺口
