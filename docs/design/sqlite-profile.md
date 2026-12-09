@@ -1,0 +1,101 @@
+# 客户端 SQLite 存储配置档
+
+本文记录 Core 的 `sqlite` 存储配置档实现：它与 `mysql` 档共用同一套业务代码，只切换
+数据源、建表脚本和少量 SQL 适配。产品与数据归属以
+[存储架构](storage-architecture.md) 与 [CONTEXT.md](../../CONTEXT.md) 为准。
+
+## 1. 启动与配置
+
+```bash
+cd backend
+mvn -DskipTests package
+java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=sqlite --server.address=127.0.0.1
+```
+
+默认独立端口 `8280`，默认数据库 `backend/storage/smartmail.db`。
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SMARTMAIL_SQLITE_PORT` | `8280` | 本地 Core 端口，避开 8080 的 H2/MySQL 实例 |
+| `SMARTMAIL_SQLITE_PATH` | `./storage/smartmail.db` | 数据库文件；父目录需事先存在 |
+| `SMARTMAIL_STORAGE_PATH` | `./storage/sqlite-attachments` | 本地附件目录 |
+| `SMARTMAIL_TOKEN_SECRET` | 开发默认值 | 登录令牌与既有模型凭据加密密钥，部署时应替换 |
+| `SMARTMAIL_INTERNAL_TOKEN` | 空 | 与 Agent / 内部 Key 接口共享；未配置时内部接口拒绝访问 |
+
+连接参数在 JDBC URL 上声明：`journal_mode=WAL`、`busy_timeout=5000`、
+`foreign_keys=on`、`synchronous=NORMAL`；Hikari 连接池固定为 1，对应「客户端只有一个
+写者」的约定。WAL 与外键 PRAGMA 在每条连接上生效，不能只写进建表脚本。
+
+## 2. 建表脚本与版本
+
+- 脚本：`backend/src/main/resources/db/sqlite/01_schema.sql`。
+- 与 `db/mysql/01_schema.sql` 同表同列，按 SQLite 方言改写：
+  - 自增主键 `INTEGER PRIMARY KEY AUTOINCREMENT`；
+  - 布尔落为 `INTEGER 0/1`；
+  - 去掉 `ENGINE`/`CHARSET`/`ON UPDATE CURRENT_TIMESTAMP`，索引拆成独立 `CREATE INDEX`；
+  - 时间列默认值写成 ISO-8601 UTC：`strftime('%Y-%m-%dT%H:%M:%f','now')`，便于 JDBC 与
+    `LocalDateTime` 互转并按字符串比较；
+  - `mail_provider_message.remote_key` 使用 `COLLATE BINARY`，对应 MySQL 的 `utf8mb4_bin`。
+- 版本管理：`SqliteSchemaInitializer` 读取 `PRAGMA user_version`，只执行大于当前版本的脚本，
+  成功后写回版本号。脚本自身使用 `IF NOT EXISTS`，失败可安全重跑；不自动删库，因为草稿与
+  Bot 会话是本地唯一数据。
+
+## 3. 运行时 SQL 适配
+
+业务 Service 不按存储分支；差异集中在 `StorageDialect`、`StorageDatabaseConfig` 与两个
+Mapper XML：
+
+| 差异 | MySQL / H2(MODE=MySQL) | SQLite |
+| --- | --- | --- |
+| 行锁 | `SELECT ... FOR UPDATE` | 单写者事务串行化，去掉该子句 |
+| 账号 upsert | `ON DUPLICATE KEY UPDATE` | `ON CONFLICT(...) DO UPDATE` |
+| 精确文件夹大小写 | `CAST(folder AS BINARY(255))` | 默认 `BINARY` 排序规则，直接等值 |
+| 时间读取 | `getTimestamp` | 统一 `getObject(..., LocalDateTime.class)` |
+
+MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分支）；JdbcTemplate
+仓库通过 `StorageDialect.forUpdateClause()` 拼接。这些都属于存储适配，不是业务分支。
+
+## 4. 凭证边界与未落地契约
+
+设计约定上游凭证只由服务端保管。当前实现的可验证安全子集：
+
+- `sqlite` 档下 `AccountRepository.bind` 拒绝写入任何非空上游密钥，抛出 `409`；
+  `mail_account.credential` 保持 `NULL`。
+- Gmail OAuth 回调与 IMAP/SMTP 连接仍走既有服务端代码，但本地 SQLite 不会落盘凭证；
+  `AccountController` / `GmailProvider` 未改动。
+- 连通性检查、真实 Gmail/QQ 收发未在本地 SQLite 上执行，也不在本工作包声称已执行。
+
+**尚未有契约、因此没有实现的部分：**
+
+1. **服务端委托**：客户端如何把 Gmail/IMAP/SMTP 操作委托给服务端、凭据如何按请求换取，
+   目前没有 API 契约。`sqlite` 档不会尝试用本地密钥连接上游。
+2. **系统钥匙串**：客户端登录令牌/凭据引用的钥匙串读写没有抽象与接口，本档尚未接入。
+3. 因此，本地 SQLite 目前只支持站内登录、本地投递、原生邮箱缓存同步（服务端地址由
+   `SMARTMAIL_NATIVE_*` 指向）以及无需上游凭据的本地邮件路径。
+
+## 5. 集成验证
+
+自动化（`backend/`）：
+
+- `mvn -o test`：224 个测试全部通过，其中新增
+  `SqliteProfileIntegrationTest`（6 项）与 `SqliteCredentialBoundaryTest`（1 项）。
+- `SqliteProfileIntegrationTest` 覆盖：真实 schema 初始化、WAL、外键、UTC 默认时间、
+  注册/登录、站内本地投递、列表、详情、原生邮箱缓存同步（进程内 `NativeServerStub`，
+  不访问真实上游）、JSON 文本、`AUTOINCREMENT` 生成 ID、窗口函数、读写一致性、
+  精确文件夹大小写、`FOR UPDATE` 兼容查询。
+- `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支。
+
+真启动（端口 8280，独立数据库文件）已实际执行：健康检查 `UP`，schema 迁移到版本 1，
+注册/登录、向本地注册用户发信、收件箱列表与两种详情接口均返回预期结果，中文主题与正文
+往返正确；数据库侧确认 `journal_mode=wal`、`user_version=1`、`foreign_key_check` 为空、
+`mail_account.credential` 无非空值、生成 ID 递增。发信只使用站内本地测试目标，未触碰真实
+Gmail/QQ/SMTP。
+
+## 6. 已知缺口
+
+1. **UTC 归一化未完成**：SQLite 列默认值是 UTC，但现有代码普遍用 `LocalDateTime.now()`
+   写本地时间，两种来源混用。本档只保证默认值路径为 UTC，并在新增的原生邮箱/发信意图
+   写入处显式使用本地时间以保持同一路径一致；全局统一 UTC 需要单独改造时间策略。
+2. **缓存容量/失效与整库加密**：仍按存储架构文档列为未确定项。
+3. **增量迁移**：当前只有 v1 脚本；后续版本按 `SqliteSchemaInitializer` 的版本列表追加。
+4. **服务端委托与钥匙串**：如第 4 节所述，尚无契约与实现。
