@@ -1,5 +1,6 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS notification_state;
 DROP TABLE IF EXISTS bot_message;
 DROP TABLE IF EXISTS bot_session;
 DROP TABLE IF EXISTS agent_send_attachment;
