@@ -464,6 +464,27 @@ export async function listMailbox(
 
 /** 邮箱树读取统一使用「邮箱账号 API」一节的 getMailboxTree，避免重复实现。 */
 
+/**
+ * Agent Mail「All」聚合收件箱：服务端在一条作用域严格的查询里同时给出当前页和
+ * 准确总数，避免按地址逐个 OFFSET 扫描。可选 `accountId` 只取一个原生地址。
+ */
+export async function listAgentInbox(
+  page: number = 1,
+  pageSize: number = 20,
+  accountId?: number
+): Promise<PageResponse<MailboxItem>> {
+  const { data } = await http.get<ApiResponse<PageResponse<MailboxItem>>>('/mailbox/agent-inbox', {
+    params: { page, pageSize, accountId }
+  })
+  if (data.code !== 0) {
+    throw new ApiError(data.message || '加载 Agent 收件箱失败')
+  }
+  return {
+    ...data.data,
+    records: data.data.records || []
+  }
+}
+
 /** 单个账号 + 文件夹的邮件列表，供 Agent Mail 审阅视图使用。 */
 export async function listAccountMailbox(
   accountId: number,

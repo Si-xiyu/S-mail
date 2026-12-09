@@ -7,7 +7,6 @@ import AgentMailEmptyState from '../views/agent-mail/AgentMailEmptyState.vue'
 import AgentMailList from '../views/agent-mail/AgentMailList.vue'
 import AgentMailSidebar from '../views/agent-mail/AgentMailSidebar.vue'
 import AgentMailThread from '../views/agent-mail/AgentMailThread.vue'
-import { collectAccountInbox, mergeInboxPages } from '../views/agent-mail/mergeInbox'
 import {
   AGENT_FOLDER_LABELS,
   agentFolderLabel,
@@ -28,13 +27,11 @@ const scope = ref<AgentMailScope>({ kind: 'all' })
 const items = ref<MailboxItem[]>([])
 const listLoading = ref(false)
 const listError = ref<string | null>(null)
-const listNotice = ref<string | null>(null)
 const page = ref(1)
 const pageSize = ref(PAGE_SIZE)
 const total = ref(0)
 const selectedItem = ref<MailboxItem | null>(null)
 
-let allItems: MailboxItem[] = []
 let listRequestSeq = 0
 let treeRequestSeq = 0
 
@@ -89,10 +86,8 @@ const pruneSelection = () => {
 
 const resetList = () => {
   listRequestSeq += 1
-  allItems = []
   items.value = []
   listError.value = null
-  listNotice.value = null
   listLoading.value = false
   page.value = 1
   pageSize.value = PAGE_SIZE
@@ -122,48 +117,35 @@ const fetchTree = async (requestId: number): Promise<boolean> => {
   }
 }
 
-const showAllPage = (requestedPage: number) => {
-  const start = (requestedPage - 1) * PAGE_SIZE
-  page.value = requestedPage
-  pageSize.value = PAGE_SIZE
-  total.value = allItems.length
-  items.value = allItems.slice(start, start + PAGE_SIZE)
-  pruneSelection()
-}
-
-const loadAll = async () => {
+const loadAll = async (requestedPage: number) => {
   const requestId = ++listRequestSeq
-  const isCurrent = () => requestId === listRequestSeq
-  const targets = accounts.value.slice()
   listLoading.value = true
   listError.value = null
-  listNotice.value = null
-
-  const settled = await Promise.allSettled(
-    targets.map(account => collectAccountInbox(account, PAGE_SIZE, apiClient.listAccountMailbox, isCurrent))
-  )
-  if (!isCurrent()) return
-
-  const pages = settled.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-  const failures = targets.filter((_, index) => settled[index].status === 'rejected')
-
-  if (targets.length > 0 && failures.length === targets.length) {
-    listError.value = '无法读取 Agent 收件箱，请稍后重试'
-  } else {
-    allItems = mergeInboxPages(pages)
-    showAllPage(1)
-    if (failures.length) {
-      listNotice.value = `仅显示已完整加载的地址。加载失败：${failures.map(account => account.email).join('、')}`
-    }
+  try {
+    // One server-side aggregate request owns the page and its exact total. No
+    // per-address OFFSET scan, so concurrent sync cannot shift other addresses.
+    const result = await apiClient.listAgentInbox(requestedPage, PAGE_SIZE)
+    if (requestId !== listRequestSeq) return
+    items.value = result.records
+    total.value = result.total
+    page.value = result.page
+    pageSize.value = result.pageSize
+    pruneSelection()
+  } catch (error) {
+    if (requestId !== listRequestSeq) return
+    items.value = []
+    total.value = 0
+    page.value = requestedPage
+    listError.value = errorText(error, '加载 Agent 收件箱失败')
+  } finally {
+    if (requestId === listRequestSeq) listLoading.value = false
   }
-  listLoading.value = false
 }
 
 const loadFolder = async (accountId: number, folder: AgentFolderKey, requestedPage: number) => {
   const requestId = ++listRequestSeq
   listLoading.value = true
   listError.value = null
-  listNotice.value = null
   try {
     const result = await apiClient.listAccountMailbox(accountId, folder, requestedPage, PAGE_SIZE)
     if (requestId !== listRequestSeq) return
@@ -185,14 +167,14 @@ const loadFolder = async (accountId: number, folder: AgentFolderKey, requestedPa
 
 const reloadScope = async () => {
   if (scope.value.kind === 'all') {
-    await loadAll()
+    await loadAll(1)
     return
   }
   const { accountId, folder } = scope.value
   if (!accounts.value.some(account => account.accountId === accountId)) {
     scope.value = { kind: 'all' }
     clearSelection()
-    await loadAll()
+    await loadAll(1)
     return
   }
   await loadFolder(accountId, folder, 1)
@@ -222,7 +204,7 @@ const selectAll = () => {
   resetList()
   clearSelection()
   if (treeLoading.value) listLoading.value = true
-  else void loadAll()
+  else void loadAll(1)
 }
 
 const selectFolder = (accountId: number, folder: AgentFolderKey) => {
@@ -244,7 +226,7 @@ const toggleAccount = (accountId: number) => {
 
 const changePage = (nextPage: number) => {
   if (listLoading.value || nextPage < 1 || (nextPage - 1) * pageSize.value >= total.value) return
-  if (scope.value.kind === 'all') showAllPage(nextPage)
+  if (scope.value.kind === 'all') void loadAll(nextPage)
   else void loadFolder(scope.value.accountId, scope.value.folder, nextPage)
 }
 
@@ -308,7 +290,6 @@ onBeforeUnmount(() => {
         :selected-item-id="selectedItemId"
         :loading="listLoading"
         :error="listError"
-        :notice="listNotice"
         :title="listTitle"
         :subtitle="listSubtitle"
         :mode="scope.kind === 'all' ? 'all' : 'folder'"
