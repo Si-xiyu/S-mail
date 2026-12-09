@@ -3,13 +3,17 @@ import {
   Archive,
   Ban,
   Bot,
+  ChevronRight,
+  FilePenLine,
   FileText,
   Inbox,
   KeyRound,
   Plus,
+  Search,
   Send,
   SquarePen,
   Trash2,
+  TriangleAlert,
   UserRound
 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
@@ -20,15 +24,20 @@ const props = defineProps<{
   accounts: MailAccount[]
   selectedAccountId?: number | null
   selectedFolder: string
+  loading?: boolean
+  error?: string | null
 }>()
 
 const emit = defineEmits<{
   selectFolder: [accountId: number, folder: string]
   composeClick: []
+  draftClick: []
+  searchClick: []
   accountsClick: []
   nativeClick: []
   accessClick: []
   globalAgentClick: []
+  retryAccountsClick: []
 }>()
 
 const mailStore = useMailStore()
@@ -76,13 +85,21 @@ const persistExpanded = () => {
 }
 
 watch(
-  () => [props.selectedAccountId, props.accounts.length] as const,
+  () => props.selectedAccountId,
+  accountId => {
+    if (accountId == null || expandedAccounts.value.has(accountId)) return
+    expandedAccounts.value = new Set(expandedAccounts.value).add(accountId)
+    persistExpanded()
+  },
+  { immediate: true }
+)
+
+watch(
+  () => props.accounts.length,
   () => {
     if (!props.accounts.length || hasSavedTreeState.value) return
     const first = props.accounts.find(account => account.connected) ?? props.accounts[0]
-    const initial = new Set<number>([first.id])
-    if (props.selectedAccountId != null) initial.add(props.selectedAccountId)
-    expandedAccounts.value = initial
+    expandedAccounts.value = new Set([first.id])
     persistExpanded()
   },
   { immediate: true }
@@ -122,15 +139,30 @@ const selectFolder = (accountId: number, folderId: string) => {
   <aside class="mailbox-tree" aria-label="邮箱范围">
     <header class="tree-header">
       <h1>邮箱</h1>
-      <button type="button" class="compose-button" title="写邮件" aria-label="写邮件" @click="emit('composeClick')">
-        <SquarePen :size="16" :stroke-width="1.5" />
-      </button>
+      <div class="tree-actions">
+        <button type="button" class="icon-button" title="搜索邮件" aria-label="搜索邮件" @click="emit('searchClick')">
+          <Search :size="16" :stroke-width="1.5" />
+        </button>
+        <button type="button" class="compose-button" title="写邮件" aria-label="写邮件" @click="emit('composeClick')">
+          <SquarePen :size="16" :stroke-width="1.5" />
+        </button>
+      </div>
     </header>
 
     <div class="tree-scroll">
-      <p v-if="!props.accounts.length" class="tree-empty">还没有连接邮箱。打开「邮箱账号」添加一个。</p>
+      <p v-if="props.loading" class="tree-state">正在加载邮箱…</p>
+      <div v-else-if="props.error" class="tree-state tree-error" role="alert">
+        <TriangleAlert :size="16" :stroke-width="1.5" aria-hidden="true" />
+        <p>{{ props.error }}</p>
+        <button type="button" @click="emit('retryAccountsClick')">重试</button>
+      </div>
+      <div v-else-if="!props.accounts.length" class="tree-state tree-empty">
+        <Inbox :size="20" :stroke-width="1.25" aria-hidden="true" />
+        <p>还没有连接邮箱。</p>
+        <button type="button" @click="emit('accountsClick')">连接邮箱</button>
+      </div>
 
-      <section v-for="account in props.accounts" :key="account.id" class="account-group">
+      <section v-for="account in props.accounts" v-show="!props.loading && !props.error" :key="account.id" class="account-group">
         <div class="account-row" :class="{ selected: props.selectedAccountId === account.id }">
           <button
             type="button"
@@ -139,7 +171,13 @@ const selectFolder = (accountId: number, folderId: string) => {
             :aria-label="`${expandedAccounts.has(account.id) ? '收起' : '展开'} ${account.email}`"
             @click="toggleAccount(account.id)"
           >
-            <span class="chevron" :class="{ open: expandedAccounts.has(account.id) }">›</span>
+            <ChevronRight
+              class="chevron"
+              :class="{ open: expandedAccounts.has(account.id) }"
+              :size="14"
+              :stroke-width="1.5"
+              aria-hidden="true"
+            />
             <span class="provider-mark" :title="account.provider">{{ providerMark(account.provider) }}</span>
             <span class="account-address">{{ account.email }}</span>
             <span
@@ -174,6 +212,11 @@ const selectFolder = (accountId: number, folderId: string) => {
       <button v-if="mailStore.aiEnabled" type="button" class="footer-action" @click="emit('globalAgentClick')">
         <Bot :size="14" :stroke-width="1.5" />
         全局助手
+      </button>
+      <button type="button" class="footer-action" @click="emit('draftClick')">
+        <FilePenLine :size="14" :stroke-width="1.5" />
+        本地草稿
+        <span v-if="mailStore.localDraftCount > 0" class="footer-count">{{ mailStore.localDraftCount }}</span>
       </button>
       <button type="button" class="footer-action" @click="emit('accountsClick')">
         <UserRound :size="14" :stroke-width="1.5" />
@@ -217,20 +260,34 @@ const selectFolder = (accountId: number, folderId: string) => {
   color: var(--text-primary);
 }
 
-.compose-button {
+.tree-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.compose-button,
+.icon-button {
   width: 30px;
   height: 30px;
   display: grid;
   place-items: center;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg-hover);
-  color: var(--text-primary);
+  background: transparent;
+  color: var(--text-secondary);
   cursor: pointer;
 }
 
-.compose-button:hover {
+.compose-button {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.compose-button:hover,
+.icon-button:hover {
   background: var(--bg-subtle);
+  color: var(--text-primary);
 }
 
 .tree-scroll {
@@ -239,11 +296,33 @@ const selectFolder = (accountId: number, folderId: string) => {
   padding: 0 8px 12px;
 }
 
-.tree-empty {
+.tree-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   padding: 12px 8px;
   color: var(--text-tertiary);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.tree-state button {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 5px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tree-state button:hover {
+  background: var(--bg-hover);
+}
+
+.tree-error {
+  color: var(--danger);
 }
 
 .account-group + .account-group {
@@ -256,6 +335,15 @@ const selectFolder = (accountId: number, folderId: string) => {
 
 .account-row:hover {
   background: var(--bg-hover);
+}
+
+.account-row.selected {
+  background: var(--bg-hover);
+}
+
+.account-row.selected .account-address {
+  color: var(--text-primary);
+  font-weight: 500;
 }
 
 .account-toggle {
@@ -273,10 +361,7 @@ const selectFolder = (accountId: number, folderId: string) => {
 }
 
 .chevron {
-  width: 12px;
   color: var(--text-tertiary);
-  font-size: 14px;
-  line-height: 1;
   transition: transform 160ms ease-out;
   flex-shrink: 0;
 }
@@ -390,5 +475,18 @@ const selectFolder = (accountId: number, folderId: string) => {
 .footer-action:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.footer-count {
+  margin-left: auto;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 </style>

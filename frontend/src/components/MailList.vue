@@ -23,10 +23,15 @@ const props = defineProps<{
 
 const mailStore = useMailStore()
 const searchText = ref(mailStore.searchQuery)
+const searchInput = ref<HTMLInputElement | null>(null)
 
 const emit = defineEmits<{
-  selectMail: [itemId: number]
+  selectMail: [itemId: number, accountId?: number]
 }>()
+
+defineExpose({
+  focusSearch: () => searchInput.value?.focus()
+})
 
 const showBriefing = computed(() =>
   mailStore.aiEnabled &&
@@ -75,7 +80,7 @@ const handleSelectMail = async (item: MailboxItem) => {
       ElMessage.error(error instanceof Error ? error.message : '更新已读状态失败')
     }
   }
-  emit('selectMail', item.itemId)
+  emit('selectMail', item.itemId, item.accountId ?? undefined)
 }
 
 const handleToggleStar = async (item: MailboxItem) => {
@@ -111,8 +116,8 @@ const hasNext = computed(() => mailStore.page * mailStore.pageSize < mailStore.t
 const changePage = async (nextPage: number) => {
   if (nextPage < 1) return
   try {
-    if (mailStore.hasActiveFilters) {
-      await mailStore.searchMailbox({ ...mailStore.advancedFilters, keyword: mailStore.searchQuery }, nextPage)
+    if (mailStore.searchQuery) {
+      await mailStore.searchMailbox(mailStore.searchQuery, nextPage)
     } else {
       await mailStore.refreshToPage(nextPage)
     }
@@ -157,6 +162,7 @@ const formatTime = (iso: string) => {
         <label class="search-box">
           <Search :size="15" :stroke-width="1.5" aria-hidden="true" />
           <input
+            ref="searchInput"
             v-model="searchText"
             type="search"
             placeholder="搜索主题、发件人或正文"
@@ -165,7 +171,7 @@ const formatTime = (iso: string) => {
             @keyup.esc="clearSearch"
           />
           <button
-            v-if="searchText || mailStore.hasActiveFilters"
+            v-if="searchText || mailStore.searchQuery"
             type="button"
             class="clear-search"
             title="清除搜索"
@@ -185,20 +191,20 @@ const formatTime = (iso: string) => {
         <button type="button" @click="runBatch(() => mailStore.batchMove('JUNK'), '已移至垃圾邮件')">移至垃圾邮件</button>
         <button type="button" class="danger" @click="runBatch(() => mailStore.batchDelete(), '已删除')">删除</button>
       </div>
-      <div v-else-if="mailStore.hasActiveFilters" class="filter-chip">
+      <div v-else-if="mailStore.searchQuery" class="filter-chip">
         <span>筛选结果</span>
         <button type="button" @click="clearSearch">清除</button>
       </div>
     </header>
 
-    <div v-if="mailStore.error" class="error-state" role="alert">
+    <DailyBriefingCard v-if="showBriefing && !mailStore.error" @select-mail="emit('selectMail', $event)" />
+
+    <div v-if="mailStore.isLoading" class="loading-state">正在加载…</div>
+    <div v-else-if="mailStore.error" class="error-state" role="alert">
+      <TriangleAlert :size="18" :stroke-width="1.5" aria-hidden="true" />
       <span>{{ mailStore.error }}</span>
       <button type="button" @click="refresh">重试</button>
     </div>
-
-    <DailyBriefingCard v-if="showBriefing" @select-mail="emit('selectMail', $event)" />
-
-    <div v-if="mailStore.isLoading" class="loading-state">正在加载…</div>
     <div v-else class="list-container" role="list">
       <article
         v-for="item in items"
@@ -278,9 +284,10 @@ const formatTime = (iso: string) => {
       </article>
     </div>
 
-    <div v-if="!mailStore.isLoading && items.length === 0" class="empty-state">
+    <div v-if="!mailStore.isLoading && !mailStore.error && items.length === 0" class="empty-state">
       <Inbox :size="28" :stroke-width="1.25" aria-hidden="true" />
       <p>当前视图暂无邮件</p>
+      <button type="button" @click="refresh">刷新</button>
     </div>
 
     <footer class="list-footer">
@@ -416,7 +423,8 @@ const formatTime = (iso: string) => {
 
 .batch-bar button,
 .filter-chip button,
-.error-state button {
+.error-state button,
+.empty-state button {
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -428,7 +436,8 @@ const formatTime = (iso: string) => {
 
 .batch-bar button:hover,
 .filter-chip button:hover,
-.error-state button:hover {
+.error-state button:hover,
+.empty-state button:hover {
   background: var(--bg-hover);
 }
 
@@ -457,7 +466,14 @@ const formatTime = (iso: string) => {
   font-size: 12px;
 }
 
+.loading-state {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+
 .error-state {
+  flex: 1;
   color: var(--danger);
   background: var(--danger-soft);
   display: flex;

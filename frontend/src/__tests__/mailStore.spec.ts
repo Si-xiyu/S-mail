@@ -85,10 +85,9 @@ describe('useMailStore', () => {
     expect(apiClient.listWorkspaceMailItems).toHaveBeenCalledWith('starred', undefined, undefined, 1, 20)
   })
 
-  it('selectLabel clears active searchQuery and advancedFilters', async () => {
+  it('selectLabel clears the keyword search state', async () => {
     const store = useMailStore()
     store.searchQuery = 'old query'
-    store.advancedFilters = { sender: 'someone@smartmail.local' }
     vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
       records: [],
       total: 0,
@@ -99,8 +98,42 @@ describe('useMailStore', () => {
     await store.selectLabel('SENT')
 
     expect(store.searchQuery).toBe('')
-    expect(store.advancedFilters).toEqual({})
     expect(apiClient.listWorkspaceMailItems).toHaveBeenCalledWith('sent', undefined, undefined, 1, 20)
+  })
+
+  it('uses the workspace endpoint for archive and drafts when AI is enabled', async () => {
+    const store = useMailStore()
+    vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
+      records: [],
+      total: 0,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.selectMailboxScope(7, 'ARCHIVE')
+    expect(apiClient.listWorkspaceMailItems).toHaveBeenLastCalledWith(
+      'archive', undefined, undefined, 1, 20, 7
+    )
+
+    await store.selectMailboxScope(7, 'DRAFTS')
+    expect(apiClient.listWorkspaceMailItems).toHaveBeenLastCalledWith(
+      'drafts', undefined, undefined, 1, 20, 7
+    )
+  })
+
+  it('uses the basic mailbox endpoint for unscoped folders when AI is disabled', async () => {
+    const store = useMailStore()
+    store.userSettings.aiEnabled = false
+    vi.mocked(apiClient.listMailbox).mockResolvedValue({
+      records: [],
+      total: 0,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.selectLabel('ARCHIVE')
+
+    expect(apiClient.listMailbox).toHaveBeenCalledWith('ARCHIVE', 1, 20)
   })
 
   it('switches to basic mode mailbox endpoint when aiEnabled is turned off', async () => {

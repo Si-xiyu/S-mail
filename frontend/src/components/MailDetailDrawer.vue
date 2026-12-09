@@ -40,6 +40,8 @@ const detail = ref<MailDetail | null>(null)
 const workspaceDetail = ref<WorkspaceMailDetail | null>(null)
 const thread = ref<ThreadMessage[]>([])
 const loading = ref(false)
+const loadError = ref<string | null>(null)
+let loadSequence = 0
 const replyMode = ref<'none' | 'reply' | 'forward'>('none')
 const replyTo = ref('')
 const replyContent = ref('')
@@ -96,41 +98,61 @@ const displayCategories = computed(() => {
   return detail.value?.categories || []
 })
 
+const clearLoadedDetail = () => {
+  detail.value = null
+  workspaceDetail.value = null
+  thread.value = []
+  agentMessages.value = []
+  loadError.value = null
+}
+
 const load = async () => {
-  if (!props.itemId) {
-    detail.value = null
-    workspaceDetail.value = null
-    thread.value = []
-    agentMessages.value = []
+  const sequence = ++loadSequence
+  const itemId = props.itemId
+  const accountId = props.accountId ?? undefined
+  replyMode.value = 'none'
+  if (!itemId) {
+    loading.value = false
+    clearLoadedDetail()
     return
   }
+
   loading.value = true
-  replyMode.value = 'none'
-  if (props.accountId) mailStore.currentAccountId = props.accountId
-  agentSessionId.value = `item_${props.itemId}_${Date.now()}`
-  agentMessages.value = []
+  clearLoadedDetail()
+  agentSessionId.value = `item_${itemId}_${Date.now()}`
   try {
     const [mailRes, wsRes] = await Promise.all([
-      mailStore.getMailDetailByItem(props.itemId, true),
-      mailStore.aiEnabled ? mailStore.getWorkspaceDetail(props.itemId, true) : Promise.resolve(null)
+      mailStore.getMailDetailByItem(itemId, true, accountId),
+      mailStore.aiEnabled ? mailStore.getWorkspaceDetail(itemId, true, accountId) : Promise.resolve(null)
     ])
+    if (sequence !== loadSequence) return
+    if (!mailRes) {
+      loadError.value = mailStore.error || '邮件加载失败，请重试'
+      return
+    }
+
     detail.value = mailRes
     workspaceDetail.value = wsRes
-    if (mailRes) {
-      thread.value = await mailStore.getMailThread(mailRes.mailId, true)
-      if (!mailRes.read && mailRes.folder !== 'DRAFTS') {
+    const threadRes = await mailStore.getMailThread(mailRes.mailId, true, accountId)
+    if (sequence !== loadSequence) return
+    thread.value = threadRes
+    if (!mailRes.read && mailRes.folder !== 'DRAFTS') {
+      try {
         await mailStore.markMailRead(mailRes.itemId, true)
         mailRes.read = true
+      } catch (error) {
+        ElMessage.error(error instanceof Error ? error.message : '更新已读状态失败')
       }
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '加载邮件失败')
+    if (sequence !== loadSequence) return
+    loadError.value = error instanceof Error ? error.message : '加载邮件失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 
-watch(() => props.itemId, load, { immediate: true })
+watch([() => props.itemId, () => props.accountId], load, { immediate: true })
 
 const startReply = () => {
   if (!detail.value) return
@@ -459,7 +481,7 @@ const cancelAction = (action: AgentPendingAction) => {
       @click.self="!props.embedded && emit('close')"
     >
       <aside class="drawer-panel" :class="{ 'embed-panel': props.embedded }">
-        <header v-if="itemId" class="drawer-header">
+        <header v-if="itemId && (detail || !props.embedded)" class="drawer-header">
           <button v-if="!props.embedded" type="button" @click="emit('close')">
             <X :size="14" :stroke-width="1.5" />
             关闭
@@ -480,9 +502,14 @@ const cancelAction = (action: AgentPendingAction) => {
         </header>
 
         <div v-if="loading" class="state">正在加载邮件…</div>
+        <div v-else-if="loadError" class="state error-detail" role="alert">
+          <TriangleAlert :size="22" :stroke-width="1.5" aria-hidden="true" />
+          <span>{{ loadError }}</span>
+          <button type="button" @click="load">重试</button>
+        </div>
         <div v-else-if="!detail" class="state empty-detail">
           <MailOpen :size="28" :stroke-width="1.25" aria-hidden="true" />
-          <span>{{ props.embedded ? '选择一封邮件开始阅读' : mailStore.error || '邮件不存在' }}</span>
+          <span>{{ props.embedded ? '选择一封邮件开始阅读' : '邮件不存在' }}</span>
         </div>
         <div v-else class="drawer-content">
           <h1>{{ detail.subject }}</h1>
@@ -507,7 +534,14 @@ const cancelAction = (action: AgentPendingAction) => {
               class="category-chip"
             >
               {{ cat.name }}
-              <button v-if="cat.id !== null" type="button" @click="removeCategory(cat.id)">×</button>
+              <button
+                v-if="cat.id !== null"
+                type="button"
+                aria-label="移除标签"
+                @click="removeCategory(cat.id)"
+              >
+                <X :size="12" :stroke-width="1.5" />
+              </button>
             </span>
           </div>
 
@@ -757,13 +791,32 @@ const cancelAction = (action: AgentPendingAction) => {
   justify-content: flex-end;
 }
 
-.empty-detail {
+.empty-detail,
+.error-detail {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   color: var(--text-tertiary);
   font-size: 12px;
+}
+
+.error-detail {
+  color: var(--danger);
+}
+
+.error-detail button {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.error-detail button:hover {
+  background: var(--bg-hover);
 }
 
 .drawer-overlay {

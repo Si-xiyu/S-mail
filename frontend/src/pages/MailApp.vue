@@ -40,6 +40,8 @@ const showHelp = ref(false)
 const syncing = ref(false)
 const lastSyncedAt = ref<Date | null>(null)
 const accountsReady = ref(false)
+const accountsLoading = ref(true)
+const accountsError = ref<string | null>(null)
 const savedPollInterval = Number(localStorage.getItem('smartmail_poll_interval'))
 const pollInterval = ref([15, 30, 60, 120].includes(savedPollInterval) ? savedPollInterval : 30)
 let pollTimer: number | undefined
@@ -65,6 +67,7 @@ const normalizeFolder = (value: unknown): string => {
 const selectedAccountId = computed(() => parseNumericParam(route.params.accountId))
 const selectedFolder = computed(() => normalizeFolder(route.params.folder))
 const selectedItemId = computed(() => parseNumericParam(route.params.itemId))
+const mailListRef = ref<InstanceType<typeof MailList> | null>(null)
 
 const fallbackAccount = () =>
   mailStore.mailAccounts.find(account => account.connected) ?? mailStore.mailAccounts[0]
@@ -80,6 +83,7 @@ const coreLocation = (accountId: number, folder: string, itemId?: number | null)
 
 const syncCoreRoute = async () => {
   if (space.value !== 'core' || !accountsReady.value) return
+  if (route.query.unresolvedItem) return
 
   if (!mailStore.mailAccounts.length) {
     if (route.params.accountId || route.params.folder || route.params.itemId) {
@@ -108,6 +112,7 @@ const syncCoreRoute = async () => {
   try {
     await mailStore.selectMailboxScope(account.id, folder)
   } catch (error) {
+    lastLoadedScope = ''
     ElMessage.error(error instanceof Error ? error.message : '加载邮箱失败')
   }
 }
@@ -127,16 +132,40 @@ watch(
 
 const selectFolder = (accountId: number, folder: string) => {
   lastLoadedScope = ''
+  if (selectedAccountId.value === accountId && selectedFolder.value === folder && !route.query.unresolvedItem) {
+    void syncCoreRoute()
+    return
+  }
   void router.push(coreLocation(accountId, folder))
 }
 
-const selectMail = (itemId: number) => {
+const selectMail = (itemId: number, accountId?: number) => {
   if (space.value !== 'core') return
-  const account = selectedAccountId.value !== null
-    ? mailStore.mailAccounts.find(candidate => candidate.id === selectedAccountId.value)
-    : fallbackAccount()
-  if (!account) return
-  void router.push(coreLocation(account.id, selectedFolder.value, itemId))
+  const item = mailStore.mailboxItems.find(candidate => candidate.itemId === itemId)
+  const resolvedAccountId = accountId
+    ?? item?.accountId
+    ?? mailStore.mailDetailCache.get(itemId)?.accountId
+    ?? mailStore.workspaceDetailCache.get(itemId)?.accountId
+  const folder = item?.folder && STANDARD_FOLDER_IDS.includes(item.folder)
+    ? item.folder
+    : selectedFolder.value
+  const account = resolvedAccountId !== undefined
+    ? mailStore.mailAccounts.find(candidate => candidate.id === resolvedAccountId)
+    : undefined
+  if (account) {
+    lastLoadedScope = ''
+    void router.push(coreLocation(account.id, folder, itemId))
+    return
+  }
+
+  lastLoadedScope = ''
+  mailStore.clearMailboxView()
+  void router.push({ name: 'mail-core', query: { unresolvedItem: String(itemId) } })
+  ElMessage.error('无法确认这封邮件所属的邮箱账号，请重新选择文件夹后再打开')
+}
+
+const focusGlobalSearch = () => {
+  if (space.value === 'core') mailListRef.value?.focusSearch()
 }
 
 const closeDetail = () => {
@@ -230,18 +259,27 @@ const manageNativeMailboxKeys = async (accountId: number) => {
   openAccessControl(accountId, 'keys')
 }
 
+const loadAccounts = async () => {
+  accountsLoading.value = true
+  accountsError.value = null
+  try {
+    await mailStore.reloadMailAccounts()
+  } catch (error) {
+    if (!mailStore.mailAccounts.length) {
+      accountsError.value = error instanceof Error ? error.message : '加载邮箱账号失败'
+    }
+  } finally {
+    accountsLoading.value = false
+    accountsReady.value = true
+  }
+}
+
 onMounted(async () => {
   window.addEventListener('smartmail:unauthorized', handleUnauthorized)
   window.addEventListener('smartmail:draft-changed', handleDraftChanged)
   mailStore.refreshDraftCount()
   handleGmailCallback()
-  try {
-    await mailStore.reloadMailAccounts()
-  } catch {
-    // The account dialog offers explicit retry without blocking inbox loading.
-  } finally {
-    accountsReady.value = true
-  }
+  await loadAccounts()
   void mailboxAdminStore.loadApprovals('PENDING').catch(() => {
     // Pending approval badge is optional; the dialog offers an explicit retry.
   })
@@ -265,7 +303,6 @@ watch(pollInterval, value => {
   <div class="workspace-shell">
     <AppRail
       :active-space="space"
-      :notification-count="mailStore.unreadCount"
       :pending-count="mailboxAdminStore.pendingApprovalCount"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
@@ -277,16 +314,21 @@ watch(pollInterval, value => {
           :accounts="mailStore.mailAccounts"
           :selected-account-id="selectedAccountId"
           :selected-folder="selectedFolder"
+          :loading="accountsLoading"
+          :error="accountsError"
           @select-folder="selectFolder"
           @compose-click="showCompose = true"
+          @draft-click="showCompose = true"
+          @search-click="focusGlobalSearch"
           @accounts-click="showMailAccounts = true"
           @native-click="openNativeMailboxes"
           @access-click="openAccessControl()"
           @global-agent-click="showGlobalAgent = true"
+          @retry-accounts-click="loadAccounts"
         />
 
         <div class="mail-center">
-          <MailList :selected-item-id="selectedItemId" @select-mail="selectMail" />
+          <MailList ref="mailListRef" :selected-item-id="selectedItemId" @select-mail="selectMail" />
         </div>
 
         <div class="mail-detail">

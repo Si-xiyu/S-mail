@@ -22,7 +22,6 @@ export type WorkspaceSpace = 'core' | 'agent-mail' | 'bots' | 'notifications'
 
 const props = defineProps<{
   activeSpace: WorkspaceSpace
-  notificationCount?: number
   pendingCount?: number
 }>()
 
@@ -43,8 +42,8 @@ const primarySpaces = [
   { id: 'bots' as const, label: 'Bots', to: '/mail/bots', icon: Bot }
 ]
 
-const notificationCountText = computed(() => {
-  const count = props.notificationCount ?? 0
+const pendingCountText = computed(() => {
+  const count = props.pendingCount ?? 0
   return count > 99 ? '99+' : String(count)
 })
 
@@ -154,10 +153,9 @@ onUnmounted(() => {
         <span class="utility-label">通知</span>
         <span
           v-if="(props.pendingCount ?? 0) > 0"
-          class="notice-dot"
-          :aria-label="`${props.pendingCount} 项待处理`"
-        />
-        <span v-else-if="(props.notificationCount ?? 0) > 0" class="count-badge">{{ notificationCountText }}</span>
+          class="count-badge"
+          :aria-label="`${props.pendingCount} 项待审批`"
+        >{{ pendingCountText }}</span>
       </RouterLink>
 
       <button type="button" class="rail-item rail-utility" aria-label="设置" title="设置" @click="emit('settingsClick')">
@@ -302,7 +300,7 @@ onUnmounted(() => {
   transition: background 160ms ease-out, color 160ms ease-out;
 }
 
-.rail-item span:not(.count-badge):not(.notice-dot):not(.utility-label) {
+.rail-item span:not(.count-badge):not(.utility-label) {
   display: none;
 }
 
@@ -349,16 +347,6 @@ onUnmounted(() => {
   line-height: 15px;
   font-weight: 600;
   text-align: center;
-}
-
-.notice-dot {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--danger);
 }
 
 .account-anchor {

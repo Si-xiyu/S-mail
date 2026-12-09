@@ -842,8 +842,8 @@ const discardDraft = async () => {
   padding: 8px 22px;
   border: 0;
   border-radius: 8px;
-  background: var(--text-primary);
-  color: var(--bg-surface);
+  background: var(--accent);
+  color: var(--accent-contrast);
   cursor: pointer;
 }
 

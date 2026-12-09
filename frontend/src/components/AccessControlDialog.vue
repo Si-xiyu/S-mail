@@ -543,7 +543,7 @@ const changeApprovalMailbox = () => {
             <div v-if="approval.status === 'PENDING'" class="approval-actions">
               <button
                 type="button"
-                class="primary-btn"
+                class="primary-btn approve-btn"
                 :disabled="adminStore.decidingApprovalIds.includes(approval.id)"
                 @click="approveApproval(approval)"
               >{{ adminStore.decidingApprovalIds.includes(approval.id) ? '处理中…' : '批准并发送' }}</button>
@@ -629,6 +629,7 @@ const changeApprovalMailbox = () => {
   cursor: pointer;
 }
 .primary-btn { border: 0; background: var(--text-primary); color: var(--bg-surface); justify-self: start; }
+.primary-btn.approve-btn { background: var(--accent); color: var(--accent-contrast); }
 .secondary-btn { border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary); }
 .danger-btn { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); }
 .primary-btn:disabled, .secondary-btn:disabled, .danger-btn:disabled { opacity: 0.55; cursor: not-allowed; }
