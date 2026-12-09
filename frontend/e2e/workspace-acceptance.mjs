@@ -98,12 +98,27 @@ const ACCENT_SCOPE = {
   'views/bots/BotSessionList.vue': [],
   'views/bots/BotMessageBubble.vue': [],
   'components/AppRail.vue': [],
+  'components/AccessControlDialog.vue': ['.primary-btn.approve-btn'],
+  'components/ComposeDialog.vue': ['.send-btn'],
+  'components/ImapSmtpConnectForm.vue': [],
+  'components/MailAccountsDialog.vue': [],
+  'components/MailDetailDrawer.vue': ['.send-button'],
   'components/MailboxTree.vue': [':focus-visible'],
   'components/MailList.vue': ['.unread-dot', ':focus-visible', ':focus-within'],
   'components/DailyBriefingCard.vue': [],
+  'components/NativeMailboxDialog.vue': [],
+  'components/PreSendCheckModal.vue': [],
+  'components/SettingsDialog.vue': [],
+  'pages/LoginPage.vue': [],
   'pages/SettingsPage.vue': [':focus-visible'],
-  'views/agent-mail/AgentMailList.vue': ['.unread-dot', ':focus-visible']
+  'views/agent-mail/AgentMailEmptyState.vue': ['.empty-actions .primary'],
+  'views/agent-mail/AgentMailList.vue': ['.unread-dot', ':focus-visible'],
+  'views/agent-mail/AgentMailSidebar.vue': [],
+  'views/notifications/NotificationDetail.vue': ['.primary-btn'],
+  'views/notifications/NotificationsSidebar.vue': []
 }
+// 已无引用的旧全局助手抽屉，不参与实际渲染面的强调色统计。
+const DEAD_SOURCE = new Set(['components/GlobalAgentDrawer.vue'])
 
 async function listSourceFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true })
@@ -142,6 +157,7 @@ async function auditVisualSource() {
       for (const [, selector, body] of style.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         if (!/var\(--accent(?:-soft)?\)/.test(body)) continue
         if (/accent-color:\s*var\(--accent\)/.test(body)) continue
+        if (DEAD_SOURCE.has(relative)) continue
         const normalized = selector.trim().replace(/\s+/g, ' ')
         const allowed = ACCENT_SCOPE[relative]
         if (!allowed) {
@@ -192,6 +208,10 @@ async function receiveLocalMail(address, subject) {
 
 const runtimeVisual = process.env.SMAIL_ACCEPTANCE_RUNTIME_VISUAL !== '0'
 await auditVisualSource()
+if (process.env.SMAIL_ACCEPTANCE_SOURCE_ONLY === '1') {
+  console.log('Visual source audit completed; browser acceptance skipped by SMAIL_ACCEPTANCE_SOURCE_ONLY=1')
+  process.exit(0)
+}
 const browser = await chromium.launch({ channel: 'msedge' })
 try {
   const context = await browser.newContext()
@@ -393,6 +413,78 @@ try {
   await agentList.getByText(peerSubject, { exact: true }).waitFor()
   assert.equal(await agentList.getByText(localSubject, { exact: true }).count(), 0)
   console.log('Agent Mail: native messages from two addresses and thread details passed')
+
+  // 服务端聚合分页合入后，21 封新邮件必须跨两页返回，API 与 All 视图都不重不漏。
+  const aggregationProbe = await context.request.get(
+    new URL('/api/v1/mailbox/agent-inbox?page=1&pageSize=1', base).href,
+    { headers: { Authorization: 'Bearer ' + token } }
+  )
+  if (aggregationProbe.status() === 404) {
+    console.log('Agent Mail pagination: server-side aggregation API is not in this build; skipped')
+  } else {
+    assert.ok(aggregationProbe.ok(), 'Aggregation API probe failed: ' + aggregationProbe.status())
+    const pagingPrefix = 'Paging ' + prefix + ' '
+    const pagedSubjects = Array.from({ length: 21 }, (_, index) =>
+      pagingPrefix + String(index + 1).padStart(2, '0'))
+    for (const pagedSubject of pagedSubjects) await receiveLocalMail(rebuilt.address, pagedSubject)
+    const pagedSync = await context.request.post(
+      new URL('/api/v1/native-mailboxes/' + rebuilt.id + '/sync', base).href,
+      { headers: { Authorization: 'Bearer ' + token } }
+    )
+    assert.ok(pagedSync.ok(), 'Pagination mailbox synchronization failed: ' + pagedSync.status())
+    const readAggregationPage = async pageNumber => {
+      const response = await context.request.get(
+        new URL('/api/v1/mailbox/agent-inbox?page=' + pageNumber + '&pageSize=20', base).href,
+        { headers: { Authorization: 'Bearer ' + token } }
+      )
+      assert.ok(response.ok(), 'Aggregation page ' + pageNumber + ' failed: ' + response.status())
+      return (await response.json()).data
+    }
+    const firstAggregationPage = await readAggregationPage(1)
+    const secondAggregationPage = await readAggregationPage(2)
+    assert.ok(firstAggregationPage.total >= pagedSubjects.length, 'Aggregation total must include the 21 new messages')
+    assert.equal(firstAggregationPage.records.length, 20)
+    assert.equal(secondAggregationPage.page, 2)
+    assert.ok(secondAggregationPage.records.length >= 1)
+    const firstPageIds = new Set(firstAggregationPage.records.map(item => item.itemId))
+    assert.equal(secondAggregationPage.records.some(item => firstPageIds.has(item.itemId)), false,
+      'Aggregation pages must not overlap')
+    const pagedWindow = new Set(
+      [...firstAggregationPage.records, ...secondAggregationPage.records].map(item => item.subject)
+    )
+    for (const pagedSubject of pagedSubjects) {
+      assert.ok(pagedWindow.has(pagedSubject), 'Missing paged subject: ' + pagedSubject)
+    }
+
+    await page.locator('.agent-sidebar .all-row').click()
+    await page.locator('.agent-sidebar .all-row.active').waitFor()
+    const pagedList = page.getByRole('region', { name: 'Agent 邮件列表' })
+    await pagedList.locator('.mail-row').first().waitFor()
+    const pagination = pagedList.locator('.pagination')
+    await pagination.waitFor()
+    assert.match((await pagination.textContent()).trim(), /^1–20 \/ \d+$/)
+    const uiFirstPage = (await pagedList.locator('.mail-row .subject').allTextContents()).map(text => text.trim())
+    assert.equal(new Set(uiFirstPage).size, uiFirstPage.length, 'First UI page must not repeat rows')
+    await pagedList.getByRole('button', { name: '下一页' }).click()
+    await page.waitForFunction(() => {
+      const text = document.querySelector('.agent-list .pagination')?.textContent?.trim() || ''
+      return text.startsWith('21–')
+    })
+    const uiSecondPage = (await pagedList.locator('.mail-row .subject').allTextContents()).map(text => text.trim())
+    assert.ok(uiSecondPage.length >= 1)
+    assert.equal(uiSecondPage.some(subject => uiFirstPage.includes(subject)), false,
+      'UI pages must not overlap')
+    const uiWindow = new Set([...uiFirstPage, ...uiSecondPage])
+    for (const pagedSubject of pagedSubjects) {
+      assert.ok(uiWindow.has(pagedSubject), 'UI pagination is missing: ' + pagedSubject)
+    }
+    await pagedList.getByRole('button', { name: '上一页' }).click()
+    await page.waitForFunction(() => {
+      const text = document.querySelector('.agent-list .pagination')?.textContent?.trim() || ''
+      return text.startsWith('1–20')
+    })
+    console.log('Agent Mail pagination: 21 messages span two pages without overlap in API and UI')
+  }
 
   await row.getByRole('button', { name: '发 Key', exact: true }).click()
   await settings.getByRole('heading', { name: '签发新 Key' }).waitFor()
