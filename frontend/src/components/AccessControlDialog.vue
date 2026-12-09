@@ -5,6 +5,7 @@ import * as apiClient from '../api/client'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 import type {
+  BotSummary,
   MailApiKey,
   SendApproval,
   SendApprovalStatus,
@@ -35,6 +36,8 @@ const selectedAccountId = ref<number | undefined>(undefined)
 const keyName = ref('')
 const readEnabled = ref(true)
 const sendPolicy = ref<SendPolicy>('APPROVAL_REQUIRED')
+const bots = ref<BotSummary[]>([])
+const selectedBotId = ref('')
 const issuing = ref(false)
 const revokingKeyId = ref<number | null>(null)
 const expandedApprovalId = ref<string | null>(null)
@@ -102,6 +105,19 @@ const loadKeys = async () => {
   }
 }
 
+const loadBots = async () => {
+  try {
+    bots.value = await apiClient.listBots()
+  } catch {
+    // Bot 列表不可用时保持默认「外部使用」，不臆造内置 Bot。
+    bots.value = []
+  }
+  // 取消、换邮箱或 Bot 列表变化后，不保留已经不合法的选择。
+  if (selectedBotId.value && !bots.value.some(bot => bot.id === selectedBotId.value)) {
+    selectedBotId.value = ''
+  }
+}
+
 const loadApprovals = async (
   status: SendApprovalStatus | 'ALL' = adminStore.approvalStatusFilter,
   page: number = 1
@@ -124,6 +140,7 @@ watch(() => props.modelValue, open => {
   revokingKeyId.value = null
   expandedApprovalId.value = null
   adminStore.clearLastIssuedKey()
+  void loadBots()
   if (activeTab.value === 'keys') void loadKeys()
   void loadApprovals('PENDING')
 }, { immediate: true })
@@ -133,6 +150,7 @@ watch(() => props.modelValue, open => {
     adminStore.clearLastIssuedKey()
     expandedApprovalId.value = null
     revokingKeyId.value = null
+    selectedBotId.value = ''
   }
 })
 
@@ -148,6 +166,7 @@ watch(accounts, list => {
 })
 
 watch(selectedAccountId, () => {
+  selectedBotId.value = ''
   adminStore.clearLastIssuedKey()
   if (activeTab.value === 'keys') void loadKeys()
 })
@@ -170,16 +189,23 @@ const issueKey = async () => {
     ElMessage.warning('请填写 Key 名称，便于区分不同 Agent')
     return
   }
+  if (selectedBotId.value && !bots.value.some(bot => bot.id === selectedBotId.value)) {
+    selectedBotId.value = ''
+    ElMessage.warning('所选 Bot 已不可用，已恢复为外部使用，请确认后重新签发')
+    return
+  }
   issuing.value = true
   try {
     await adminStore.issueApiKey(selectedAccountId.value, {
       name: keyName.value.trim(),
       readEnabled: readEnabled.value,
-      sendPolicy: sendPolicy.value
+      sendPolicy: sendPolicy.value,
+      ...(selectedBotId.value ? { botId: selectedBotId.value } : {})
     })
     keyName.value = ''
     readEnabled.value = true
     sendPolicy.value = 'APPROVAL_REQUIRED'
+    selectedBotId.value = ''
     ElMessage.success('API Key 已签发，请立即复制并妥善保存')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '签发 API Key 失败')
@@ -331,6 +357,14 @@ const changeApprovalMailbox = () => {
               <span>Key 名称</span>
               <input v-model.trim="keyName" maxlength="64" placeholder="例如 review-agent" :disabled="issuing" />
             </label>
+            <label>
+              <span>绑定内置 Bot（可选）</span>
+              <select v-model="selectedBotId" :disabled="issuing" aria-label="绑定内置 Bot">
+                <option value="">外部使用（默认）</option>
+                <option v-for="bot in bots" :key="bot.id" :value="bot.id">{{ bot.name }}</option>
+              </select>
+            </label>
+            <p class="hint">绑定只用于邮件头归因显示，不改变读取或发信权限；未绑定时按外部使用显示。</p>
             <label class="checkbox-label">
               <input v-model="readEnabled" type="checkbox" :disabled="issuing" />
               <span>允许读取邮箱</span>
@@ -373,7 +407,8 @@ const changeApprovalMailbox = () => {
               <div class="key-main">
                 <strong>{{ key.name }}</strong>
                 <code>{{ key.keyPrefix }}…</code>
-                <span v-if="embedded" class="tag">{{ selectedAccount?.email }} · 外部</span>
+                <span v-if="embedded" class="tag">{{ selectedAccount?.email }}</span>
+                <span class="tag">{{ key.bot?.name || '外部' }}</span>
                 <span class="tag">{{ key.readEnabled ? '可读取' : '禁止读取' }}</span>
                 <span class="tag" :class="`policy-${key.sendPolicy.toLowerCase()}`">{{ sendPolicyLabels[key.sendPolicy] }}</span>
                 <small>签发于 {{ formatTime(key.createdAt) }} · 最近使用 {{ formatTime(key.lastUsedAt) }}</small>
@@ -401,7 +436,8 @@ const changeApprovalMailbox = () => {
                   <strong>{{ key.name }}</strong>
                   <code>{{ key.keyPrefix }}…</code>
                   <template v-if="embedded">
-                    <span class="tag">{{ selectedAccount?.email }} · 外部</span>
+                    <span class="tag">{{ selectedAccount?.email }}</span>
+                    <span class="tag">{{ key.bot?.name || '外部' }}</span>
                     <span class="tag">{{ key.readEnabled ? '可读取' : '禁止读取' }}</span>
                     <span class="tag">{{ sendPolicyLabels[key.sendPolicy] }}</span>
                     <small>最近使用 {{ formatTime(key.lastUsedAt) }}</small>
@@ -546,7 +582,7 @@ const changeApprovalMailbox = () => {
 .issue-card h3 { margin: 0 0 4px; font-size: 14px; color: var(--text-primary); }
 .key-form { display: grid; gap: 10px; }
 .key-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
-.key-form input[type="text"], .key-form input:not([type]) {
+.key-form input[type="text"], .key-form input:not([type]), .key-form select {
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   min-height: 34px;

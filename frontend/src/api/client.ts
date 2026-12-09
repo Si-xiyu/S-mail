@@ -277,7 +277,8 @@ const mapAgentKey = (dto: AgentKeyDto): MailApiKey => ({
   createdAt: dto.createdAt,
   lastUsedAt: dto.lastUsedAt,
   revokedAt: dto.revokedAt,
-  revokedReason: dto.revokedReason
+  revokedReason: dto.revokedReason,
+  bot: dto.bot ?? null
 })
 
 const mailboxKeysPath = (accountId: number) => `/mailboxes/ACCOUNT/${accountId}/agent-keys`
@@ -295,7 +296,8 @@ export async function issueMailboxApiKey(
   const { data } = await http.post<ApiResponse<IssuedAgentKeyDto>>(mailboxKeysPath(accountId), {
     name: payload.name,
     readAllowed: payload.readEnabled,
-    sendPolicy: payload.sendPolicy
+    sendPolicy: payload.sendPolicy,
+    botId: payload.botId || undefined
   })
   if (data.code !== 0) throw new ApiError(data.message || '签发 API Key 失败')
   return {

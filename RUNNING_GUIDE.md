@@ -62,6 +62,12 @@ mysql -u root -p smartmail < backend/src/main/resources/db/mysql/11_notification
 
 持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
+可选的 Key → 内置 Bot 绑定表 `agent_key_bot_binding` 已包含在全新安装的 `01_schema.sql` 中。旧库在完成 Key 相关迁移后执行 `12_agent_key_bot_binding.sql`；该脚本不含 `USE`，SQLite 客户端迁移和 H2 开发档可原样执行，请在 MySQL 命令中显式指定库名：
+
+```bash
+mysql -u root -p smartmail < backend/src/main/resources/db/mysql/12_agent_key_bot_binding.sql
+```
+
 ```bash
 cd backend
 java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=mysql --server.address=127.0.0.1

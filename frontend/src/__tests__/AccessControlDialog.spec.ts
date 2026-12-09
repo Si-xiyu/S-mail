@@ -19,7 +19,8 @@ vi.mock('../api/client', () => ({
   downloadApprovalAttachment: vi.fn(),
   listNativeMailboxes: vi.fn(),
   createNativeMailbox: vi.fn(),
-  deleteNativeMailbox: vi.fn()
+  deleteNativeMailbox: vi.fn(),
+  listBots: vi.fn()
 }))
 
 const key = (overrides: Partial<MailApiKey> = {}): MailApiKey => ({
@@ -93,6 +94,9 @@ describe('AccessControlDialog', () => {
       syncError: null
     }]
     vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([key()])
+    vi.mocked(apiClient.listBots).mockResolvedValue([
+      { id: 'builtin-assistant', name: 'SMail 助手', description: '内置邮件助手' }
+    ])
     vi.mocked(apiClient.listSendApprovals).mockResolvedValue(approvalPage())
     vi.mocked(apiClient.getSendApproval).mockResolvedValue(approvalDetail())
   })
@@ -128,6 +132,100 @@ describe('AccessControlDialog', () => {
     })
     expect(wrapper.text()).toContain('smail_cd34_full_secret')
     expect(wrapper.text()).toContain('关闭后无法再次查看')
+  })
+
+  it('shows the declared Bot or external use on each key row', async () => {
+    vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([
+      key({ id: 11, name: 'bound-agent', bot: { botId: 'builtin-assistant', name: 'SMail 助手' } }),
+      key({ id: 12, name: 'external-agent', bot: null })
+    ])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const boundRow = wrapper.findAll('.key-row').find(row => row.text().includes('bound-agent'))!
+    const externalRow = wrapper.findAll('.key-row').find(row => row.text().includes('external-agent'))!
+    expect(boundRow.text()).toContain('SMail 助手')
+    expect(externalRow.text()).toContain('外部')
+    expect(apiClient.listBots).toHaveBeenCalled()
+  })
+
+  it('issues a key with an explicit optional Bot binding', async () => {
+    vi.mocked(apiClient.issueMailboxApiKey).mockResolvedValue({
+      key: key({
+        id: 15,
+        name: 'bot-agent',
+        bot: { botId: 'builtin-assistant', name: 'SMail 助手' }
+      }),
+      plaintextKey: 'smk_bot_secret'
+    })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('input[placeholder="例如 review-agent"]').setValue('bot-agent')
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    await buttonByText(wrapper, '签发 Key').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.issueMailboxApiKey).toHaveBeenCalledWith(1, {
+      name: 'bot-agent',
+      readEnabled: true,
+      sendPolicy: 'APPROVAL_REQUIRED',
+      botId: 'builtin-assistant'
+    })
+    expect(wrapper.text()).toContain('smk_bot_secret')
+  })
+
+  it('drops a stale Bot selection when switching mailboxes', async () => {
+    const store = useMailStore()
+    store.mailAccounts.push({
+      id: 2,
+      provider: 'GMAIL',
+      email: 'owner@gmail.com',
+      connected: true,
+      lastSyncedAt: null,
+      syncError: null
+    })
+    vi.mocked(apiClient.issueMailboxApiKey).mockResolvedValue({
+      key: key({ id: 16, accountId: 2, name: 'mailbox-two' }),
+      plaintextKey: 'smk_mailbox_two'
+    })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    await wrapper.find('select[aria-label="选择要管理 Key 的邮箱"]').setValue('2')
+    await wrapper.find('input[placeholder="例如 review-agent"]').setValue('mailbox-two')
+    await buttonByText(wrapper, '签发 Key').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.issueMailboxApiKey).toHaveBeenCalledWith(2, {
+      name: 'mailbox-two',
+      readEnabled: true,
+      sendPolicy: 'APPROVAL_REQUIRED'
+    })
+  })
+
+  it('clears an unavailable Bot selection when the dialog is reopened', async () => {
+    vi.mocked(apiClient.listBots)
+      .mockResolvedValueOnce([{ id: 'builtin-assistant', name: 'SMail 助手', description: '内置邮件助手' }])
+      .mockResolvedValueOnce([])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    expect((wrapper.find('select[aria-label="绑定内置 Bot"]').element as HTMLSelectElement).value)
+      .toBe('builtin-assistant')
+
+    await wrapper.setProps({ modelValue: false })
+    await flushPromises()
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+
+    expect((wrapper.find('select[aria-label="绑定内置 Bot"]').element as HTMLSelectElement).value).toBe('')
   })
 
   it('revokes one key without touching the others', async () => {

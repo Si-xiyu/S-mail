@@ -108,7 +108,9 @@ class MailItemKeyAttributionApiTest {
         assertThat(readEntry.has("reason")).isFalse();
         assertThat(readEntry.has("decision")).isFalse();
         assertThat(readEntry.has("keyName")).isFalse();
-        assertThat(readEntry.has("bot")).isFalse();
+        // 历史 Key 没有 Bot 绑定时不猜测归属。
+        assertThat(readEntry.path("bot").isNull()).isTrue();
+        assertThat(readEntry.has("bot")).isTrue();
         assertThat(readEntry.has("botId")).isFalse();
 
         // 确切 item：itemA 不包含 itemA2 或 decoy resource 的审计。
@@ -168,7 +170,9 @@ class MailItemKeyAttributionApiTest {
         assertThat(sentEntry.has("reason")).isFalse();
         assertThat(sentEntry.has("decision")).isFalse();
         assertThat(sentEntry.has("keyName")).isFalse();
-        assertThat(sentEntry.has("bot")).isFalse();
+        assertThat(sentEntry.path("bot").isNull()).isTrue();
+        assertThat(sentEntry.has("bot")).isTrue();
+        assertThat(sentEntry.has("botId")).isFalse();
         assertThat(sentAttribution.toString()).doesNotContain(readonlyRaw);
 
         http.perform(get("/api/v1/mailbox/items/" + itemSent + "/key-attribution")

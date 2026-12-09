@@ -40,14 +40,18 @@ const formatTime = (value: string | null | undefined) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
+const entryLabel = (entry: MailKeyAttributionEntry) =>
+  entry.bot ? `外部 Key · 绑定 ${entry.bot.name}` : '外部 Key'
+
 const entryTitle = (entry: MailKeyAttributionEntry) => {
   const time = formatTime(entry.occurredAt)
-  return time ? `${operationLabel(entry)} · ${time}` : operationLabel(entry)
+  const base = `${entryLabel(entry)} · ${operationLabel(entry)}`
+  return time ? `${base} · ${time}` : base
 }
 
 const entryText = (entry: MailKeyAttributionEntry) => {
-  const key = entry.maskedKey || '外部 Key'
-  return `${key} ${operationLabel(entry)}`
+  const key = entry.maskedKey || 'Key'
+  return `${entryLabel(entry)} · ${key} ${operationLabel(entry)}`
 }
 
 const loadAttribution = async () => {
@@ -103,7 +107,6 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
         <template v-else-if="attributionError">{{ attributionError }}</template>
         <template v-else-if="!visibleEntries.length">无归因记录</template>
         <template v-else>
-          <span class="key-usage-lead">外部 Key</span>
           <span
             v-for="(entry, index) in visibleEntries"
             :key="`${entry.operation}-${index}`"
@@ -185,11 +188,6 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
   min-height: 18px;
   color: var(--text-tertiary);
   font-size: 10px;
-}
-
-.key-usage-lead {
-  flex-shrink: 0;
-  color: var(--text-tertiary);
 }
 
 .key-usage-chip {
