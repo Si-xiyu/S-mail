@@ -83,6 +83,35 @@ export interface MailAccount {
   nativeMailboxId?: number | string | null
 }
 
+// ============ Account-level Mailbox Tree ============
+export type MailboxTreeProvider = 'IMAP' | 'GMAIL' | 'NATIVE'
+export type MailboxTreeFolderKind = 'standard' | 'other'
+
+/** GET /api/v1/mailbox/tree 的文件夹节点。 */
+export interface MailboxTreeFolder {
+  key: string
+  label: string
+  kind: MailboxTreeFolderKind
+  count: number
+  unreadCount: number
+}
+
+/** GET /api/v1/mailbox/tree 的账号节点。 */
+export interface MailboxTreeAccount {
+  accountId: number
+  email: string
+  provider: MailboxTreeProvider
+  displayName: string
+  connected: boolean
+  status: string
+  unreadCount: number
+  folders: MailboxTreeFolder[]
+}
+
+export interface MailboxTreeResponse {
+  accounts: MailboxTreeAccount[]
+}
+
 export interface ConnectMailAccountPayload {
   provider: Exclude<MailAccountProvider, 'GMAIL' | 'NATIVE'>
   email: string

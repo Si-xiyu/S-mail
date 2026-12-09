@@ -6,6 +6,7 @@ import {
   ChevronRight,
   FilePenLine,
   FileText,
+  Folder,
   Inbox,
   KeyRound,
   Plus,
@@ -17,11 +18,12 @@ import {
   UserRound
 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
+import type { Component } from 'vue'
 import { useMailStore } from '../stores/mailStore'
-import type { MailAccount } from '../types/mail'
+import type { MailboxTreeAccount, MailboxTreeFolder } from '../types/mail'
 
 const props = defineProps<{
-  accounts: MailAccount[]
+  tree: MailboxTreeAccount[]
   selectedAccountId?: number | null
   selectedFolder: string
   loading?: boolean
@@ -29,6 +31,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  selectAccount: [accountId: number]
   selectFolder: [accountId: number, folder: string]
   composeClick: []
   draftClick: []
@@ -42,14 +45,22 @@ const emit = defineEmits<{
 
 const mailStore = useMailStore()
 
-const standardFolders = [
-  { id: 'INBOX', label: '收件箱', icon: Inbox },
-  { id: 'DRAFTS', label: '草稿', icon: FileText },
-  { id: 'SENT', label: '已发送', icon: Send },
-  { id: 'TRASH', label: '已删除', icon: Trash2 },
-  { id: 'JUNK', label: '垃圾邮件', icon: Ban },
-  { id: 'ARCHIVE', label: '存档', icon: Archive }
-]
+/** 标准文件夹只映射图标；名称一律使用接口返回的 label。 */
+const folderIcons: Record<string, Component> = {
+  INBOX: Inbox,
+  DRAFTS: FileText,
+  SENT: Send,
+  TRASH: Trash2,
+  JUNK: Ban,
+  ARCHIVE: Archive
+}
+
+const folderIcon = (folder: MailboxTreeFolder) => folderIcons[folder.key] ?? Folder
+
+const standardFoldersOf = (account: MailboxTreeAccount) =>
+  account.folders.filter(folder => folder.kind === 'standard')
+const otherFoldersOf = (account: MailboxTreeAccount) =>
+  account.folders.filter(folder => folder.kind === 'other')
 
 const storageKey = computed(() => `smartmail_mailbox_tree_${mailStore.user?.id || 'anonymous'}`)
 
@@ -74,6 +85,7 @@ const readHasSavedState = () => {
 
 const expandedAccounts = ref<Set<number>>(readExpanded())
 const hasSavedTreeState = ref(readHasSavedState())
+const collapsedOtherAccounts = ref<Set<number>>(new Set())
 
 const persistExpanded = () => {
   try {
@@ -95,11 +107,11 @@ watch(
 )
 
 watch(
-  () => props.accounts.length,
+  () => props.tree.length,
   () => {
-    if (!props.accounts.length || hasSavedTreeState.value) return
-    const first = props.accounts.find(account => account.connected) ?? props.accounts[0]
-    expandedAccounts.value = new Set([first.id])
+    if (!props.tree.length || hasSavedTreeState.value) return
+    const first = props.tree.find(account => account.connected) ?? props.tree[0]
+    expandedAccounts.value = new Set([first.accountId])
     persistExpanded()
   },
   { immediate: true }
@@ -113,21 +125,36 @@ const toggleAccount = (accountId: number) => {
   persistExpanded()
 }
 
-const providerMark = (provider: MailAccount['provider']) => {
-  const marks: Record<string, string> = {
-    GMAIL: 'G',
-    QQ: 'Q',
-    PROJECT: 'P',
-    CUSTOM: 'I',
-    NATIVE: 'N'
+const selectAccount = (accountId: number) => {
+  if (!expandedAccounts.value.has(accountId)) {
+    expandedAccounts.value = new Set(expandedAccounts.value).add(accountId)
+    persistExpanded()
   }
-  return marks[provider] || 'M'
+  emit('selectAccount', accountId)
 }
 
-const accountStatus = (account: MailAccount) => {
-  if (account.syncError) return '同步失败'
-  if (!account.connected) return '未连接'
-  return '已连接'
+const isOtherExpanded = (accountId: number) => !collapsedOtherAccounts.value.has(accountId)
+
+const toggleOther = (accountId: number) => {
+  const next = new Set(collapsedOtherAccounts.value)
+  if (next.has(accountId)) next.delete(accountId)
+  else next.add(accountId)
+  collapsedOtherAccounts.value = next
+}
+
+const providerMark = (provider: MailboxTreeAccount['provider']) => {
+  const marks: Record<string, string> = { GMAIL: 'G', NATIVE: 'N', IMAP: 'I' }
+  return marks[provider] || 'I'
+}
+
+const accountStatus = (account: MailboxTreeAccount) => {
+  if (!account.connected) return account.status === 'DELETING' ? '正在删除' : '未连接'
+  return account.status && account.status !== 'ACTIVE' ? account.status : '已连接'
+}
+
+const statusClass = (account: MailboxTreeAccount) => {
+  if (!account.connected) return 'danger'
+  return account.status && account.status !== 'ACTIVE' ? 'warn' : ''
 }
 
 const selectFolder = (accountId: number, folderId: string) => {
@@ -156,54 +183,110 @@ const selectFolder = (accountId: number, folderId: string) => {
         <p>{{ props.error }}</p>
         <button type="button" @click="emit('retryAccountsClick')">重试</button>
       </div>
-      <div v-else-if="!props.accounts.length" class="tree-state tree-empty">
+      <div v-else-if="!props.tree.length" class="tree-state tree-empty">
         <Inbox :size="20" :stroke-width="1.25" aria-hidden="true" />
         <p>还没有连接邮箱。</p>
         <button type="button" @click="emit('accountsClick')">连接邮箱</button>
       </div>
 
-      <section v-for="account in props.accounts" v-show="!props.loading && !props.error" :key="account.id" class="account-group">
-        <div class="account-row" :class="{ selected: props.selectedAccountId === account.id }">
+      <section
+        v-for="account in props.tree"
+        v-show="!props.loading && !props.error"
+        :key="account.accountId"
+        class="account-group"
+      >
+        <div class="account-row" :class="{ selected: props.selectedAccountId === account.accountId }">
           <button
             type="button"
             class="account-toggle"
-            :aria-expanded="expandedAccounts.has(account.id)"
-            :aria-label="`${expandedAccounts.has(account.id) ? '收起' : '展开'} ${account.email}`"
-            @click="toggleAccount(account.id)"
+            :aria-expanded="expandedAccounts.has(account.accountId)"
+            :aria-label="`${expandedAccounts.has(account.accountId) ? '收起' : '展开'} ${account.email}`"
+            @click="toggleAccount(account.accountId)"
           >
             <ChevronRight
               class="chevron"
-              :class="{ open: expandedAccounts.has(account.id) }"
+              :class="{ open: expandedAccounts.has(account.accountId) }"
               :size="14"
               :stroke-width="1.5"
               aria-hidden="true"
             />
-            <span class="provider-mark" :title="account.provider">{{ providerMark(account.provider) }}</span>
+          </button>
+          <button
+            type="button"
+            class="account-select"
+            :aria-label="`选择邮箱 ${account.email}`"
+            :title="account.displayName || account.email"
+            @click="selectAccount(account.accountId)"
+          >
+            <span class="provider-mark" :title="account.displayName || account.provider">{{ providerMark(account.provider) }}</span>
             <span class="account-address">{{ account.email }}</span>
+            <span v-if="account.unreadCount > 0" class="unread-count account-unread" :title="`未读 ${account.unreadCount}`">
+              {{ account.unreadCount }}
+            </span>
             <span
               class="status-dot"
-              :class="{ danger: Boolean(account.syncError), muted: !account.connected }"
+              :class="statusClass(account)"
               :title="accountStatus(account)"
               :aria-label="accountStatus(account)"
             />
           </button>
         </div>
 
-        <div v-if="expandedAccounts.has(account.id)" class="folder-list">
+        <div v-if="expandedAccounts.has(account.accountId)" class="folder-list">
           <button
-            v-for="folder in standardFolders"
-            :key="folder.id"
+            v-for="folder in standardFoldersOf(account)"
+            :key="folder.key"
             type="button"
             class="folder-row"
             :class="{
-              active: props.selectedAccountId === account.id && props.selectedFolder === folder.id
+              active: props.selectedAccountId === account.accountId && props.selectedFolder === folder.key
             }"
-            :aria-current="props.selectedAccountId === account.id && props.selectedFolder === folder.id ? 'page' : undefined"
-            @click="selectFolder(account.id, folder.id)"
+            :aria-current="props.selectedAccountId === account.accountId && props.selectedFolder === folder.key ? 'page' : undefined"
+            @click="selectFolder(account.accountId, folder.key)"
           >
-            <component :is="folder.icon" :size="15" :stroke-width="1.5" />
-            <span>{{ folder.label }}</span>
+            <component :is="folderIcon(folder)" :size="15" :stroke-width="1.5" />
+            <span class="folder-label">{{ folder.label }}</span>
+            <span v-if="folder.unreadCount > 0" class="unread-count" :title="`未读 ${folder.unreadCount}`">
+              {{ folder.unreadCount }}
+            </span>
           </button>
+
+          <template v-if="otherFoldersOf(account).length">
+            <button
+              type="button"
+              class="other-toggle"
+              :aria-expanded="isOtherExpanded(account.accountId)"
+              @click="toggleOther(account.accountId)"
+            >
+              <ChevronRight
+                class="chevron"
+                :class="{ open: isOtherExpanded(account.accountId) }"
+                :size="13"
+                :stroke-width="1.5"
+                aria-hidden="true"
+              />
+              <span>其他文件夹</span>
+            </button>
+            <template v-if="isOtherExpanded(account.accountId)">
+              <button
+                v-for="folder in otherFoldersOf(account)"
+                :key="folder.key"
+                type="button"
+                class="folder-row other"
+                :class="{
+                  active: props.selectedAccountId === account.accountId && props.selectedFolder === folder.key
+                }"
+                :aria-current="props.selectedAccountId === account.accountId && props.selectedFolder === folder.key ? 'page' : undefined"
+                @click="selectFolder(account.accountId, folder.key)"
+              >
+                <Folder :size="15" :stroke-width="1.5" />
+                <span class="folder-label">{{ folder.label }}</span>
+                <span v-if="folder.unreadCount > 0" class="unread-count" :title="`未读 ${folder.unreadCount}`">
+                  {{ folder.unreadCount }}
+                </span>
+              </button>
+            </template>
+          </template>
         </div>
       </section>
     </div>
@@ -330,6 +413,9 @@ const selectFolder = (accountId: number, folderId: string) => {
 }
 
 .account-row {
+  display: flex;
+  align-items: center;
+  gap: 1px;
   border-radius: var(--radius-md);
 }
 
@@ -347,12 +433,26 @@ const selectFolder = (accountId: number, folderId: string) => {
 }
 
 .account-toggle {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.account-select {
   display: flex;
   align-items: center;
   gap: 7px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 34px;
-  padding: 5px 7px;
+  padding: 5px 7px 5px 0;
   border: 0;
   background: transparent;
   color: var(--text-primary);
@@ -395,6 +495,23 @@ const selectFolder = (accountId: number, folderId: string) => {
   color: var(--text-secondary);
 }
 
+.unread-count {
+  flex-shrink: 0;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-unread {
+  font-weight: 600;
+}
+
 .status-dot {
   width: 6px;
   height: 6px;
@@ -405,6 +522,10 @@ const selectFolder = (accountId: number, folderId: string) => {
 
 .status-dot.danger {
   background: var(--danger);
+}
+
+.status-dot.warn {
+  background: var(--warning);
 }
 
 .status-dot.muted {
@@ -447,6 +568,40 @@ const selectFolder = (accountId: number, folderId: string) => {
 
 .folder-row:focus-visible {
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.folder-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.other-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  margin-top: 2px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.other-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.folder-row.other {
+  padding-left: 20px;
 }
 
 .tree-footer {

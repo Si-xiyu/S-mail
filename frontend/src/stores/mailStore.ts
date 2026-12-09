@@ -8,6 +8,7 @@ import type {
   DailyBriefingResponse,
   MailAccount,
   MailboxItem,
+  MailboxTreeAccount,
   MailDetail,
   MailSendResponse,
   NotificationPollResponse,
@@ -21,6 +22,9 @@ import type {
 
 export const STANDARD_FOLDER_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'ARCHIVE', 'TRASH', 'JUNK']
 export const SMART_VIEW_IDS = ['VIEW_TODAY', 'VIEW_IMPORTANT', 'VIEW_UNREAD', 'VIEW_JUNK']
+
+/** 工作台视图接口支持的标准文件夹；其余（其他文件夹）走 mailbox/search 的 folder 参数。 */
+const WORKSPACE_VIEW_FOLDERS = new Set(['INBOX', 'SENT', 'DRAFTS', 'TRASH', 'JUNK', 'ARCHIVE'])
 
 const SMART_VIEW_MAP: Record<string, string> = {
   VIEW_TODAY: 'today',
@@ -46,6 +50,12 @@ export const useMailStore = defineStore('mail', () => {
   const mailAccounts = ref<MailAccount[]>([])
   const inboxAccountId = ref<number>()
   const connectedMailAccounts = computed(() => mailAccounts.value.filter(account => account.connected))
+
+  /** Core 左栏的账号级邮箱树，未读数以接口返回为准。 */
+  const mailboxTree = ref<MailboxTreeAccount[]>([])
+  const mailboxTreeLoading = ref(false)
+  const mailboxTreeError = ref<string | null>(null)
+  const mailboxTreeLoaded = ref(false)
 
 
   const labels = ref<Label[]>([
@@ -81,6 +91,7 @@ export const useMailStore = defineStore('mail', () => {
   const localDraftCount = ref(0)
   let listRequestSeq = 0
   let accountsRequestSeq = 0
+  let treeRequestSeq = 0
   let sessionVersion = 0
 
   // ============ 计算属性 ============
@@ -211,6 +222,7 @@ export const useMailStore = defineStore('mail', () => {
     sessionVersion += 1
     listRequestSeq += 1
     accountsRequestSeq += 1
+    treeRequestSeq += 1
     if (callServer && localStorage.getItem('smartmail_token')) {
       void apiClient.logoutServer()
     }
@@ -231,6 +243,10 @@ export const useMailStore = defineStore('mail', () => {
     currentLabel.value = 'INBOX'
     currentAccountId.value = undefined
     mailAccounts.value = []
+    mailboxTree.value = []
+    mailboxTreeLoading.value = false
+    mailboxTreeError.value = null
+    mailboxTreeLoaded.value = false
     inboxAccountId.value = undefined
     localDraftCount.value = 0
     searchQuery.value = ''
@@ -380,7 +396,7 @@ export const useMailStore = defineStore('mail', () => {
         result = aiEnabled.value
           ? await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, requestedPageSize, accountId)
           : await apiClient.searchMailbox({ accountId, starred: true, page: requestedPage, pageSize: requestedPageSize })
-      } else if (aiEnabled.value && !/^\d+$/.test(folder)) {
+      } else if (aiEnabled.value && WORKSPACE_VIEW_FOLDERS.has(folder)) {
         result = await apiClient.listWorkspaceMailItems(
           folder.toLowerCase(), undefined, undefined, requestedPage, requestedPageSize, accountId
         )
@@ -455,9 +471,11 @@ export const useMailStore = defineStore('mail', () => {
     error.value = null
     selectedItemIds.value = []
     try {
-      const folder = currentLabel.value !== 'STARRED' && STANDARD_FOLDER_IDS.includes(currentLabel.value)
-        ? currentLabel.value
-        : undefined
+      const folder = currentLabel.value === 'STARRED'
+        || SMART_VIEW_IDS.includes(currentLabel.value)
+        || /^\d+$/.test(currentLabel.value)
+        ? undefined
+        : currentLabel.value
       const categoryId = /^\d+$/.test(currentLabel.value) ? Number(currentLabel.value) : undefined
       const accountId = currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
       const result = await apiClient.searchMailbox({
@@ -493,6 +511,37 @@ export const useMailStore = defineStore('mail', () => {
       if (!accounts.some(account => account.id === inboxAccountId.value)) inboxAccountId.value = undefined
       if (!accounts.some(account => account.id === currentAccountId.value)) currentAccountId.value = undefined
     }
+  }
+
+  /**
+   * 读取 Core 左栏的账号级邮箱树。
+   * silent 用于列表刷新后的计数同步：失败时保留旧树，不打断当前界面。
+   */
+  const loadMailboxTree = async (silent: boolean = false): Promise<void> => {
+    const requestId = ++treeRequestSeq
+    if (!silent) {
+      mailboxTreeLoading.value = true
+      mailboxTreeError.value = null
+    }
+    try {
+      const response = await apiClient.getMailboxTree()
+      if (requestId !== treeRequestSeq) return
+      mailboxTree.value = response.accounts
+      mailboxTreeError.value = null
+      mailboxTreeLoaded.value = true
+    } catch (err) {
+      if (requestId !== treeRequestSeq) return
+      if (silent) return
+      mailboxTreeError.value = err instanceof Error ? err.message : '加载邮箱树失败'
+      mailboxTreeLoaded.value = true
+      throw err
+    } finally {
+      if (requestId === treeRequestSeq && !silent) mailboxTreeLoading.value = false
+    }
+  }
+
+  const refreshMailboxTree = async (): Promise<void> => {
+    await loadMailboxTree(true)
   }
 
   const selectInboxAccount = async (accountId: number | undefined): Promise<void> => {
@@ -546,6 +595,7 @@ export const useMailStore = defineStore('mail', () => {
       await refreshToPage(page.value)
     }
     void refreshWorkspaceViews()
+    if (mailboxTreeLoaded.value) void refreshMailboxTree()
   }
 
   // ============ 详情与线程 ============
@@ -736,6 +786,7 @@ export const useMailStore = defineStore('mail', () => {
       if (item) item.read = read
       void refreshUnreadCounts()
       void refreshWorkspaceViews()
+      if (mailboxTreeLoaded.value) void refreshMailboxTree()
     } catch (err) {
       error.value = err instanceof Error ? err.message : '更新邮件状态失败'
       throw err
@@ -1016,6 +1067,12 @@ export const useMailStore = defineStore('mail', () => {
     mailAccounts,
     connectedMailAccounts,
     inboxAccountId,
+    mailboxTree,
+    mailboxTreeLoading,
+    mailboxTreeError,
+    mailboxTreeLoaded,
+    loadMailboxTree,
+    refreshMailboxTree,
     reloadMailAccounts,
     selectInboxAccount,
     selectMailboxScope,

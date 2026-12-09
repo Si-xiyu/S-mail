@@ -40,8 +40,6 @@ const showHelp = ref(false)
 const syncing = ref(false)
 const lastSyncedAt = ref<Date | null>(null)
 const accountsReady = ref(false)
-const accountsLoading = ref(true)
-const accountsError = ref<string | null>(null)
 const savedPollInterval = Number(localStorage.getItem('smartmail_poll_interval'))
 const pollInterval = ref([15, 30, 60, 120].includes(savedPollInterval) ? savedPollInterval : 30)
 let pollTimer: number | undefined
@@ -59,19 +57,55 @@ const parseNumericParam = (value: unknown): number | null => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null
 }
 
-const normalizeFolder = (value: unknown): string => {
-  const raw = String(Array.isArray(value) ? value[0] ?? '' : value ?? '').toUpperCase()
-  return STANDARD_FOLDER_IDS.includes(raw) ? raw : 'INBOX'
+const rawFolderParam = computed(() => {
+  const value = route.params.folder
+  return String(Array.isArray(value) ? value[0] ?? '' : value ?? '')
+})
+
+/**
+ * 把 URL 中的文件夹解析为树上真实存在的 key。
+ * 标准文件夹统一大写；其他文件夹保留接口给出的原始 key（区分大小写），
+ * 不存在时回落到收件箱，避免刷新后停在不存在的范围。
+ */
+const canonicalFolder = (accountId: number | null, raw: unknown): string => {
+  const text = String(Array.isArray(raw) ? raw[0] ?? '' : raw ?? '')
+  if (!text.trim()) return 'INBOX'
+  const upper = text.toUpperCase()
+  if (STANDARD_FOLDER_IDS.includes(upper)) return upper
+  if (accountId === null) return 'INBOX'
+  const account = mailStore.mailboxTree.find(candidate => candidate.accountId === accountId)
+  const match = account?.folders.find(folder => folder.key === text)
+  return match ? match.key : 'INBOX'
 }
 
 const selectedAccountId = computed(() => parseNumericParam(route.params.accountId))
-const selectedFolder = computed(() => normalizeFolder(route.params.folder))
+const selectedFolder = computed(() => canonicalFolder(selectedAccountId.value, route.params.folder))
 const selectedItemId = computed(() => parseNumericParam(route.params.itemId))
 const mailListRef = ref<InstanceType<typeof MailList> | null>(null)
 const isUnresolvedFallback = computed(() => space.value === 'core' && Boolean(route.query.unresolvedItem))
+const treeAccounts = computed(() => mailStore.mailboxTree)
 
-const fallbackAccount = () =>
-  mailStore.mailAccounts.find(account => account.connected) ?? mailStore.mailAccounts[0]
+const isKnownAccount = (accountId: number) =>
+  mailStore.mailboxTree.some(account => account.accountId === accountId)
+  || mailStore.mailAccounts.some(account => account.id === accountId)
+
+const routeFolderFor = (accountId: number | null, folder: string | null | undefined): string => {
+  if (!folder) return selectedFolder.value || 'INBOX'
+  const upper = folder.toUpperCase()
+  if (STANDARD_FOLDER_IDS.includes(upper)) return upper
+  const account = accountId === null
+    ? undefined
+    : mailStore.mailboxTree.find(candidate => candidate.accountId === accountId)
+  if (account?.folders.some(candidate => candidate.key === folder)) return folder
+  return selectedFolder.value || 'INBOX'
+}
+
+const fallbackAccountId = (): number | undefined => {
+  const treeFallback = mailStore.mailboxTree.find(account => account.connected) ?? mailStore.mailboxTree[0]
+  if (treeFallback) return treeFallback.accountId
+  const account = mailStore.mailAccounts.find(candidate => candidate.connected) ?? mailStore.mailAccounts[0]
+  return account?.id
+}
 
 const coreLocation = (accountId: number, folder: string, itemId?: number | null) => ({
   name: 'mail-core' as const,
@@ -83,36 +117,39 @@ const coreLocation = (accountId: number, folder: string, itemId?: number | null)
 })
 
 const syncCoreRoute = async () => {
-  if (space.value !== 'core' || !accountsReady.value) return
+  if (space.value !== 'core' || !accountsReady.value || !mailStore.mailboxTreeLoaded) return
   if (route.query.unresolvedItem) return
 
-  if (!mailStore.mailAccounts.length) {
+  if (!treeAccounts.value.length) {
     if (route.params.accountId || route.params.folder || route.params.itemId) {
       await router.replace({ name: 'mail-core' })
     }
+    if (mailStore.mailboxItems.length) mailStore.clearMailboxView()
     return
   }
 
-  const account = mailStore.mailAccounts.find(candidate => candidate.id === selectedAccountId.value) ?? fallbackAccount()
+  const fallbackId = fallbackAccountId()
+  const account = treeAccounts.value.find(candidate => candidate.accountId === selectedAccountId.value)
+    ?? treeAccounts.value.find(candidate => candidate.accountId === fallbackId)
   if (!account) return
-  const folder = selectedFolder.value
+  const folder = canonicalFolder(account.accountId, route.params.folder)
   const itemId = selectedItemId.value
   const rawItemId = route.params.itemId
   const needsCanonicalRoute =
-    selectedAccountId.value !== account.id ||
-    String(route.params.folder ?? '').toUpperCase() !== folder ||
+    selectedAccountId.value !== account.accountId ||
+    rawFolderParam.value !== folder ||
     (rawItemId !== undefined && rawItemId !== '' && itemId === null)
 
   if (needsCanonicalRoute) {
-    await router.replace(coreLocation(account.id, folder, itemId))
+    await router.replace(coreLocation(account.accountId, folder, itemId))
     return
   }
 
-  const scopeKey = `${account.id}:${folder}`
+  const scopeKey = `${account.accountId}:${folder}`
   if (lastLoadedScope === scopeKey) return
   lastLoadedScope = scopeKey
   try {
-    await mailStore.selectMailboxScope(account.id, folder)
+    await mailStore.selectMailboxScope(account.accountId, folder)
   } catch (error) {
     lastLoadedScope = ''
     ElMessage.error(error instanceof Error ? error.message : '加载邮箱失败')
@@ -124,13 +161,23 @@ watch(
     () => route.fullPath,
     () => space.value,
     () => accountsReady.value,
-    () => mailStore.mailAccounts.length
+    () => mailStore.mailboxTreeLoaded,
+    () => mailStore.mailboxTree
   ],
   () => {
     void syncCoreRoute()
   },
   { immediate: true }
 )
+
+const selectAccount = (accountId: number) => {
+  lastLoadedScope = ''
+  if (selectedAccountId.value === accountId && selectedFolder.value === 'INBOX' && !route.query.unresolvedItem) {
+    void syncCoreRoute()
+    return
+  }
+  void router.push(coreLocation(accountId, 'INBOX'))
+}
 
 const selectFolder = (accountId: number, folder: string) => {
   lastLoadedScope = ''
@@ -148,25 +195,20 @@ const selectMail = async (itemId: number, accountId?: number) => {
     ?? item?.accountId
     ?? mailStore.mailDetailCache.get(itemId)?.accountId
     ?? mailStore.workspaceDetailCache.get(itemId)?.accountId
-  let resolvedFolder = item?.folder && STANDARD_FOLDER_IDS.includes(item.folder)
-    ? item.folder
-    : selectedFolder.value
+  let resolvedFolder = routeFolderFor(resolvedAccountId ?? null, item?.folder)
 
   if (resolvedAccountId === undefined) {
     const target = await mailStore.resolveMailAccount(itemId)
     if (target) {
       resolvedAccountId = target.accountId
-      resolvedFolder = STANDARD_FOLDER_IDS.includes(target.folder) ? target.folder : 'INBOX'
+      resolvedFolder = routeFolderFor(target.accountId, target.folder)
     }
   }
 
   if (space.value !== 'core') return
-  const account = resolvedAccountId !== undefined
-    ? mailStore.mailAccounts.find(candidate => candidate.id === resolvedAccountId)
-    : undefined
-  if (account) {
+  if (resolvedAccountId != null && isKnownAccount(resolvedAccountId)) {
     lastLoadedScope = ''
-    void router.push(coreLocation(account.id, resolvedFolder, itemId))
+    void router.push(coreLocation(resolvedAccountId, resolvedFolder, itemId))
     return
   }
 
@@ -178,13 +220,11 @@ const selectMail = async (itemId: number, accountId?: number) => {
 
 const retryList = async () => {
   if (space.value !== 'core' || isUnresolvedFallback.value) return
-  const account = selectedAccountId.value !== null
-    ? mailStore.mailAccounts.find(candidate => candidate.id === selectedAccountId.value)
-    : fallbackAccount()
-  if (!account) return
+  const accountId = selectedAccountId.value ?? fallbackAccountId()
+  if (accountId === null || accountId === undefined) return
   lastLoadedScope = ''
   try {
-    await mailStore.selectMailboxScope(account.id, selectedFolder.value, 1)
+    await mailStore.selectMailboxScope(accountId, selectedFolder.value, 1)
   } catch (error) {
     lastLoadedScope = ''
     ElMessage.error(error instanceof Error ? error.message : '加载邮箱失败')
@@ -196,7 +236,7 @@ const focusGlobalSearch = () => {
 }
 
 const closeDetail = () => {
-  const account = selectedAccountId.value ?? fallbackAccount()?.id
+  const account = selectedAccountId.value ?? fallbackAccountId()
   if (account === undefined) return
   void router.replace(coreLocation(account, selectedFolder.value))
 }
@@ -276,6 +316,9 @@ const reloadAccountsAfterNative = async () => {
     // Key entry reloads the account list again before opening.
   })
   mailStore.clearMailCaches()
+  await mailStore.loadMailboxTree().catch(() => {
+    // The tree panel keeps its previous data; the native action still stands.
+  })
   try {
     await mailStore.refreshCurrent()
   } catch {
@@ -292,17 +335,20 @@ const manageNativeMailboxKeys = async (accountId: number) => {
 }
 
 const loadAccounts = async () => {
-  accountsLoading.value = true
-  accountsError.value = null
   try {
     await mailStore.reloadMailAccounts()
-  } catch (error) {
-    if (!mailStore.mailAccounts.length) {
-      accountsError.value = error instanceof Error ? error.message : '加载邮箱账号失败'
-    }
+  } catch {
+    // 左栏以邮箱树为准；账号接口失败时仍允许已在树中的账号加载列表。
   } finally {
-    accountsLoading.value = false
     accountsReady.value = true
+  }
+}
+
+const loadTree = async () => {
+  try {
+    await mailStore.loadMailboxTree()
+  } catch {
+    // 错误状态由 store 暴露给左栏，保留结构并允许重试。
   }
 }
 
@@ -311,7 +357,7 @@ onMounted(async () => {
   window.addEventListener('smartmail:draft-changed', handleDraftChanged)
   mailStore.refreshDraftCount()
   handleGmailCallback()
-  await loadAccounts()
+  await Promise.all([loadAccounts(), loadTree()])
   void mailboxAdminStore.loadApprovals('PENDING').catch(() => {
     // Pending approval badge is optional; the dialog offers an explicit retry.
   })
@@ -343,11 +389,12 @@ watch(pollInterval, value => {
     <main class="workspace-main">
       <template v-if="space === 'core'">
         <MailboxTree
-          :accounts="mailStore.mailAccounts"
+          :tree="mailStore.mailboxTree"
           :selected-account-id="selectedAccountId"
           :selected-folder="selectedFolder"
-          :loading="accountsLoading"
-          :error="accountsError"
+          :loading="mailStore.mailboxTreeLoading"
+          :error="mailStore.mailboxTreeError"
+          @select-account="selectAccount"
           @select-folder="selectFolder"
           @compose-click="showCompose = true"
           @draft-click="showCompose = true"
@@ -356,7 +403,7 @@ watch(pollInterval, value => {
           @native-click="openNativeMailboxes"
           @access-click="openAccessControl()"
           @global-agent-click="showGlobalAgent = true"
-          @retry-accounts-click="loadAccounts"
+          @retry-accounts-click="loadTree"
         />
 
         <div class="mail-center">

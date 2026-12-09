@@ -287,7 +287,7 @@ const formatTime = (iso: string) => {
 
     <div v-if="!mailStore.isLoading && !mailStore.error && items.length === 0" class="empty-state">
       <Inbox :size="28" :stroke-width="1.25" aria-hidden="true" />
-      <p>当前视图暂无邮件</p>
+      <p>{{ mailStore.searchQuery ? '没有找到匹配的邮件' : '当前文件夹暂无邮件' }}</p>
       <button type="button" @click="refresh">刷新</button>
     </div>
 

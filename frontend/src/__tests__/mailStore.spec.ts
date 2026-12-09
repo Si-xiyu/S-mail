@@ -30,7 +30,8 @@ vi.mock('../api/client', () => ({
   listCategories: vi.fn(),
   pollNotifications: vi.fn(),
   getAgentHealth: vi.fn(),
-  listMailAccounts: vi.fn()
+  listMailAccounts: vi.fn(),
+  getMailboxTree: vi.fn()
 }))
 
 function sampleItem(itemId: number, mailId: number, starred = false): MailboxItem {
@@ -229,6 +230,55 @@ describe('useMailStore', () => {
       page: 1,
       pageSize: 20
     })
+  })
+
+  it('loads a non-standard folder by its raw key instead of a workspace view', async () => {
+    const store = useMailStore()
+    vi.mocked(apiClient.searchMailbox).mockResolvedValue({
+      records: [],
+      total: 0,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.selectMailboxScope(7, 'QQ邮件订阅')
+
+    expect(apiClient.searchMailbox).toHaveBeenCalledWith({
+      accountId: 7,
+      folder: 'QQ邮件订阅',
+      page: 1,
+      pageSize: 20
+    })
+    expect(apiClient.listWorkspaceMailItems).not.toHaveBeenCalled()
+  })
+
+  it('loads the account tree and keeps the API unread counts untouched', async () => {
+    const store = useMailStore()
+    vi.mocked(apiClient.getMailboxTree).mockResolvedValue({
+      accounts: [{
+        accountId: 7,
+        email: 'writer@qq.com',
+        provider: 'IMAP',
+        displayName: 'QQ 邮箱',
+        connected: true,
+        status: 'ACTIVE',
+        unreadCount: 3,
+        folders: [
+          { key: 'INBOX', label: '收件箱', kind: 'standard', count: 5, unreadCount: 2 },
+          { key: 'JUNK', label: '垃圾邮件', kind: 'standard', count: 2, unreadCount: 1 }
+        ]
+      }]
+    })
+
+    await store.loadMailboxTree()
+
+    expect(store.mailboxTree).toHaveLength(1)
+    expect(store.mailboxTree[0].unreadCount).toBe(3)
+    expect(store.mailboxTree[0].folders.map(folder => [folder.key, folder.unreadCount])).toEqual([
+      ['INBOX', 2],
+      ['JUNK', 1]
+    ])
+    expect(store.mailboxTreeLoaded).toBe(true)
   })
 
   it('keeps the explicit account scope when refreshing the current list', async () => {

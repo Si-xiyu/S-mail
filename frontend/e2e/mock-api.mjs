@@ -113,6 +113,21 @@ const initialMailItems = [
     receivedAt: '2026-12-06T09:00:00',
     accountId: 1,
     accountEmail: 'writer@qq.com'
+  },
+  {
+    itemId: 23,
+    mailId: 103,
+    senderEmail: 'digest@qq.com',
+    subject: '订阅周报',
+    preview: '这封邮件位于非标准文件夹。',
+    folder: 'QQ邮件订阅',
+    read: true,
+    starred: false,
+    priority: 'NORMAL',
+    hasAttachment: false,
+    receivedAt: '2026-12-05T09:00:00',
+    accountId: 1,
+    accountEmail: 'writer@qq.com'
   }
 ]
 
@@ -174,6 +189,68 @@ const server = http.createServer((req, res) => {
     const matchesAccount = (item) => {
       const accountId = url.searchParams.get('accountId')
       return !accountId || item.accountId === Number(accountId)
+    }
+
+    const standardTreeFolders = [
+      ['INBOX', '收件箱'],
+      ['DRAFTS', '草稿'],
+      ['SENT', '已发送'],
+      ['TRASH', '已删除'],
+      ['JUNK', '垃圾邮件'],
+      ['ARCHIVE', '存档']
+    ]
+    const providerKind = (provider) => provider === 'GMAIL' || provider === 'NATIVE' ? provider : 'IMAP'
+    const providerLabel = (account) => {
+      if (account.provider === 'GMAIL') return 'Gmail'
+      if (account.provider === 'QQ') return 'QQ 邮箱'
+      if (account.provider === 'PROJECT') return '项目邮箱'
+      if (account.provider === 'NATIVE') return account.displayName || '原生邮箱'
+      return 'IMAP / SMTP'
+    }
+    const mailboxTree = () => ({
+      accounts: accounts.map(account => {
+        const items = mailItems.filter(item => item.accountId === account.id)
+        const standard = standardTreeFolders.map(([key, label]) => {
+          const inFolder = items.filter(item => item.folder === key)
+          return {
+            key,
+            label,
+            kind: 'standard',
+            count: inFolder.length,
+            unreadCount: inFolder.filter(item => !item.read).length
+          }
+        })
+        const standardKeys = new Set(standardTreeFolders.map(([key]) => key))
+        const otherKeys = [...new Set(items.map(item => item.folder))]
+          .filter(folder => !standardKeys.has(folder))
+          .sort()
+        const other = otherKeys.map(key => {
+          const inFolder = items.filter(item => item.folder === key)
+          return {
+            key,
+            label: key,
+            kind: 'other',
+            count: inFolder.length,
+            unreadCount: inFolder.filter(item => !item.read).length
+          }
+        })
+        return {
+          accountId: account.id,
+          email: account.email,
+          provider: providerKind(account.provider),
+          displayName: providerLabel(account),
+          connected: account.connected,
+          status: account.connected ? 'ACTIVE' : 'DISCONNECTED',
+          unreadCount: standard
+            .filter(folder => folder.key === 'INBOX' || folder.key === 'JUNK')
+            .reduce((sum, folder) => sum + folder.unreadCount, 0),
+          folders: [...standard, ...other]
+        }
+      })
+    })
+
+    if (req.method === 'GET' && requestPath === '/api/v1/mailbox/tree') {
+      return send(200, ok(mailboxTree()))
     }
 
     if (req.method === 'GET' && requestPath === '/api/v1/mailbox') {
