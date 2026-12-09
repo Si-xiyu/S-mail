@@ -6,7 +6,11 @@
 | --- | --- |
 | [目标架构图](design/arch.svg) | 核对 Desktop、Core、Server 和外部服务的调用方向 |
 | [工作台信息架构](design/workspace-ia.md) | 查工作台的空间划分、各视图职责和跨空间共用概念 |
-| [工作台改版验收记录](report/workspace-redesign-acceptance.md) | 查已验证项、未完成项、环境注意与运行方式 |
+| [工作台改版验收清单](tasks/acceptance-checklist.md) | 查终验的 28 项可观察结果 |
+| [工作台改版验收记录](report/workspace-redesign-acceptance.md) | 查逐项证据、真实服务复跑命令和需 Owner 完成的联调 |
+| [Agent Mail 聚合分页](report/agent-mail-all-aggregation.md) | 查原生收件箱作用域、单次查询、排序和多页测试 |
+| [邮件头 Key 归因](report/final-mail-attribution.md) | 查逐封邮件的读取和发件证据、脱敏字段和边界 |
+| [工作台视觉证据](report/workspace-visual-evidence.md) | 查颜色令牌、源码扫描和 Edge 计算样式结果 |
 | [存储架构](design/storage-architecture.md) | 查服务端 MySQL 与客户端 SQLite 的数据归属、同步方向和凭证边界 |
 | [视觉语言](design/visual-language.md) | 查颜色、字体、形状、图标、组件和动效的取值 |
 | [实施与验收记录](design/unified-inbox.md) | 查现有实现、已有测试证据和待联调项 |

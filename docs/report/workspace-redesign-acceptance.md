@@ -30,7 +30,7 @@
 - Edge 使用本次启动的 Core（H2 dev，8180）、Vite（5187）、Python Agent（8000，规则模式）和原生邮箱 Server（8090，内存 H2）。Bots 创建会话后返回真实回复，会话标题更新，刷新后恢复原会话与消息，前进后退能在两个会话间切换，自动运行无创建入口及输入框。设置独立窗口内，创建原生邮箱、拒绝错误确认地址、永久删除、同地址重建均通过，无页面脚本异常。
 - 本次验收未执行实际 Gmail OAuth 和外部邮箱收发。浏览器回归仅使用本地服务，原生 Server 的公网 SMTP 监听未开启。
 
-## 2. 未完成
+## 2. 基线记录中的遗留项
 
 | 项 | 状态 | 位置 |
 | --- | --- | --- |
@@ -59,3 +59,79 @@ cd integration/frontend && npm run dev -- --port 5184
 ```
 
 打开 `http://127.0.0.1:5184/mail/core`，用演示账号登录。
+
+## 5. 终验复跑环境
+
+使用单独的 H2 测试环境。以下各进程分别在自己的模块目录启动，测试库与存储目录不要指向实际数据。
+
+| 进程 | 启动与配置 |
+| --- | --- |
+| Core | `mvn -B -f backend/pom.xml test package`。在 `backend` 中运行 `java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --server.address=127.0.0.1 --server.port=8180`。设置 `SMARTMAIL_AGENT_BASE_URL=http://127.0.0.1:8181`、`SMARTMAIL_NATIVE_SERVER_BASE_URL=http://127.0.0.1:8190` 和与原生 Server 一致的 Token、域名。设 `SMARTMAIL_LLM_ENABLED=false` 和 `SMARTMAIL_AGENT_KEY_STUB_ENABLED=false`，使用内置规则回复和真实数据库 Key 校验。 |
+| Agent | 在 `agent` 中运行 `python -m uvicorn app.main:app --host 127.0.0.1 --port 8181`，设置 `SMARTMAIL_BACKEND_BASE_URL=http://127.0.0.1:8180`。 |
+| Server | `mvn -B -f server/pom.xml test package`。在 `server` 中运行 `java -jar target/smartmail-server-0.1.0-SNAPSHOT.jar`。设置 `SMARTMAIL_SERVER_PORT=8190`、`SMARTMAIL_SERVER_DB_URL=jdbc:h2:mem:smail-final;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1`，使用独立存储目录。设 `SMARTMAIL_NATIVE_SMTP_BIND=127.0.0.1`、`SMARTMAIL_NATIVE_SMTP_PORT=8255`、`SMARTMAIL_NATIVE_DELIVERY_MODE=relay`、`SMARTMAIL_NATIVE_RELAY_HOST=127.0.0.1`、`SMARTMAIL_NATIVE_RELAY_PORT=8255`，本机验收将 `SMARTMAIL_NATIVE_RELAY_STARTTLS` 和 `SMARTMAIL_NATIVE_RELAY_STARTTLS_REQUIRED` 设为 `false`。 |
+| Vite 与 Edge | 从 `frontend` 执行 `npm ci`。把 `TMP`、`TEMP` 指到 `frontend/.tmp`，设置 `VITE_API_TARGET=http://127.0.0.1:8180`，运行 `npm run dev -- --port 5187 --strictPort`。等 Core 完成演示数据初始化后运行 `node e2e/workspace-acceptance.mjs`。截图见 `frontend/e2e/.artifacts/workspace-acceptance/`。 |
+
+环回 SMTP 只收发脚本创建的 `@smail.local` 地址。使用演示环境的默认原生 Server Token 时，Core 和 Server 都使用 `smartmail-server-dev-token`。该 Token 仅适用于隔离的本机演示环境。
+
+## 6. 需要 Owner 参与的外部邮箱验证
+
+1. 准备专用测试 Gmail、可开 IMAP/SMTP 的测试 QQ 邮箱、一个接收验证邮件的测试地址，以及要验证通用 IMAP/SMTP 时可用的独立测试邮箱与主机配置。全程使用测试邮件和附件。
+2. Gmail 在 Google Cloud 启用 Gmail API，设置同意屏幕与测试用户，创建 Web OAuth 客户端。登记实际前端 origin 下的回调。当前复跑端口可用 `http://localhost:5187/api/v1/mail-accounts/gmail/callback`，浏览器也从 `http://localhost:5187` 打开。
+3. 通过本机受限配置向 Core 注入 `SMARTMAIL_GMAIL_CLIENT_ID`、`SMARTMAIL_GMAIL_CLIENT_SECRET` 和 `SMARTMAIL_GMAIL_CALLBACK`。Owner 在工作台登录后打开「设置 → 邮箱账户 → 连接 Gmail」，先走一次取消授权，验证失败提示与重新连接入口。再由 Owner 在 Google 页面授权，验证回到工作台、账号显示已连接且地址栏清除了 `gmail` 状态参数。
+4. QQ 由 Owner 在邮箱账户设置开启 IMAP/SMTP，生成并在工作台录入专用授权码；通用邮箱在工作台填入受控测试主机、端口和加密方式，先测试连接，再连接并同步。授权码和密码只进入受限配置或应用的输入框。
+5. 从已连接的测试邮箱分别同步一封含附件的测试邮件，搜索主题、打开详情、下载附件并核对大小或哈希。从该身份回复或发新邮件给事先批准的测试收件地址，在实际收件端核对到达和内容。记录测试日期、提交号、脱敏账号、状态和结果，截图避开 OAuth 回调查询参数、完整授权码、登录令牌和未脱敏邮件内容。
+
+当前没有执行真实 Gmail 授权或外部邮箱互投。只有 Owner 完成授权并提供约定的测试收件范围后才能记录这些结果。
+
+## 7. 逐项终验记录
+
+编号与[验收清单](../tasks/acceptance-checklist.md)一致。环回 SMTP 结果记为本地协议验收。用例中的 Core、Agent 和 Server 为实际应用进程。
+
+| 项 | 当前证据 | 判定 |
+| --- | --- | --- |
+| 1 | Edge 登录后通过 rail 访问 Core、Agent Mail、Bots、通知、设置，账户按钮可见。 | 通过 |
+| 2 | Edge 打开各空间列表与详情，截图见本报告的 artifacts 目录。 | 通过 |
+| 3 | Core 邮件详情和 Bots 会话在刷新后恢复原路由与选中项。 | 通过 |
+| 4 | Edge 前进后退恢复 Core 和 Agent Mail 空间，以及两个 Bots 会话。 | 通过 |
+| 5 | Edge 显示按邮箱分组的未读树；`MailboxTreeApiTest` 核对断开状态、待删除原生邮箱过滤和账号隔离。 | 通过 |
+| 6 | Edge 核对演示账号的六个标准文件夹；`MailboxTreeApiTest` 核对非标准文件夹和列表总数。 | 通过 |
+| 7 | 环回 SMTP 投递后，Core 同步原生邮件；Edge 从收件箱打开详情，已读请求成功且刷新后仍为已读。 | 通过 |
+| 8 | Edge 核对 Core 界面无合并收件箱。 | 通过 |
+| 9 | `AgentInboxApiTest` 覆盖多地址、排序、分页、精确总数与用户隔离。Edge 经环回 SMTP 同步 21 封邮件，验证 All API 和浏览器两页无重叠。MySQL Core 的独立复验返回 1、1、0 条，三页总数均为 2。 | 通过 |
+| 10 | 已接入逐封外部 Key 的真实读取或发件记录，服务仅返回掩码、操作与时间。Bot 与 Key 或邮件的持久绑定尚缺，无法为已存在的邮件追溯 Bot。 | 部分通过 |
+| 11 | Edge 空库显示创建 Agent 邮箱的入口。 | 通过 |
+| 12 | Edge 显示内置助手、聊天会话和只读筛选；`BotsPage.spec.ts` 与 `BotSessionList.spec.ts` 覆盖列表和筛选。 | 通过 |
+| 13 | Edge 向实际 Python Agent 发消息并收到规则模式回复，刷新后原始消息与回复仍可读。 | 通过 |
+| 14 | Edge 核对自动运行空列表、无创建入口和无输入框。 | 通过 |
+| 15 | Edge 验证批准、驳回及环回 SMTP 送达，并在安全与访问页核对真实拒绝记录和刷新后的处理状态。MySQL Core 确认连接失败按账号和日期去重及用户隔离。 | 通过 |
+| 16 | Edge 确认旧 Key 审批对话框只显示状态和详情并跳转通知，窗口中没有批准、驳回或重试动作。 | 通过 |
+| 17 | Edge 验证 Key 到期分类显示明确的空占位，待审批角标按处理状态刷新。Key 尚无到期字段，自动运行失败暂无来源。 | 通过 |
+| 18 | Edge 打开独立设置窗口并逐一核对通用、外观、邮箱账户、Agent、Mail Key、通知。 | 通过 |
+| 19 | Edge 验证原生邮箱创建、删除与同地址重建，以及测试 Key 签发、撤销。Gmail、QQ 和通用 IMAP/SMTP 的真实连接需 Owner 操作。 | 外部授权待验 |
+| 20 | Edge 实际输入错误地址被拦截，输入完整正确地址才删除。 | 通过 |
+| 21 | Edge 验证亮色、暗色、跟随系统，以及暗色刷新后持久化。 | 通过 |
+| 22 | 源码检查通过，Edge 核对实际渲染控件的计算样式、图标与按钮外观。 | 通过 |
+| 23 | 已修正信息提示与状态的强调色，源码检查的渲染路径中无剩余项，Edge 验证 rail、Core 和 Bots。 | 通过 |
+| 24 | Edge 通过本地原生邮箱验证同步、搜索、附件下载和发信送达。真实 Gmail/QQ 收发仍需外部账号和指定收件地址。 | 外部授权待验 |
+| 25 | 各工作树已执行定向与全量测试，最终集成提交测试待复跑。 | 待复验 |
+| 26 | Lead 已在 Edge 运行实际应用进程并记录截图。最终集成轮次仍待复跑。 | 部分通过 |
+| 27 | 本记录保留命令、产物和遗留。各波次记录见文档索引。 | 通过 |
+| 28 | 本地合并提交串联各波次，日志、缓存、截图和构建产物在忽略目录。 | 通过 |
+
+### MySQL 迁移复验
+
+Lead 使用单独数据目录启动本机 MySQL 8.0.41（`127.0.0.1:8336`）。在旧 `01_schema.sql` 创建的测试库写入一条哨兵用户，连续执行两次通知迁移，再用更新后的 `01_schema.sql` 在另一个测试库新装。两库各有 22 张表，`notification_state` 均有四列主键，旧库保留一条哨兵用户。结果保存在本地 `backend/target/final-mysql/migration-summary.log`。
+
+Core 以 `--spring.profiles.active=mysql` 运行于 `127.0.0.1:8281`。新注册的测试用户创建两个临时原生邮箱，经 `127.0.0.1:8255` 真实 SMTP 收信，在 Core 发起同步，再调用 `GET /api/v1/mailbox/agent-inbox?page=n&pageSize=1`。结果显示每个请求的总数都是 2，按接收时间依次返回第二个邮箱的邮件、第一个邮箱的邮件和空页。
+
+在同一隔离环境中，创建临时原生邮箱后从 Server 删除该临时邮箱，用 Core 同步两次触发真实失败。MySQL Core 只生成一条该账号当日的连接失败通知，第二个登录用户查询为空。依次提交 `READ`、`HANDLED`，重新查询仍返回 `HANDLED`。结果保存在 `backend/target/final-mysql/notification-source.log`。
+
+### 合并后的 Edge 复跑
+
+运行 `node e2e/workspace-acceptance.mjs`，输出保存在 `frontend/.tmp/final-edge-pagination.log`。Core、设置、Bots、原生邮箱生命周期、已读与搜索、两地址 All 翻页、真实 Key 访问拒绝、审批及 SMTP 送达均通过。再次使用同一 H2 环境时，已有原生地址会跳过 Agent Mail 空库断言，空状态截图保留自较早的空库运行。
+
+通知分支合入后，使用新起的 H2、`SMAIL_ACCEPTANCE_CLEAN_DB=1` 和 `SMAIL_ACCEPTANCE_CONNECTION_FAILURE=1` 复跑。真实 `READ_FORBIDDEN` 拒绝触发安全通知，在 Edge 标记已读、已处理后刷新，状态仍保留。旧审批入口只读，Key 到期占位正确。单纯的 IMAP/SMTP 连接测试失败不会产生同步失败通知。完整输出保存在 `frontend/.tmp/final-edge-notifications.log`。
+
+`mvn -B -f server/pom.xml test` 输出 29 项通过，日志为 `server/target/final-server-tests.log`。在 `agent` 中执行 `python -m pytest -q` 输出 45 项和 10 个子用例通过，日志为 `frontend/.tmp/final-agent-tests.log`。
+
+集成至 `bba19bf` 时，`npm test` 通过 17 个文件、116 项测试，`npm run build` 成功。Core 的 `mvn -B -f backend/pom.xml test package` 通过 232 项测试并完成打包。日志分别保存在 `frontend/.tmp/final-frontend-tests.log`、`frontend/.tmp/final-frontend-build.log` 和 `backend/target/final-notification-core-tests.log`。
