@@ -66,8 +66,20 @@ public class SqliteSchemaInitializer implements InitializingBean {
                             migration.version(), migration.location(), current);
                     break;
                 }
-                ScriptUtils.executeSqlScript(connection, new EncodedResource(script, StandardCharsets.UTF_8));
-                setUserVersion(connection, migration.version());
+                // SQLite 的 DDL 可事务化：脚本与 user_version 一起提交，失败整版回滚，
+                // 不会留下半套表结构；IF NOT EXISTS 仍允许安全重跑。
+                boolean autoCommit = connection.getAutoCommit();
+                connection.setAutoCommit(false);
+                try {
+                    ScriptUtils.executeSqlScript(connection, new EncodedResource(script, StandardCharsets.UTF_8));
+                    setUserVersion(connection, migration.version());
+                    connection.commit();
+                } catch (Exception ex) {
+                    connection.rollback();
+                    throw ex;
+                } finally {
+                    connection.setAutoCommit(autoCommit);
+                }
                 current = migration.version();
                 log.info("SQLite schema migrated to version {} ({})", current, migration.location());
             }

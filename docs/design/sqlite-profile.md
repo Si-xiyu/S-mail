@@ -9,20 +9,23 @@
 ```bash
 cd backend
 mvn -DskipTests package
-java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=sqlite --server.address=127.0.0.1
+SMARTMAIL_TOKEN_SECRET='<至少 16 字符的随机密钥>' \
+  java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=sqlite
 ```
 
-默认独立端口 `8280`，默认数据库 `backend/storage/smartmail.db`。
+默认独立端口 `8280`，默认只绑定回环 `127.0.0.1`，默认数据库 `backend/storage/smartmail.db`。
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `SMARTMAIL_SQLITE_PORT` | `8280` | 本地 Core 端口，避开 8080 的 H2/MySQL 实例 |
+| `SMARTMAIL_SQLITE_BIND` | `127.0.0.1` | 默认只监听回环；需要局域网访问时必须显式配置 |
 | `SMARTMAIL_SQLITE_PATH` | `./storage/smartmail.db` | 数据库文件；父目录需事先存在 |
 | `SMARTMAIL_STORAGE_PATH` | `./storage/sqlite-attachments` | 本地附件目录 |
-| `SMARTMAIL_TOKEN_SECRET` | 开发默认值 | 登录令牌与既有模型凭据加密密钥，部署时应替换 |
+| `SMARTMAIL_TOKEN_SECRET` | 无默认值（必填） | 登录令牌与既有模型凭据加密密钥；启动时校验，禁止空值、已知默认值和少于 16 字符的密钥 |
 | `SMARTMAIL_INTERNAL_TOKEN` | 空 | 与 Agent / 内部 Key 接口共享；未配置时内部接口拒绝访问 |
 
-连接参数在 JDBC URL 上声明：`journal_mode=WAL`、`busy_timeout=5000`、
+SQLite 档不持久化令牌正文，也不保存上游凭证；签名密钥必须由运行时提供，避免固定默认密钥
+被复制到本地库或安装包。连接参数在 JDBC URL 上声明：`journal_mode=WAL`、`busy_timeout=5000`、
 `foreign_keys=on`、`synchronous=NORMAL`；Hikari 连接池固定为 1，对应「客户端只有一个
 写者」的约定。WAL 与外键 PRAGMA 在每条连接上生效，不能只写进建表脚本。
 
@@ -37,8 +40,9 @@ java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=s
     `LocalDateTime` 互转并按字符串比较；
   - `mail_provider_message.remote_key` 使用 `COLLATE BINARY`，对应 MySQL 的 `utf8mb4_bin`。
 - 版本管理：`SqliteSchemaInitializer` 读取 `PRAGMA user_version`，只执行大于当前版本的脚本，
-  成功后写回版本号。脚本自身使用 `IF NOT EXISTS`，失败可安全重跑；不自动删库，因为草稿与
-  Bot 会话是本地唯一数据。
+  成功后写回版本号。每个版本的建表脚本与 `user_version` 在同一个 SQLite 事务内提交，任一
+  语句失败整版回滚，不会留下半套表结构；脚本自身使用 `IF NOT EXISTS`，失败可安全重跑。
+  不自动删库，因为草稿与 Bot 会话是本地唯一数据。
 - 迁移登记：
   - v1：`db/sqlite/01_schema.sql`（核心业务表）。
   - v2：`db/mysql/11_notification_state.sql`（通知空间的状态表）。该脚本是跨方言 DDL，
@@ -61,12 +65,30 @@ Mapper XML：
 MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分支）；JdbcTemplate
 仓库通过 `StorageDialect.forUpdateClause()` 拼接。这些都属于存储适配，不是业务分支。
 
-## 4. 凭证边界与未落地契约
+## 4. 发信事务边界
+
+`ProviderMailService` 不再用一个外层写事务包住整次发信。现在的边界是：
+
+1. **账号校验**：`requireSendableAccount` 在短事务内读取账号并做状态检查，提交后立即释放
+   连接/行锁。
+2. **组装**：MIME 与待绑定附件在事务外校验和组装，不写本地库。
+3. **投递**：调用 Provider 提交。原生邮箱的 submission 意图由 `NativeSubmissionRepository`
+   在独立事务（`REQUIRES_NEW`）中先落库，保持响应丢失后用同一 Idempotency-Key 重试；
+   网络提交期间不持有任何数据库事务。
+4. **本地落地**：提交成功后，本地邮件、附件绑定、`SENT` 条目、收件人、Provider 映射与账号
+   revision 在一个短事务内写入；原生 `afterSend` 的 `bindMail` 加入该事务，不再 `REQUIRES_NEW`。
+
+这样单写者 SQLite 连接池（1 条连接）不会在等待第二条连接时死锁，MySQL/H2 仍走同一套代码。
+发信失败重试的幂等依据是 `native_submission` 意图，而不是外层事务。
+
+## 5. 凭证边界与未落地契约
 
 设计约定上游凭证只由服务端保管。当前实现的可验证安全子集：
 
 - `sqlite` 档下 `AccountRepository.bind` 拒绝写入任何非空上游密钥，抛出 `409`；
   `mail_account.credential` 保持 `NULL`。
+- 旧库残留的 `credential` 值在读取时被屏蔽：`accounts()` 返回 `secret = NULL`，
+  账号列表不显示为已连接，定时同步的 `due()` 不再选中这些历史行，避免旧凭证被读出或复用。
 - Gmail OAuth 回调与 IMAP/SMTP 连接仍走既有服务端代码，但本地 SQLite 不会落盘凭证；
   `AccountController` / `GmailProvider` 未改动。
 - 连通性检查、真实 Gmail/QQ 收发未在本地 SQLite 上执行，也不在本工作包声称已执行。
@@ -79,33 +101,47 @@ MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分�
 3. 因此，本地 SQLite 目前只支持站内登录、本地投递、原生邮箱缓存同步（服务端地址由
    `SMARTMAIL_NATIVE_*` 指向）以及无需上游凭据的本地邮件路径。
 
-## 5. 集成验证
+## 6. 集成验证
 
 自动化（`backend/`）：
 
-- `mvn -o test`：226 个测试全部通过，其中新增
-  `SqliteProfileIntegrationTest`（6 项）、`SqliteCredentialBoundaryTest`（1 项）与
-  `SqliteSchemaInitializerTest`（2 项）。
+- `mvn -o test`：233 个测试全部通过，其中新增
+  `SqliteProfileIntegrationTest`（6 项）、`SqliteCredentialBoundaryTest`（2 项）、
+  `SqliteSchemaInitializerTest`（3 项）、`SqliteSecurityGuardTest`（2 项）与
+  `SqliteNativeSendIntegrationTest`（3 项）。
 - `SqliteProfileIntegrationTest` 覆盖：真实 schema 初始化、WAL、外键、UTC 默认时间、
   注册/登录、站内本地投递、列表、详情、原生邮箱缓存同步（进程内 `NativeServerStub`，
   不访问真实上游）、JSON 文本、`AUTOINCREMENT` 生成 ID、窗口函数、读写一致性、
   精确文件夹大小写、`FOR UPDATE` 兼容查询。
-- `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支。
+- `SqliteNativeSendIntegrationTest` 覆盖：Hikari 连接池为 1、原生邮箱真实发信与投递状态、
+  响应丢失后的同 Idempotency-Key 重试、不重复创建 submission、失败时没有本地落地、
+  重试成功后只有一封本地邮件；SMail Server 由进程内替身提供。
+- `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支、
+  旧 credential 残留读取时被屏蔽。
 - `SqliteSchemaInitializerTest` 覆盖：通知迁移资源存在时执行到 v2 且可幂等重跑；资源缺失时
-  停在 v1 并保留核心表。
+  停在 v1；迁移语句失败时整版回滚。
+- `SqliteSecurityGuardTest` 覆盖：空值、过短或已知默认签名密钥被拒绝。
 
-真启动（端口 8280，独立数据库文件）已实际执行：健康检查 `UP`，独立分支上 schema 迁移到
-版本 1（通知迁移资源缺失时告警并停在 v1），注册/登录、向本地注册用户发信、收件箱列表与
-两种详情接口均返回预期结果，中文主题与正文往返正确；数据库侧确认 `journal_mode=wal`、
-`user_version=1`、`foreign_key_check` 为空、`mail_account.credential` 无非空值、生成 ID
-递增。发信只使用站内本地测试目标，未触碰真实 Gmail/QQ/SMTP。临时放入通知分支的真实
-`11_notification_state.sql` 复验时，迁移日志升到 v2 且测试通过（该文件未提交）。
+真启动（`mvn clean package` 后的 jar，端口 8280，独立数据库文件）已实际执行：
 
-## 6. 已知缺口
+- 不提供 `SMARTMAIL_TOKEN_SECRET` 时启动被 `SqliteSecurityGuard` 拒绝，日志明确报错；
+  提供运行时随机密钥后健康检查 `UP`。
+- 监听地址为 `127.0.0.1:8280`，未绑定到非回环地址。
+- 独立分支上 schema 迁移到版本 1（21 张业务表；通知迁移资源缺失时告警并停在 v1），
+  注册/登录、向本地注册用户发信、收件箱列表与详情接口均返回预期结果。
+- 数据库侧确认 `journal_mode=wal`、`user_version=1`、`foreign_key_check` 为空、
+  `mail_account.credential` 无非空值、生成 ID 递增。
+- 原生邮箱真实发信与响应丢失重试由 `SqliteNativeSendIntegrationTest` 在独立临时库、
+  单连接池下用进程内 Server 替身验证；发信只使用本地测试目标，未触碰真实 Gmail/QQ/SMTP。
+- 临时放入通知分支的真实 `11_notification_state.sql` 复验时迁移升到 v2 且测试通过
+  （该文件未提交；干净构建仍停在 v1）。
+
+## 7. 已知缺口
 
 1. **UTC 归一化未完成**：SQLite 列默认值是 UTC，但现有代码普遍用 `LocalDateTime.now()`
-   写本地时间，两种来源混用。本档只保证默认值路径为 UTC，并在新增的原生邮箱/发信意图
-   写入处显式使用本地时间以保持同一路径一致；全局统一 UTC 需要单独改造时间策略。
+   写本地时间，两种来源混用。本档只保证默认值路径为 UTC，并在原生邮箱/发信意图路径显式
+   使用本地时间以保持同一路径一致；全局统一 UTC 需要单独改造时间策略。
 2. **缓存容量/失效与整库加密**：仍按存储架构文档列为未确定项。
-3. **增量迁移**：当前只有 v1 脚本；后续版本按 `SqliteSchemaInitializer` 的版本列表追加。
-4. **服务端委托与钥匙串**：如第 4 节所述，尚无契约与实现。
+3. **增量迁移**：当前登记 v1（核心表）与 v2（通知状态表），后续版本按
+   `SqliteSchemaInitializer` 的版本列表追加；每版原子提交。
+4. **服务端委托与钥匙串**：如第 5 节所述，尚无契约与实现。

@@ -73,6 +73,7 @@ class SqliteProfileIntegrationTest {
         registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + DATABASE.toString().replace('\\', '/')
                 + "?journal_mode=WAL&busy_timeout=5000&foreign_keys=on&synchronous=NORMAL");
         registry.add("smartmail.storage.attachment-path", ATTACHMENTS::toString);
+        registry.add("smartmail.auth.token-secret", () -> "sqlite-profile-integration-secret");
         registry.add("smartmail.provider-sync-delay-ms", () -> "3600000");
         registry.add("smartmail.ai.enabled", () -> "false");
         registry.add("smartmail.demo-seed.enabled", () -> "false");

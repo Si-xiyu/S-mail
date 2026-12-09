@@ -33,11 +33,16 @@ class AccountRepository {
                         "FROM mail_account WHERE user_id = ? ORDER BY id",
                 (rs, row) -> {
                     var item = new java.util.LinkedHashMap<String, Object>();
+                    String provider = rs.getString("provider");
+                    boolean credentialConnected = rs.getBoolean("connected");
                     item.put("id", rs.getLong("id"));
-                    item.put("provider", rs.getString("provider"));
+                    item.put("provider", provider);
                     item.put("email", rs.getString("email"));
                     item.put("lastSyncedAt", rs.getObject("last_synced_at", java.time.LocalDateTime.class));
-                    item.put("connected", rs.getBoolean("connected"));
+                    // SQLite 客户端不保存上游凭据，历史 credential 行也不能再显示为已连接。
+                    item.put("connected", dialect.allowsUpstreamCredentialStorage()
+                            ? credentialConnected
+                            : "NATIVE".equalsIgnoreCase(provider));
                     item.put("syncError", rs.getString("sync_error"));
                     item.put("preset", rs.getString("preset"));
                     item.put("imapHost", rs.getString("imap_host"));
@@ -62,9 +67,13 @@ class AccountRepository {
 
     List<MailProvider.Account> due() {
         // 原生邮箱只在 ACTIVE 时参与定时同步；PENDING/DELETING 由用户操作或删除流程处理。
-        return accounts("WHERE credential IS NOT NULL OR (provider = 'NATIVE' AND EXISTS (" +
-                "SELECT 1 FROM native_mailbox n WHERE n.id = mail_account.id AND n.status = 'ACTIVE')) " +
-                "ORDER BY last_attempt_at ASC, id LIMIT 20");
+        // SQLite 客户端不保存上游凭据，历史 credential 行也不能再触发本地同步。
+        String nativeDue = "provider = 'NATIVE' AND EXISTS (" +
+                "SELECT 1 FROM native_mailbox n WHERE n.id = mail_account.id AND n.status = 'ACTIVE')";
+        String where = dialect.allowsUpstreamCredentialStorage()
+                ? "WHERE credential IS NOT NULL OR (" + nativeDue + ") "
+                : "WHERE " + nativeDue + " ";
+        return accounts(where + "ORDER BY last_attempt_at ASC, id LIMIT 20");
     }
 
     @Transactional
@@ -163,9 +172,15 @@ class AccountRepository {
 
     private List<MailProvider.Account> accounts(String where, Object... args) {
         return jdbc.query("SELECT " + COLUMNS + " FROM mail_account " + where,
-                (rs, row) -> new MailProvider.Account(rs.getLong("id"), rs.getLong("user_id"),
-                        rs.getString("provider"), rs.getString("email"), crypto.decrypt(rs.getString("credential")),
-                        rs.getString("sync_cursor"), rs.getLong("revision"), settings(rs)), args);
+                (rs, row) -> {
+                    // SQLite 客户端屏蔽历史凭证：不读出、不解密，也不允许被上游连接复用。
+                    String secret = dialect.allowsUpstreamCredentialStorage()
+                            ? crypto.decrypt(rs.getString("credential"))
+                            : null;
+                    return new MailProvider.Account(rs.getLong("id"), rs.getLong("user_id"),
+                            rs.getString("provider"), rs.getString("email"), secret,
+                            rs.getString("sync_cursor"), rs.getLong("revision"), settings(rs));
+                }, args);
     }
 
     private static ImapSmtpSettings settings(ResultSet rs) throws SQLException {

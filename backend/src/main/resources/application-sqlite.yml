@@ -7,6 +7,8 @@
 #   * 本档只保存本地与缓存数据；上游 Gmail OAuth / IMAP / SMTP 凭证不写入 SQLite；
 #   * 业务代码不按存储分支，方言差异集中在 SQLite 建表脚本与 StorageDialect/SQL 映射层。
 server:
+  # 客户端 Core 默认只监听回环地址；需要局域网访问时必须显式配置。
+  address: ${SMARTMAIL_SQLITE_BIND:127.0.0.1}
   port: ${SMARTMAIL_SQLITE_PORT:8280}
 
 spring:
@@ -36,7 +38,8 @@ mybatis-plus:
 
 smartmail:
   auth:
-    token-secret: ${SMARTMAIL_TOKEN_SECRET:smartmail-sqlite-secret-change-me}
+    # 禁止固定默认签名密钥：sqlite 档必须由运行时提供足够熵的随机密钥。
+    token-secret: ${SMARTMAIL_TOKEN_SECRET:}
     token-ttl-seconds: 86400
   internal-token: ${SMARTMAIL_INTERNAL_TOKEN:}
   demo-seed:

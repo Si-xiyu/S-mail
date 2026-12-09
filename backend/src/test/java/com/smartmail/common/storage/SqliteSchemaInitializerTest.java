@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 验证 SQLite 版本迁移在「通知迁移资源已存在」和「独立分支暂时缺失」两种状态下的行为。
@@ -65,6 +66,29 @@ class SqliteSchemaInitializerTest {
         assertThat(tableExists(jdbc, "notification_state")).isZero();
     }
 
+    @Test
+    void rollsBackWholeMigrationWhenAnyStatementFails() throws Exception {
+        DriverManagerDataSource dataSource = dataSource("rollback.db");
+        String broken = """
+                CREATE TABLE IF NOT EXISTS notification_state (
+                    user_id BIGINT NOT NULL,
+                    kind VARCHAR(24) NOT NULL,
+                    PRIMARY KEY (user_id, kind)
+                );
+                CREATE TABLE partial_probe (id INTEGER);
+                THIS IS NOT VALID SQL;
+                """;
+        assertThatThrownBy(() -> new SqliteSchemaInitializer(dataSource, loader(broken)).afterPropertiesSet())
+                .isInstanceOf(RuntimeException.class);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+
+        // v1 已提交保留；失败版本整版回滚，user_version 不前进。
+        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(1);
+        assertThat(tableExists(jdbc, "sys_user")).isEqualTo(1);
+        assertThat(tableExists(jdbc, "notification_state")).isZero();
+        assertThat(tableExists(jdbc, "partial_probe")).isZero();
+    }
+
     private DriverManagerDataSource dataSource(String file) {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.sqlite.JDBC");
@@ -80,13 +104,17 @@ class SqliteSchemaInitializerTest {
     }
 
     private static ResourceLoader loader(boolean notificationPresent) {
+        return loader(notificationPresent ? NOTIFICATION_DDL : null);
+    }
+
+    private static ResourceLoader loader(String notificationSql) {
         return new DefaultResourceLoader() {
             @Override
             public Resource getResource(String location) {
                 if (NOTIFICATION_RESOURCE.equals(location)) {
-                    return notificationPresent
-                            ? new ByteArrayResource(NOTIFICATION_DDL.getBytes(StandardCharsets.UTF_8))
-                            : new ClassPathResource("db/mysql/__missing_notification_for_test__.sql");
+                    return notificationSql == null
+                            ? new ClassPathResource("db/mysql/__missing_notification_for_test__.sql")
+                            : new ByteArrayResource(notificationSql.getBytes(StandardCharsets.UTF_8));
                 }
                 return super.getResource(location);
             }
