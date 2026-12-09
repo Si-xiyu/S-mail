@@ -43,6 +43,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `PATCH /mailbox/items/{itemId}/read`、`PATCH /mailbox/items/{itemId}/star` | 提交 `read` 或 `starred` 更新单封状态 |
 | `POST /mailbox/items/{itemId}/move`、`DELETE /mailbox/items/{itemId}` | 提交 `folder` 移动条目，或删除条目 |
 | `PATCH /mailbox/items/{itemId}/category`、`DELETE /mailbox/items/{itemId}/categories/{categoryId}` | 分配或移除分类 |
+| `GET /mailbox/items/{itemId}/key-attribution` | 只读查看一封邮件的真实外部 Key 使用归因；只返回当前用户同一邮箱内、精确指向该 item 的读取审计和精确匹配的发信记录 |
 | `POST /mailbox/items/batch/read`、`POST /mailbox/items/batch/star`、`POST /mailbox/items/batch/delete`、`POST /mailbox/items/batch/move` | 共用 `itemIds`，按操作补充 `read`、`starred`、`folder` |
 | `GET /categories`、`POST /categories`、`PATCH /categories/{categoryId}`、`DELETE /categories/{categoryId}` | 管理个人分类 |
 
@@ -158,6 +159,29 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 ```
 
 `sendPolicy` 取 `FORBIDDEN`（禁止发信）、`APPROVAL_REQUIRED`（逐封审批）或 `ALLOWED`（允许直接发信）。`key` 只在签发响应中出现一次，之后的列表只返回 `keyPrefix`；前端关闭提示、切换邮箱或退出后不再展示。撤销后 `status=REVOKED`，旧 Key 的请求必须被拒绝。
+
+### 邮件头 Key 归因
+
+`GET /mailbox/items/{itemId}/key-attribution` 返回当前用户可见的一封邮件的 Key 使用归因：
+
+```json
+{
+  "itemId": 42,
+  "accountId": 3,
+  "entries": [
+    {
+      "operation": "READ_DETAIL",
+      "decision": "ALLOW",
+      "maskedKey": "smk_ab12...",
+      "keyName": "review-agent",
+      "reason": null,
+      "occurredAt": "2026-12-09T10:00:00"
+    }
+  ]
+}
+```
+
+`operation=READ_DETAIL` 来自 `agent_access_audit` 中 decision 为 `ALLOW`/`DENY` 的详情读取记录，resource 必须精确等于 `mailbox:<type>:<accountId>/item:<itemId>`；`operation=SEND` 只在邮件位于 `SENT` 文件夹且 `agent_send_request` 的提交结果 `mailId` 完全相等时出现。数据按当前用户和邮箱归属过滤，其他账号的条目返回 `404`。`maskedKey` 已由服务端截断，不会返回完整 Key。当前没有持久的 Bot→Key 关系，因此接口不返回也不推断 Bot 身份；没有真实事件时 `entries` 为空。
 
 ## 发信审批
 

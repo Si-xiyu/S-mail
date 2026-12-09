@@ -416,6 +416,25 @@ export interface MailboxItem extends MailAccountSource {
   riskLevel?: string
 }
 
+/**
+ * 单封邮件的外部 Key 使用归因。归因只来自真实读取审计与已提交发信记录，
+ * 不携带 Bot 身份，也不包含完整 Key。
+ */
+export interface MailKeyAttributionEntry {
+  operation: 'READ_DETAIL' | 'SEND' | string
+  decision: 'ALLOW' | 'DENY' | string
+  maskedKey: string | null
+  keyName: string | null
+  reason: string | null
+  occurredAt: string
+}
+
+export interface MailItemKeyAttribution {
+  itemId: number
+  accountId: number | null
+  entries: MailKeyAttributionEntry[]
+}
+
 export interface MailDetail extends MailAccountSource {
   mailId: number
   itemId: number
