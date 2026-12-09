@@ -5,6 +5,8 @@
 | 文档 | 什么时候看 |
 | --- | --- |
 | [目标架构图](design/arch.svg) | 核对 Desktop、Core、Server 和外部服务的调用方向 |
+| [工作台信息架构](design/workspace-ia.md) | 查工作台的空间划分、各视图职责和跨空间共用概念 |
+| [视觉语言](design/visual-language.md) | 查颜色、字体、形状、图标、组件和动效的取值 |
 | [实施与验收记录](design/unified-inbox.md) | 查现有实现、已有测试证据和待联调项 |
 | [原生邮箱选型与验收](design/native-mail-server.md) | 查邮件基础设施候选、DNS/资源清单、外测缺口和复验步骤 |
 | [Core ↔ Server 对接契约](design/native-mail-core-contract.md) | 查内部认证、创建/删除/读取/发信接口、错误码和重试语义 |
