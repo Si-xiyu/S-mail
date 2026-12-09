@@ -1,3 +1,4 @@
+import type { listAccountMailbox } from '../../api/client'
 import type { MailboxItem, MailboxTreeAccount } from '../../types/mail'
 
 export interface AgentInboxPage {
@@ -10,19 +11,35 @@ const receivedTime = (value: string): number => {
   return Number.isNaN(timestamp) ? 0 : timestamp
 }
 
-/**
- * All 视图只拿每个地址收件箱的第 1 页，在客户端合并并按接收时间倒序。
- * 这是审阅视图，不冒充跨账号分页：每个地址的第一页构成上限。
- */
-export const mergeInboxPages = (pages: AgentInboxPage[]): MailboxItem[] =>
-  pages
-    .flatMap(({ account, items }) =>
-      items.map(item => ({
+export const mergeInboxPages = (pages: AgentInboxPage[]): MailboxItem[] => {
+  const byId = new Map<number, MailboxItem>()
+  for (const { account, items } of pages) {
+    for (const item of items) {
+      if (byId.has(item.itemId)) continue
+      byId.set(item.itemId, {
         ...item,
         accountId: item.accountId ?? account.accountId,
         accountEmail: item.accountEmail || account.email
-      }))
-    )
-    .sort((left, right) =>
-      receivedTime(right.receivedAt) - receivedTime(left.receivedAt) || right.itemId - left.itemId
-    )
+      })
+    }
+  }
+  return [...byId.values()].sort((left, right) =>
+    receivedTime(right.receivedAt) - receivedTime(left.receivedAt) || right.itemId - left.itemId
+  )
+}
+
+export const collectAccountInbox = async (
+  account: MailboxTreeAccount,
+  pageSize: number,
+  fetchPage: typeof listAccountMailbox,
+  isCurrent: () => boolean
+): Promise<AgentInboxPage> => {
+  const items: MailboxItem[] = []
+  // Exhaust the source before counting unique mailbox items across pages.
+  for (let page = 1; isCurrent(); page += 1) {
+    const result = await fetchPage(account.accountId, 'INBOX', page, pageSize)
+    items.push(...result.records)
+    if (page * result.pageSize >= result.total) break
+  }
+  return { account, items }
+}
