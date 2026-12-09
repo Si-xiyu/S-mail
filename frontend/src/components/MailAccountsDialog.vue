@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, resolveComponent, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
 import type { MailAccount, MailAccountProvider } from '../types/mail'
 import ImapSmtpConnectForm from './ImapSmtpConnectForm.vue'
 
-const props = defineProps<{ modelValue: boolean }>()
+const props = defineProps<{ modelValue: boolean
+  embedded?: boolean }>()
+const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   nativeClick: []
@@ -142,10 +144,9 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
-    title="邮箱账号"
-    width="min(680px, 94vw)"
+  <component
+    :is="embedded ? 'section' : dialog"
+    v-bind="embedded ? {} : { modelValue, title: '邮箱账号', width: 'min(680px, 94vw)' }"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <p v-if="loading" role="status">正在读取邮箱账号…</p>
@@ -218,7 +219,7 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
         @busy-change="formBusy = $event"
       />
     </section>
-  </el-dialog>
+  </component>
 </template>
 
 <style scoped>

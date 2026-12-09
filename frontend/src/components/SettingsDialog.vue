@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { CircleCheck, CircleX } from 'lucide-vue-next'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, resolveComponent, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
 import type { TestLlmResponse } from '../types/mail'
@@ -24,11 +24,14 @@ const LLM_PRESETS: LlmPreset[] = [
 
 const props = defineProps<{
   modelValue: boolean
+  embedded?: boolean
+  section?: 'ai' | 'account'
   pollInterval: number
   lastSyncedAt: Date | null
   syncing: boolean
 }>()
 
+const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'update:pollInterval': [value: number]
@@ -36,7 +39,7 @@ const emit = defineEmits<{
 }>()
 
 const mailStore = useMailStore()
-const activeTab = ref<'ai' | 'account' | 'sync'>('ai')
+const activeTab = ref<'ai' | 'account' | 'sync'>(props.section ?? 'ai')
 
 // 自定义大模型配置
 const llmProvider = ref('DEEPSEEK')
@@ -263,13 +266,12 @@ const submitPassword = async () => {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
-    title="系统设置"
-    width="580px"
+  <component
+    :is="embedded ? 'section' : dialog"
+    v-bind="embedded ? {} : { modelValue, title: '系统设置', width: '580px' }"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <div class="tabs">
+    <div v-if="!embedded" class="tabs">
       <button type="button" :class="{ active: activeTab === 'ai' }" @click="activeTab = 'ai'">AI 插件配置</button>
       <button type="button" :class="{ active: activeTab === 'account' }" @click="activeTab = 'account'">账户与安全</button>
       <button type="button" :class="{ active: activeTab === 'sync' }" @click="activeTab = 'sync'">邮件同步</button>
@@ -464,10 +466,10 @@ const submitPassword = async () => {
       </button>
     </section>
 
-    <template #footer>
+    <template v-if="!embedded" #footer>
       <button type="button" class="close-button" @click="emit('update:modelValue', false)">完成</button>
     </template>
-  </el-dialog>
+  </component>
 </template>
 
 <style scoped>

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, resolveComponent, watch } from 'vue'
 import { ApiError } from '../api/client'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import type { NativeMailbox } from '../types/mail'
 
-const props = defineProps<{ modelValue: boolean }>()
+const props = defineProps<{ modelValue: boolean
+  embedded?: boolean }>()
+const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   manageKeys: [accountId: number]
@@ -144,10 +146,9 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
-    title="SMail 原生邮箱"
-    width="min(760px, 96vw)"
+  <component
+    :is="embedded ? 'section' : dialog"
+    v-bind="embedded ? {} : { modelValue, title: 'SMail 原生邮箱', width: 'min(760px, 96vw)' }"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <p class="intro">
@@ -279,7 +280,7 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
       </ul>
       <button type="button" class="link-btn" @click="adminStore.clearDeleteResult()">关闭</button>
     </section>
-  </el-dialog>
+  </component>
 </template>
 
 <style scoped>
