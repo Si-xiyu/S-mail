@@ -1,11 +1,7 @@
 import type { SendApprovalStatus } from '../../types/mail'
 
-/**
- * 通知空间的分类与审批展示元数据。
- *
- * 目前只有发信审批有真实数据源；其余分类保持显式占位，
- * 在对应接口接入前不生成任何示例条目。
- */
+import type { NotificationEvent } from '../../api/notifications'
+
 export type NotificationCategoryId =
   | 'pending'
   | 'keys-expiring'
@@ -14,7 +10,7 @@ export type NotificationCategoryId =
   | 'security-access'
   | 'all'
 
-export type NotificationSource = 'approvals' | 'unavailable'
+export type NotificationSource = 'approvals' | 'events' | 'unavailable'
 
 export interface NotificationCategoryMeta {
   id: NotificationCategoryId
@@ -40,7 +36,7 @@ export const NOTIFICATION_CATEGORIES: NotificationCategoryMeta[] = [
     id: 'connection-failure',
     label: '连接或 API 失败',
     description: '邮箱连接、同步或邮件服务调用失败。',
-    source: 'unavailable'
+    source: 'events'
   },
   {
     id: 'automation-failure',
@@ -51,8 +47,8 @@ export const NOTIFICATION_CATEGORIES: NotificationCategoryMeta[] = [
   {
     id: 'security-access',
     label: '安全与访问',
-    description: '外部 Key 的可疑访问行为，例如异常频率读取或陌生 Key 发信。',
-    source: 'unavailable'
+    description: '已归属当前用户的 Key 访问被拒绝的记录。',
+    source: 'events'
   },
   {
     id: 'all',
@@ -68,7 +64,31 @@ export const categoryById = (id: NotificationCategoryId): NotificationCategoryMe
   NOTIFICATION_CATEGORIES.find(category => category.id === id) ?? NOTIFICATION_CATEGORIES[0]
 
 export const isDataCategory = (id: NotificationCategoryId): boolean =>
-  categoryById(id).source === 'approvals'
+  categoryById(id).source !== 'unavailable'
+
+export const eventStateLabels = { UNREAD: '未读', READ: '已读', HANDLED: '已处理' }
+
+const eventActionLabels: Record<string, string> = {
+  AUTHENTICATE: '认证失败',
+  READ_LIST: '读取列表',
+  READ_SEARCH: '搜索邮件',
+  READ_DETAIL: '读取邮件详情',
+  READ_ATTACHMENT: '读取附件',
+  KEY_SELF: '查询 Key 信息',
+  KEY_VERIFY: '验证 Key',
+  KEY_ISSUE: '签发 Key',
+  KEY_LIST: '查询 Key 列表',
+  KEY_REVOKE: '撤销 Key',
+  KEY_REVOKE_ALL: '批量撤销 Key'
+}
+
+export const eventTitle = (event: NotificationEvent): string =>
+  event.category === 'connection-failure' ? '邮箱同步失败' : 'Key 访问被拒绝'
+
+export const eventSummary = (event: NotificationEvent): string =>
+  event.category === 'connection-failure'
+    ? event.accountEmail || '邮箱'
+    : `Key ${shortKeyId(event.keyId)} · ${eventActionLabels[event.action || ''] || '其他操作'}`
 
 export const approvalStatusForCategory = (
   id: NotificationCategoryId

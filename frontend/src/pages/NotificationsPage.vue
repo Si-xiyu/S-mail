@@ -2,6 +2,8 @@
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 import * as apiClient from '../api/client'
+import { listNotificationEvents, markNotificationEvent, type NotificationEvent, type NotificationEventUpdate } from '../api/notifications'
+import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import type { SendApproval, SendApprovalAttachment } from '../types/mail'
 import NotificationDetail from '../views/notifications/NotificationDetail.vue'
 import NotificationList from '../views/notifications/NotificationList.vue'
@@ -14,24 +16,22 @@ import {
   type NotificationCategoryId
 } from '../views/notifications/notificationMeta'
 
-/**
- * 通知空间。
- *
- * 目前只有发信审批有真实接口，因此所有数据都来自 api/client.ts 的审批封装：
- * 列表用 listSendApprovals，详情用 getSendApproval，操作用 approve/reject/retry。
- * 其余分类显式显示「数据源尚未接入」，不生成任何占位条目。
- */
 const activeCategoryId = ref<NotificationCategoryId>(DEFAULT_NOTIFICATION_CATEGORY)
 const activeCategory = computed(() => categoryById(activeCategoryId.value))
+const adminStore = useMailboxAdminStore()
+// 角标与 AppRail 共用 store 计数，处理后立即同步，避免切走后仍显示旧待审批数。
+const pendingCount = computed(() => adminStore.pendingApprovalCount)
 
 const approvals = ref<SendApproval[]>([])
+const events = ref<NotificationEvent[]>([])
+const updatingEventId = ref<string | null>(null)
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const listLoading = ref(false)
 const listError = ref<string | null>(null)
 
-const pendingCount = ref(0)
+const setPendingCount = (count: number) => adminStore.setPendingApprovalCount(count)
 const selectedId = ref<string | null>(null)
 const detail = ref<SendApproval | null>(null)
 const detailLoading = ref(false)
@@ -51,6 +51,7 @@ const selectedApproval = computed<SendApproval | null>(() => {
   return approvals.value.find(item => item.id === selectedId.value) ?? null
 })
 
+const selectedEvent = computed(() => events.value.find(item => item.id === selectedId.value) ?? null)
 const detailLoaded = computed(() =>
   Boolean(detail.value && detail.value.id === selectedId.value))
 
@@ -73,7 +74,7 @@ const loadPendingCount = async () => {
   const requestId = ++pendingCountRequestSeq
   try {
     const result = await apiClient.listSendApprovals({ status: 'PENDING', page: 1, pageSize: 1 })
-    if (requestId === pendingCountRequestSeq) pendingCount.value = result.total
+    if (requestId === pendingCountRequestSeq) setPendingCount(result.total)
   } catch {
     // 待审批角标不是阻断项；列表与详情仍可独立重试。
   }
@@ -101,34 +102,84 @@ const selectApproval = async (id: string, force = false) => {
 }
 
 const loadList = async (targetPage: number) => {
-  const status = approvalStatusForCategory(activeCategoryId.value)
-  if (!status) return
+  const category = activeCategoryId.value
+  const status = approvalStatusForCategory(category)
+  if (categoryById(category).source === 'unavailable') return
   const requestId = ++listRequestSeq
   listLoading.value = true
   listError.value = null
   try {
-    const result = await apiClient.listSendApprovals({
-      status,
-      page: targetPage,
-      pageSize: pageSize.value
-    })
-    if (requestId !== listRequestSeq) return
-    approvals.value = result.records
-    total.value = result.total
-    page.value = result.page
-    pageSize.value = result.pageSize || pageSize.value
-    if (status === 'PENDING') pendingCount.value = result.total
+    let approvalsTotal: number | null = null
+    let approvalRecords: SendApproval[] = []
+    let approvalFailure: string | null = null
+    let size = pageSize.value
+    if (status) {
+      try {
+        const result = await apiClient.listSendApprovals({
+          status,
+          page: targetPage,
+          pageSize: size
+        })
+        if (requestId !== listRequestSeq) return
+        approvalsTotal = result.total
+        approvalRecords = result.records
+        size = result.pageSize || size
+      } catch (error) {
+        if (requestId !== listRequestSeq) return
+        approvalFailure = `发信审批：${errorMessage(error, '无法读取')}`
+      }
+    }
+
+    const offset = (targetPage - 1) * size
+    const eventCategory = category === 'all' || category === 'connection-failure' || category === 'security-access'
+      ? category
+      : null
+    let eventRecords: NotificationEvent[] = []
+    let eventsTotal = 0
+    let eventFailure: string | null = null
+    if (eventCategory) {
+      // 审批源失败时无法得知审批占用的行数，按通知事件自身分页继续展示。
+      const eventOffset = approvalsTotal === null ? offset : Math.max(0, offset - approvalsTotal)
+      const remaining = approvalsTotal === null ? size : Math.max(1, size - approvalRecords.length)
+      try {
+        const eventPage = await listNotificationEvents(eventCategory, eventOffset, remaining)
+        if (requestId !== listRequestSeq) return
+        eventRecords = eventPage.records.slice(0, remaining)
+        eventsTotal = eventPage.total
+      } catch (error) {
+        if (requestId !== listRequestSeq) return
+        eventFailure = `通知事件：${errorMessage(error, '无法读取')}`
+      }
+    }
+
+    const failures = [approvalFailure, eventFailure].filter((message): message is string => Boolean(message))
+    listError.value = failures.length ? failures.join('；') : null
+    const combinedTotal = (approvalsTotal ?? 0) + eventsTotal
+    const lastPage = Math.max(1, Math.ceil(combinedTotal / Math.max(1, size)))
+    if (targetPage > lastPage && combinedTotal > 0) {
+      await loadList(lastPage)
+      return
+    }
+    approvals.value = approvalRecords
+    events.value = eventRecords
+    total.value = combinedTotal
+    page.value = targetPage
+    pageSize.value = size
+    if (status === 'PENDING' && approvalsTotal !== null) setPendingCount(approvalsTotal)
 
     const stillListed = selectedId.value
-      && result.records.some(item => item.id === selectedId.value)
+      && (approvalRecords.some(item => item.id === selectedId.value)
+        || eventRecords.some(item => item.id === selectedId.value))
     if (stillListed) return
-    const first = result.records[0]
+    const first = approvalRecords[0]
     if (first) await selectApproval(first.id)
+    else if (eventRecords[0]) selectNotification(eventRecords[0].id)
     else resetDetail()
   } catch (error) {
     if (requestId !== listRequestSeq) return
-    listError.value = errorMessage(error, '无法读取发信审批')
+    listError.value = errorMessage(error, '无法读取通知')
     approvals.value = []
+    events.value = []
     total.value = 0
   } finally {
     if (requestId === listRequestSeq) listLoading.value = false
@@ -142,21 +193,47 @@ const selectCategory = (id: NotificationCategoryId) => {
   listLoading.value = false
   listError.value = null
   approvals.value = []
+  events.value = []
   total.value = 0
   page.value = 1
   resetDetail()
-  if (approvalStatusForCategory(id)) void loadList(1)
+  void loadList(1)
 }
 
 const refresh = () => {
-  if (!approvalStatusForCategory(activeCategoryId.value)) return
+  if (updatingEventId.value) return
   void loadList(page.value)
   if (activeCategoryId.value !== 'pending') void loadPendingCount()
 }
 
+const selectNotification = (id: string) => {
+  if (!events.value.some(item => item.id === id)) {
+    void selectApproval(id)
+    return
+  }
+  resetDetail()
+  selectedId.value = id
+}
+
+const updateEvent = async (state: NotificationEventUpdate) => {
+  const event = selectedEvent.value
+  if (!event || updatingEventId.value || listLoading.value) return
+  updatingEventId.value = event.id
+  actionError.value = null
+  try {
+    const updated = await markNotificationEvent(event.id, state)
+    const index = events.value.findIndex(item => item.id === updated.id)
+    if (index >= 0) events.value.splice(index, 1, updated)
+  } catch (error) {
+    if (selectedId.value === event.id) actionError.value = errorMessage(error, '无法更新通知状态')
+  } finally {
+    updatingEventId.value = null
+  }
+}
+
 const goToPage = (target: number) => {
   const next = Math.min(Math.max(1, target), totalPages.value)
-  if (next === page.value) return
+  if (next === page.value || updatingEventId.value) return
   void loadList(next)
 }
 
@@ -171,9 +248,9 @@ const applyUpdatedApproval = (updated: SendApproval, wasPending: boolean) => {
     }
   }
   if (wasPending && updated.status !== 'PENDING') {
-    pendingCount.value = Math.max(0, pendingCount.value - 1)
+    setPendingCount(pendingCount.value - 1)
   } else if (!wasPending && updated.status === 'PENDING') {
-    pendingCount.value += 1
+    setPendingCount(pendingCount.value + 1)
   }
 }
 
@@ -271,13 +348,14 @@ onMounted(() => {
     <NotificationList
       :category="activeCategory"
       :approvals="approvals"
+      :events="events"
       :total="total"
       :page="page"
       :page-size="pageSize"
       :loading="listLoading"
       :error="listError"
       :selected-id="selectedId"
-      @select="selectApproval"
+      @select="selectNotification"
       @refresh="refresh"
       @previous-page="goToPage(page - 1)"
       @next-page="goToPage(page + 1)"
@@ -286,6 +364,8 @@ onMounted(() => {
     <NotificationDetail
       :category="activeCategory"
       :approval="selectedApproval"
+      :event="selectedEvent"
+      :event-busy="listLoading || updatingEventId !== null"
       :detail-loaded="detailLoaded"
       :loading="detailLoading"
       :error="detailError"
@@ -298,6 +378,7 @@ onMounted(() => {
       @retry="decide('retry')"
       @reload="reloadDetail"
       @download="handleDownload"
+      @mark-event="updateEvent"
     />
   </section>
 </template>

@@ -2,9 +2,13 @@
 import { AlertTriangle, BellOff, Download, Inbox, Loader2, Paperclip, ShieldCheck } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import type { SendApproval, SendApprovalAttachment } from '../../types/mail'
+import type { NotificationEvent, NotificationEventUpdate } from '../../api/notifications'
 import {
   approvalStatusLabel,
   approvalStatusTone,
+  eventStateLabels,
+  eventSummary,
+  eventTitle,
   formatDateTime,
   shortKeyId,
   type NotificationCategoryMeta
@@ -13,6 +17,8 @@ import {
 const props = defineProps<{
   category: NotificationCategoryMeta
   approval: SendApproval | null
+  event: NotificationEvent | null
+  eventBusy: boolean
   detailLoaded: boolean
   loading: boolean
   error: string | null
@@ -28,6 +34,7 @@ const emit = defineEmits<{
   retry: []
   reload: []
   download: [attachment: SendApprovalAttachment]
+  'mark-event': [state: NotificationEventUpdate]
 }>()
 
 const rejectReason = ref('')
@@ -73,6 +80,25 @@ const fileSizeLabel = (size: number): string => {
       </p>
     </div>
 
+    <template v-else-if="event">
+      <header class="detail-head">
+        <h2>{{ eventTitle(event) }}</h2>
+        <p class="detail-subtitle">{{ eventSummary(event) }} · {{ formatDateTime(event.occurredAt) }}</p>
+      </header>
+      <div class="detail-scroll">
+        <section class="action-card" aria-label="通知状态">
+          <p>{{ eventStateLabels[event.state] }}</p>
+          <p v-if="actionError" class="error-text" role="alert">{{ actionError }}</p>
+          <div v-if="event.state !== 'HANDLED'" class="action-buttons">
+            <button v-if="event.state === 'UNREAD'" type="button" class="secondary-btn"
+                    :disabled="eventBusy" @click="emit('mark-event', 'READ')">标为已读</button>
+            <button type="button" class="primary-btn"
+                    :disabled="eventBusy" @click="emit('mark-event', 'HANDLED')">标为已处理</button>
+          </div>
+        </section>
+      </div>
+    </template>
+
     <div v-else-if="!approval && loading" class="detail-empty" role="status">
       <Loader2 :size="24" :stroke-width="1.5" class="spin" aria-hidden="true" />
       <p>正在读取审批详情…</p>
@@ -81,7 +107,7 @@ const fileSizeLabel = (size: number): string => {
     <div v-else-if="!approval" class="detail-empty" role="status">
       <Inbox :size="28" :stroke-width="1.25" aria-hidden="true" />
       <h2>选择一条通知</h2>
-      <p>从中间列表选择一条通知，在这里查看详情并完成批准或驳回。</p>
+      <p>从中间列表选择一条通知，查看详情和可用操作。</p>
     </div>
 
     <template v-else>
@@ -538,6 +564,7 @@ const fileSizeLabel = (size: number): string => {
 }
 
 .primary-btn,
+.secondary-btn,
 .danger-btn {
   min-height: 32px;
   padding: 0 12px;
@@ -559,7 +586,14 @@ const fileSizeLabel = (size: number): string => {
   color: var(--danger);
 }
 
+.secondary-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
 .primary-btn:disabled,
+.secondary-btn:disabled,
 .danger-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;

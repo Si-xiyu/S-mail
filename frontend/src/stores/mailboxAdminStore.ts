@@ -140,6 +140,14 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     }
   }
 
+  /**
+   * 通知空间与 AppRail 共用待审批角标；通知空间直接处理审批后用它同步计数，
+   * 不覆盖审批列表的筛选条件和分页状态。
+   */
+  const setPendingApprovalCount = (count: number): void => {
+    pendingApprovalCount.value = Math.max(0, Math.trunc(count))
+  }
+
   const loadApprovals = async (
     status: SendApprovalStatus | 'ALL' = approvalStatusFilter.value,
     page: number = 1,
@@ -416,6 +424,7 @@ export const useMailboxAdminStore = defineStore('mailboxAdmin', () => {
     approvalMailboxFilter,
     pendingApprovals,
     pendingApprovalCount,
+    setPendingApprovalCount,
     decidingApprovalIds,
     loadApprovals,
     loadApprovalDetail,

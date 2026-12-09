@@ -38,9 +38,6 @@ const sendPolicy = ref<SendPolicy>('APPROVAL_REQUIRED')
 const issuing = ref(false)
 const revokingKeyId = ref<number | null>(null)
 const expandedApprovalId = ref<string | null>(null)
-const rejectReasons = ref<Record<string, string>>({})
-const rejectingApprovalId = ref<string | null>(null)
-const retryingApprovalId = ref<string | null>(null)
 const detailLoadingId = ref<string | null>(null)
 const approvalMailboxSelection = ref<number>(0)
 
@@ -135,7 +132,6 @@ watch(() => props.modelValue, open => {
   if (!open) {
     adminStore.clearLastIssuedKey()
     expandedApprovalId.value = null
-    rejectingApprovalId.value = null
     revokingKeyId.value = null
   }
 })
@@ -251,50 +247,6 @@ const toggleApprovalDetail = async (approval: SendApproval) => {
     ElMessage.error(error instanceof Error ? error.message : '无法读取审批详情')
   } finally {
     detailLoadingId.value = null
-  }
-}
-
-const approveApproval = async (approval: SendApproval) => {
-  try {
-    const updated = await adminStore.approve(approval.id)
-    if (updated.status === 'SUBMITTED') ElMessage.success('已批准并发送')
-    else if (updated.status === 'FAILED' || updated.status === 'UNKNOWN') {
-      ElMessage.warning('已批准，但发送结果失败或未知，请查看执行结果')
-    } else if (updated.status === 'CANCELLED') {
-      ElMessage.warning('该审批已取消，未执行发送')
-    } else ElMessage.success('已批准，等待服务端提交')
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '批准发信失败')
-  }
-}
-
-const rejectApproval = async (approval: SendApproval) => {
-  rejectingApprovalId.value = approval.id
-  try {
-    const reason = (rejectReasons.value[approval.id] || '').trim()
-    const updated = await adminStore.reject(approval.id, reason ? { reason } : {})
-    if (updated.status === 'REJECTED') ElMessage.success('已拒绝该发信请求')
-    else ElMessage.success('已处理该发信请求')
-    delete rejectReasons.value[approval.id]
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '拒绝发信失败')
-  } finally {
-    rejectingApprovalId.value = null
-  }
-}
-
-const retryApproval = async (approval: SendApproval) => {
-  retryingApprovalId.value = approval.id
-  try {
-    const updated = await adminStore.retry(approval.id)
-    if (updated.status === 'SUBMITTED') ElMessage.success('已重新提交并发送')
-    else if (updated.status === 'FAILED' || updated.status === 'UNKNOWN') {
-      ElMessage.warning('重新提交未成功，请查看执行结果')
-    } else ElMessage.success('已重新提交，等待服务端处理')
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '重新提交审批失败')
-  } finally {
-    retryingApprovalId.value = null
   }
 }
 
@@ -465,6 +417,9 @@ const changeApprovalMailbox = () => {
 
     <template v-else>
       <section class="approval-section">
+        <RouterLink to="/mail/notifications" class="link-btn" @click="emit('update:modelValue', false)">
+          前往通知空间处理审批
+        </RouterLink>
         <div class="approval-toolbar">
           <label>
             <span>状态</span>
@@ -542,36 +497,6 @@ const changeApprovalMailbox = () => {
             </div>
             <p v-if="approvalRejectReason(approval)" class="rejection-line">拒绝原因：{{ approvalRejectReason(approval) }}</p>
             <p v-if="approvalCancelReason(approval)" class="rejection-line">取消原因：{{ approvalCancelReason(approval) }}</p>
-
-            <div v-if="approval.status === 'FAILED' || approval.status === 'UNKNOWN'" class="approval-actions">
-              <button
-                type="button"
-                class="primary-btn"
-                :disabled="retryingApprovalId === approval.id"
-                @click="retryApproval(approval)"
-              >{{ retryingApprovalId === approval.id ? '重新提交中…' : '确认重新提交' }}</button>
-              <span class="hint">重新提交只对确认未发送或结果未知的请求开放。</span>
-            </div>
-            <div v-if="approval.status === 'PENDING'" class="approval-actions">
-              <button
-                type="button"
-                class="primary-btn approve-btn"
-                :disabled="adminStore.decidingApprovalIds.includes(approval.id)"
-                @click="approveApproval(approval)"
-              >{{ adminStore.decidingApprovalIds.includes(approval.id) ? '处理中…' : '批准并发送' }}</button>
-              <input
-                v-model="rejectReasons[approval.id]"
-                class="reject-reason"
-                maxlength="200"
-                placeholder="拒绝原因（可选）"
-              />
-              <button
-                type="button"
-                class="danger-btn"
-                :disabled="adminStore.decidingApprovalIds.includes(approval.id)"
-                @click="rejectApproval(approval)"
-              >{{ rejectingApprovalId === approval.id ? '处理中…' : '拒绝' }}</button>
-            </div>
           </li>
         </ul>
         <div v-if="adminStore.approvalTotal > adminStore.approvalPageSize" class="pagination-row">
@@ -641,7 +566,6 @@ const changeApprovalMailbox = () => {
   cursor: pointer;
 }
 .primary-btn { border: 0; background: var(--text-primary); color: var(--bg-surface); justify-self: start; }
-.primary-btn.approve-btn { background: var(--accent); color: var(--accent-contrast); }
 .secondary-btn { border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary); }
 .danger-btn { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); }
 .primary-btn:disabled, .secondary-btn:disabled, .danger-btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -726,9 +650,7 @@ const changeApprovalMailbox = () => {
 .status-chip.status-submitting { background: var(--bg-hover); color: var(--text-secondary); }
 .execution-line { color: var(--text-secondary); }
 .rejection-line { color: var(--danger); }
-.approval-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .pagination-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
 .pagination-row button { border: 1px solid var(--border-strong); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
 .pagination-row button:disabled { opacity: 0.45; cursor: default; }
-.reject-reason { border: 1px solid var(--border-strong); border-radius: 6px; min-height: 34px; padding: 4px 8px; font: inherit; flex: 1; min-width: 140px; }
 </style>
