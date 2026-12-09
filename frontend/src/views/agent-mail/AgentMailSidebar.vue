@@ -257,8 +257,8 @@ const countText = (count: number) => (count > 99 ? '99+' : String(count))
   display: grid;
   place-items: center;
   border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 .row-copy {
@@ -348,8 +348,8 @@ const countText = (count: number) => (count > 99 ? '99+' : String(count))
   padding: 0 4px;
   flex-shrink: 0;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
   font-size: 10px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
@@ -357,8 +357,8 @@ const countText = (count: number) => (count > 99 ? '99+' : String(count))
 }
 
 .count-badge.unread {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .folder-count {

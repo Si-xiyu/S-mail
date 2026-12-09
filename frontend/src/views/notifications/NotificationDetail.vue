@@ -324,8 +324,8 @@ const fileSizeLabel = (size: number): string => {
 }
 
 .status-chip.tone-info {
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
 }
 
 .attempts {

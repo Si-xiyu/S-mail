@@ -601,7 +601,7 @@ const changeApprovalMailbox = () => {
   padding: 0 6px;
   border-radius: var(--radius-xs);
   background: var(--danger);
-  color: var(--accent-contrast);
+  color: var(--bg-surface);
   font-size: 11px;
 }
 .empty-hint { color: var(--text-secondary); font-size: 13px; }
@@ -685,8 +685,8 @@ const changeApprovalMailbox = () => {
   margin-right: 4px;
   padding: 0 6px;
   border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
   font-size: 11px;
 }
 .tag.policy-forbidden { background: var(--danger-soft); color: var(--danger); }
@@ -704,7 +704,7 @@ const changeApprovalMailbox = () => {
 .status-chip.status-pending { background: var(--warning-soft); color: var(--warning-strong); }
 .status-chip.status-sent, .status-chip.status-approved { background: var(--success-soft); color: var(--success-strong); }
 .status-chip.status-rejected, .status-chip.status-failed { background: var(--danger-soft); color: var(--danger); }
-.status-chip.status-executing { background: var(--accent-soft); color: var(--text-primary); }
+.status-chip.status-executing { background: var(--bg-hover); color: var(--text-secondary); }
 .approval-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
 .approval-detail { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--text-secondary); }
 .approval-detail p { margin: 4px 0; }
@@ -723,7 +723,7 @@ const changeApprovalMailbox = () => {
 .attachment-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .attachment-link { border: 1px solid var(--border-strong); background: var(--bg-hover); border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; color: var(--text-secondary); }
 .status-chip.status-submitted { background: var(--success-soft); color: var(--success-strong); }
-.status-chip.status-submitting { background: var(--accent-soft); color: var(--text-primary); }
+.status-chip.status-submitting { background: var(--bg-hover); color: var(--text-secondary); }
 .execution-line { color: var(--text-secondary); }
 .rejection-line { color: var(--danger); }
 .approval-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }

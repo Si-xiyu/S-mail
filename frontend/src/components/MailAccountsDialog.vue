@@ -243,7 +243,7 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
 .account-description .account-error { color: var(--danger); }
 .account-description .sync-feedback { color: var(--success-strong); }
 .native-manage-hint { color: var(--text-secondary); font-size: 12px; }
-.native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--accent-soft); color: var(--text-primary); font-size: 11px; font-style: normal; }
+.native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--bg-subtle); color: var(--text-secondary); font-size: 11px; font-style: normal; }
 .account-actions { flex-shrink: 0; display: flex; gap: 6px; }
 .empty-accounts { color: var(--text-secondary); font-size: 13px; }
 .native-entry {

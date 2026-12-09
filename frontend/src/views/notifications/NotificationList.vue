@@ -329,8 +329,8 @@ const emptyHint = computed(() =>
 }
 
 .status-chip.tone-info {
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
 }
 
 .row-time {

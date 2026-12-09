@@ -66,8 +66,8 @@ const emit = defineEmits<{
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 h1 {

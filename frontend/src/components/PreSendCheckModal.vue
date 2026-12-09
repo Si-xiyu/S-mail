@@ -127,8 +127,8 @@ const severityLabel = (sev: string) => {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: var(--radius-xs);
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
