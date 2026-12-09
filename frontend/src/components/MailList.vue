@@ -498,6 +498,10 @@ const formatTime = (iso: string) => {
   outline: none;
 }
 
+:global([data-list-density='compact']) .mail-row {
+  padding-block: 5px;
+}
+
 .mail-row:hover {
   background: var(--bg-hover);
 }

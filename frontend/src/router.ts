@@ -7,6 +7,11 @@ import MailApp from './pages/MailApp.vue'
 
 const routes: RouteRecordRaw[] = [
   {
+    path: '/settings',
+    component: () => import('./pages/SettingsPage.vue'),
+    beforeEnter: () => useMailStore().user ? true : '/auth/login'
+  },
+  {
     path: '/auth',
     component: AuthLayout,
     children: [

@@ -4,6 +4,7 @@ export type ThemeMode = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
 
 const STORAGE_KEY = 'smartmail_theme'
+export const LIST_DENSITY_STORAGE_KEY = 'smartmail_list_density'
 const VALID_MODES: ThemeMode[] = ['system', 'light', 'dark']
 
 const readStoredMode = (): ThemeMode => {
@@ -43,6 +44,19 @@ const handleSystemChange = (event: MediaQueryListEvent) => {
   if (mode.value === 'system') applyTheme()
 }
 
+export const applyListDensity = () => {
+  document.documentElement.dataset.listDensity =
+    localStorage.getItem(LIST_DENSITY_STORAGE_KEY) === 'compact' ? 'compact' : 'comfortable'
+}
+
+const handleAppearanceStorage = (event: StorageEvent) => {
+  if (event.key === STORAGE_KEY || event.key === null) {
+    mode.value = readStoredMode()
+    applyTheme()
+  }
+  if (event.key === LIST_DENSITY_STORAGE_KEY || event.key === null) applyListDensity()
+}
+
 export const initTheme = () => {
   if (initialized) {
     applyTheme()
@@ -51,6 +65,8 @@ export const initTheme = () => {
   initialized = true
   syncMediaPreference()
   mediaQuery?.addEventListener?.('change', handleSystemChange)
+  window.addEventListener('storage', handleAppearanceStorage)
+  applyListDensity()
   applyTheme()
 }
 

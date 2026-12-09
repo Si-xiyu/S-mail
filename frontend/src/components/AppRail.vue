@@ -26,7 +26,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  settingsClick: []
   helpClick: []
 }>()
 
@@ -91,7 +90,7 @@ const handleEscape = (event: KeyboardEvent) => {
 
 const openSettings = () => {
   closeAccount()
-  emit('settingsClick')
+  window.open('/settings', '_blank', 'popup,noopener,width=1080,height=780')
 }
 
 const openHelp = () => {
@@ -158,7 +157,7 @@ onUnmounted(() => {
         >{{ pendingCountText }}</span>
       </RouterLink>
 
-      <button type="button" class="rail-item rail-utility" aria-label="设置" title="设置" @click="emit('settingsClick')">
+      <button type="button" class="rail-item rail-utility" aria-label="设置" title="设置" @click="openSettings">
         <Settings :size="19" :stroke-width="1.5" />
         <span class="utility-label">设置</span>
       </button>
