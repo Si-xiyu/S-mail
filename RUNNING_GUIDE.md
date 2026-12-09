@@ -52,7 +52,15 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时只执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)：新装库已包含全部表（含 `bot_session`、`bot_message` 和 `notification_state`），无需再执行增量脚本。已初始化的旧 MySQL 库先备份，再按脚本编号从小到大补齐该库实际缺少的增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`、`09_native_address_width.sql`、`10_bot_sessions.sql`、`11_notification_state.sql`。这些脚本只新增或调整结构，不删除表和既有数据；升级必须在原库增量执行，不要删库重建，已有 `agent_send_request` 审批记录和邮件数据必须保留。已应用的非幂等脚本（如 `03_mail_accounts.sql`）按脚本注释跳过，其余脚本可重复执行；持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
+在目标 MySQL 实例初始化数据库时只执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)：新装库已包含全部表（含 `bot_session`、`bot_message` 和 `notification_state`），无需再执行增量脚本。已初始化的旧 MySQL 库先备份，再按脚本编号从小到大补齐该库实际缺少的增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`、`09_native_address_width.sql`、`10_bot_sessions.sql`、`11_notification_state.sql`。这些脚本只新增或调整结构，不删除表和既有数据；升级必须在原库增量执行，不要删库重建，已有 `agent_send_request` 审批记录和邮件数据必须保留。已应用的非幂等脚本（如 `03_mail_accounts.sql`）按脚本注释跳过，其余脚本可重复执行。所有脚本都在连接时选定的目标库内执行；`11_notification_state.sql` 为同时供 SQLite v2 迁移与 H2 开发态复用的跨方言脚本，不含 `USE` 语句，MySQL 必须在命令中连接 `smartmail` 库。
+
+```bash
+# 在仓库根目录执行；新装只跑 01，旧库按编号补齐实际缺少的增量脚本。
+mysql -u root -p smartmail < backend/src/main/resources/db/mysql/01_schema.sql
+mysql -u root -p smartmail < backend/src/main/resources/db/mysql/11_notification_state.sql
+```
+
+持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
 ```bash
 cd backend
