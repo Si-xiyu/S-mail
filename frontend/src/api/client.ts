@@ -32,6 +32,7 @@ import type {
   MailDetail,
   MailboxItem,
   MailboxTreeResponse,
+  MailItemKeyAttribution,
   MailSendResponse,
   NativeMailbox,
   NativeMailboxDeleteResult,
@@ -502,6 +503,17 @@ export async function listAccountMailbox(
     ...data.data,
     records: data.data.records || []
   }
+}
+
+/** 单封邮件的外部 Key 使用归因，只返回当前用户同一邮箱内的真实事件。 */
+export async function getMailItemKeyAttribution(itemId: number): Promise<MailItemKeyAttribution> {
+  const { data } = await http.get<ApiResponse<MailItemKeyAttribution>>(
+    `/mailbox/items/${itemId}/key-attribution`
+  )
+  if (data.code !== 0) {
+    throw new ApiError(data.message || '无法读取 Key 归因')
+  }
+  return data.data
 }
 
 export async function getWorkspaceViews(): Promise<WorkspaceViewResponse> {

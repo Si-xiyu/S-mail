@@ -194,6 +194,24 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
     List<AgentSendRequest> listByKeyAndStatus(@Param("keyId") String keyId,
                                               @Param("status") String status);
 
+    /**
+     * 按归属（用户 + 邮箱）分页扫描已提交发信记录。JSON 不依赖方言函数，调用方在 Java
+     * 中解析 result_json 并核对 mailId 完全相等；稳定排序保证分批扫描不会跳过或重复。
+     */
+    @Select("""
+            SELECT * FROM agent_send_request
+            WHERE user_id = #{userId}
+              AND mailbox_id = #{mailboxId}
+              AND status = 'SUBMITTED'
+              AND result_json IS NOT NULL
+            ORDER BY submitted_at DESC, created_at DESC, request_id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<AgentSendRequest> scanSubmittedForMail(@Param("userId") long userId,
+                                                @Param("mailboxId") long mailboxId,
+                                                @Param("limit") int limit,
+                                                @Param("offset") long offset);
+
     @Update("""
             UPDATE agent_send_request
             SET status = 'CANCELLED', cancel_reason = #{reason}, cancelled_at = #{now},
