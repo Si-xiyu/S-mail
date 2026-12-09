@@ -2,7 +2,6 @@
 import {
   Archive,
   Ban,
-  Bot,
   ChevronRight,
   FilePenLine,
   FileText,
@@ -39,7 +38,6 @@ const emit = defineEmits<{
   accountsClick: []
   nativeClick: []
   accessClick: []
-  globalAgentClick: []
   retryAccountsClick: []
 }>()
 
@@ -292,10 +290,6 @@ const selectFolder = (accountId: number, folderId: string) => {
     </div>
 
     <footer class="tree-footer">
-      <button v-if="mailStore.aiEnabled" type="button" class="footer-action" @click="emit('globalAgentClick')">
-        <Bot :size="14" :stroke-width="1.5" />
-        全局助手
-      </button>
       <button type="button" class="footer-action" @click="emit('draftClick')">
         <FilePenLine :size="14" :stroke-width="1.5" />
         本地草稿
