@@ -23,3 +23,20 @@ npm run test:e2e
 工作台壳层（rail 切换空间、Core 选文件夹→打开邮件→阅读、刷新恢复、亮暗主题持久化），以及账号弹窗、QQ/自定义 IMAP 表单、连接测试、连接后同步、旧 PROJECT 重连、Key 签发、审批明细与批准、原生邮箱创建、地址不一致拒绝、完整地址确认删除及结果展示。
 
 后端合入后，保留该用例作为前端回归，并把 `VITE_API_TARGET` 指向真实 Spring Boot，按 `docs/design/unified-inbox.md` 的清单补真实 Gmail、QQ、通用 IMAP/SMTP 和公网投递证据。
+
+## 真实服务终验
+
+使用干净的本机演示库与原生邮箱 Server 测试库。Core 开启演示数据并设置 `SMARTMAIL_AGENT_KEY_STUB_ENABLED=false`，连接本机 Python Agent 和原生邮箱 Server。原生 SMTP 仅绑定 `127.0.0.1`，出站 relay 也指向该监听端口，审批测试的收件人是脚本创建的临时原生邮箱。脚本会创建、删除邮箱并签发、撤销测试 Key，请使用隔离环境。
+
+Windows 从 `frontend` 下运行。
+
+```powershell
+New-Item -ItemType Directory -Force .tmp | Out-Null
+$env:TMP = (Resolve-Path .tmp).Path
+$env:TEMP = $env:TMP
+$env:SMAIL_ACCEPTANCE_URL = 'http://127.0.0.1:5187'
+$env:SMAIL_ACCEPTANCE_SMTP_PORT = '8255'
+node e2e/workspace-acceptance.mjs
+```
+
+脚本使用本机 Microsoft Edge。截图保存在 `e2e/.artifacts/workspace-acceptance/`。完整服务参数和待授权场景见[验收记录](../../docs/report/workspace-redesign-acceptance.md)。
