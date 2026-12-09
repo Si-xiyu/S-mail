@@ -1,6 +1,6 @@
 # I1 工作台壳层与主题令牌实施报告
 
-对象：`dev/ui-shell` 分支上的前端壳层改造。日期 2026-12-09。后端、`frontend/src/api/client.ts`、`frontend/src/utils/sanitizeHtml.ts` 均未改动。
+对象：`dev/ui-shell` 分支上的前端壳层改造。日期 2026-12-09。后端与 `frontend/src/utils/sanitizeHtml.ts` 未改动；`frontend/src/api/client.ts` 未改，其中分类创建/更新/删除包装函数保留为后续任务接口，但 store 与界面调用已移除。
 
 ## 1. 结论
 
@@ -8,24 +8,17 @@
 - 亮/暗主题令牌建立，根元素 `data-theme` 切换，刷新保持。
 - Core 的账号、文件夹、选中邮件由 URL 承载；刷新可恢复。
 - 现有 `MailList`、`MailDetailDrawer`、`ComposeDialog`、`PreSendCheckModal` 复用，未重写业务逻辑。
-- 14 条独立审查意见已在追加提交中修复，未改写历史。
+- 第二轮复审后，以下行为已按实际实现验证；本文不对两轮意见作“全部关闭”的整体结论。
 
-## 2. 审查意见修复对照
+## 2. 第二轮复审后的实际行为
 
-1. **跨账号打开邮件**：`MailList` 选择事件携带 `accountId`；`MailApp.selectMail` 依次从事件、列表项、详情缓存解析账号。解析失败时清空列表并进入无账号 `/mail/core?unresolvedItem=:id` 回退态，不落到当前账号列表。
-2. **详情加载失败**：请求开始即清空 detail / workspaceDetail / thread，并用递增序号只接受最新响应；嵌入模式增加本地错误态与重试按钮。
-3. **入口回归**：Core 头部恢复搜索按钮，聚焦列表搜索；本地草稿入口接回壳层。高级筛选、自定义分类管理已删除死代码，登记为后续任务。
-4. **测试补回**：新增归档/草稿走 workspace、AI 关闭走 listMailbox、选中账号自动展开、折叠状态持久化、跨账号事件、详情错误与竞态测试。
-5. **详情监听**：同时监听 `itemId` 与 `accountId`，账号作为参数传给 store，不再写回 `currentAccountId`。
-6. **选中账号展开**：初始化或路由切换后，选中账号自动展开并写回 localStorage。
-7. **rail 角标**：只显示待审批数量，不再使用邮件未读数。
-8. **accent 按钮**：写信「发送」、详情回复「发送」、「批准并发送」统一为 accent 实心按钮。
-9. **store 色值**：删除 `#8b5cf6`、`#4f46e5` 等硬编码，标准文件夹不再带颜色。
-10. **图标**：邮箱树折叠箭头改为 Lucide `ChevronRight`，详情标签移除按钮改为 Lucide `X`。
-11. **状态区分**：邮箱树、列表、详情分别处理 loading / empty / error，不叠加空态；空态提供主操作。
-12. **账号选中态**：补 `.account-row.selected` 样式。
-13. **重试**：文件夹加载失败清空 `lastLoadedScope`；再次点击同一文件夹会重新加载。
-14. **报告**：本文件。
+1. **简报 / 全局助手入口**：只携带 `itemId` 时，先通过 `getMailDetailByItem(itemId)` 查询详情并校验 `accountId` 是否在当前账号列表，再进入 `/mail/core/:accountId/:folder/:itemId`；查询失败或账号不存在才进入无账号回退态。
+2. **回退态隔离**：`/mail/core?unresolvedItem=:id` 下轮询、新邮件通知和手动同步跳过列表刷新，列表保持清空，路由 query 不被覆盖。用户重新选择文件夹后才恢复加载。
+3. **详情请求隔离**：详情、工作区详情和线程请求不再写共享 `error` / `isLoading`；抽屉按请求序号只接受最新响应，并维护自己的 `loading` / `loadError`。A 迟到失败不会影响 B，也不会改动列表错误或列表数据。
+4. **列表重试**：错误面板的「重试」由 `MailApp` 按当前路由的账号与文件夹重新调用 `selectMailboxScope`，不使用 store 的 `currentLabel`；跨账号切换失败后点击重试会重放新账号范围。
+5. **基础模式壳层**：`aiEnabled=false` 时，壳层的 `selectMailboxScope` 走基础 `searchMailbox`，并携带正确 `accountId` 与 `folder`。
+6. **分类接口**：`api/client.ts` 的 `createCategory/updateCategory/deleteCategory` 包装保留为后续任务接口；store 的创建/编辑/删除调用和界面入口已删除，报告与代码一致。
+7. **回归覆盖**：新增简报、助手、轮询三条 `MailApp` 路由级测试；新增列表错误重试、详情 A/B 竞态与失败隔离、基础模式账号范围等测试。
 
 ## 3. 改动文件
 
@@ -36,6 +29,7 @@
 - `frontend/src/components/MailboxTree.vue`
 - `frontend/src/components/SpacePlaceholder.vue`
 - `frontend/src/__tests__/MailboxTree.spec.ts`
+- `frontend/src/__tests__/MailApp.spec.ts`
 - `frontend/src/__tests__/theme.spec.ts`
 - `docs/report/I1-ui-shell.md`
 
@@ -44,12 +38,12 @@
 - `frontend/src/styles.css`：语义 token、Element Plus 主色/圆角覆盖、滚动条与焦点。
 - `frontend/src/main.ts`：启动前应用主题。
 - `frontend/src/router.ts`：`/mail/core/:accountId?/:folder?/:itemId?` 与三个占位空间路由。
-- `frontend/src/pages/MailApp.vue`：rail + 三栏、路由规范化、账号加载、搜索/草稿入口、Gmail 回跳。
-- `frontend/src/stores/mailStore.ts`：账号范围加载、详情账号参数、删除高级筛选与分类管理死代码。
-- `frontend/src/components/MailList.vue`：移除本地选中和合并收件箱下拉，事件携带账号，搜索与状态分层。
-- `frontend/src/components/MailDetailDrawer.vue`：嵌入式模式、请求序号、错误重试、账号参数、Lucide 图标。
+- `frontend/src/pages/MailApp.vue`：rail + 三栏、路由规范化、账号加载、itemId 账号解析、回退态同步隔离、路由级列表重试、搜索/草稿入口、Gmail 回跳。
+- `frontend/src/stores/mailStore.ts`：账号范围加载、详情账号参数、`resolveMailAccount`、详情请求不再写共享状态、删除高级筛选与分类管理死代码。
+- `frontend/src/components/MailList.vue`：移除本地选中和合并收件箱下拉，事件携带账号，重试交由页面按路由重放，搜索与状态分层。
+- `frontend/src/components/MailDetailDrawer.vue`：嵌入式模式、请求序号、局部加载/错误/重试、账号参数、Lucide 图标。
 - 其余组件：`AccessControlDialog`、`ComposeDialog`、`DailyBriefingCard`、`GlobalAgentDrawer`、`HelpDialog`、`ImapSmtpConnectForm`、`MailAccountsDialog`、`NativeMailboxDialog`、`PreSendCheckModal`、`SettingsDialog`、`LoginPage`、`RegisterPage` 统一 token 与图标。
-- 测试与浏览器回归：`WorkspaceAccountRegression.spec.ts`、`mailStore.spec.ts`、`e2e/mock-api.mjs`、`e2e/browser-smoke.mjs`、`e2e/README.md`、`vite.config.ts`、`package.json`、`package-lock.json`、`.gitignore`。
+- 测试与浏览器回归：`MailApp.spec.ts`、`WorkspaceAccountRegression.spec.ts`、`mailStore.spec.ts`、`MailboxTree.spec.ts`、`theme.spec.ts`、`e2e/mock-api.mjs`、`e2e/browser-smoke.mjs`、`e2e/README.md`、`vite.config.ts`、`package.json`、`package-lock.json`、`.gitignore`。
 
 ### 删除
 
@@ -71,11 +65,11 @@ npm run build
 ```text
 ✓ 3270 modules transformed.
 dist/index.html                         0.56 kB
-dist/assets/index-BpcYkLbz.css        430.44 kB
+dist/assets/index-CENgbctb.css        430.44 kB
 dist/assets/vue-vendor-B5cvLSfl.js    153.85 kB
-dist/assets/index-D7oZtuzi.js         179.50 kB
+dist/assets/index-6Sfh2XCS.js         180.52 kB
 dist/assets/element-plus-VjgZcLuK.js  921.05 kB
-✓ built in 17.52s
+✓ built in 18.58s
 ```
 
 仅有 chunk 体积提示和 `@vueuse/core` PURE 注释警告，不影响构建。Windows 下需将 `TEMP/TMP` 指向工作区，规避系统临时目录删除权限问题。
@@ -87,11 +81,11 @@ npm run test
 ```
 
 ```text
-Test Files  10 passed (10)
-Tests       65 passed (65)
+Test Files  11 passed (11)
+Tests       72 passed (72)
 ```
 
-覆盖主题持久化、邮箱树折叠/展开、跨账号选择事件、账号范围加载、归档/草稿 workspace、基础模式 listMailbox、详情错误与竞态、原列表分页与回复账号来源。
+覆盖主题持久化、邮箱树折叠/展开、跨账号选择事件、账号范围加载、归档/草稿 workspace、基础模式 listMailbox / searchMailbox、简报与助手路由账号解析、回退态轮询隔离、列表路由重试、详情局部错误与 A/B 竞态、原列表分页与回复账号来源。
 
 ### 浏览器回归
 
@@ -167,7 +161,7 @@ Get-ChildItem -Recurse -File frontend/src -Include *.vue,*.ts |
 - `/mail` → `/mail/core`
 - `/mail/core/:accountId?/:folder?/:itemId?`
   - `folder`：`INBOX`、`DRAFTS`、`SENT`、`TRASH`、`JUNK`、`ARCHIVE`
-  - 无账号回退态：`/mail/core?unresolvedItem=:itemId`
+  - 无账号回退态：`/mail/core?unresolvedItem=:itemId`；该 query 存在时轮询与同步不刷新列表
 - `/mail/agent-mail`
 - `/mail/bots`
 - `/mail/notifications`
@@ -182,7 +176,7 @@ Get-ChildItem -Recurse -File frontend/src -Include *.vue,*.ts |
   - emits：`selectFolder(accountId, folder)`、`composeClick`、`draftClick`、`searchClick`、`accountsClick`、`nativeClick`、`accessClick`、`globalAgentClick`、`retryAccountsClick`
 - `MailList`
   - props：`selectedItemId?`
-  - emits：`selectMail(itemId, accountId?)`
+  - emits：`selectMail(itemId, accountId?)`、`retry`
   - expose：`focusSearch()`
 - `MailDetailDrawer`
   - props：`itemId?`、`accountId?`、`embedded?`
@@ -195,6 +189,7 @@ Get-ChildItem -Recurse -File frontend/src -Include *.vue,*.ts |
 - `currentAccountId`
 - `loadScopedMailbox(accountId, folder, page?, pageSize?)`
 - `selectMailboxScope(accountId, folder, page?)`
+- `resolveMailAccount(itemId)`：只查询并校验账号，不写共享列表/详情状态
 - `refreshToPage(page)`
 - `clearMailboxView()`
 
