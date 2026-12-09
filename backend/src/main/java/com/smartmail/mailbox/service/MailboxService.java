@@ -44,15 +44,24 @@ public class MailboxService {
     }
 
     public PageResponse<MailboxItemResponse> list(String folder, long page, long pageSize) {
-        return list(folder, page, pageSize, null);
+        return list(folder, page, pageSize, null, false);
+    }
+
+    public PageResponse<MailboxItemResponse> list(String folder, long page, long pageSize, Long accountId) {
+        return list(folder, page, pageSize, accountId, false);
     }
 
     /**
      * Lists mailbox items inside one owned mailbox resource. A null accountId keeps the
      * existing "all mailboxes" workspace behaviour; a non-null value is the Core mailbox
      * scope used by both the web workspace and external Agent keys.
+     *
+     * <p>When {@code exactFolder} is true, {@code folder} is matched verbatim and is
+     * never treated as a numeric category id. This lets callers round-trip the raw
+     * keys returned for non-standard folders in {@code GET /api/v1/mailbox/tree}.</p>
      */
-    public PageResponse<MailboxItemResponse> list(String folder, long page, long pageSize, Long accountId) {
+    public PageResponse<MailboxItemResponse> list(String folder, long page, long pageSize, Long accountId,
+                                                  boolean exactFolder) {
         Long userId = UserContext.requireUserId();
         long safePage = Math.max(page, 1);
         long safeSize = Math.min(Math.max(pageSize, 1), 50);
@@ -60,7 +69,7 @@ public class MailboxService {
         List<MailboxItemResponse> records;
         long total;
 
-        if (isNumeric(folder)) {
+        if (!exactFolder && isNumeric(folder)) {
             long categoryId = Long.parseLong(folder);
             List<Long> mailIds = categoryService.getMailIdsByCategory(categoryId, userId);
 
@@ -83,21 +92,23 @@ public class MailboxService {
                 total = mailboxMapper.countByMailIds(userId, mailIds);
             }
         } else {
-            String normalized = normalizeFolder(folder);
+            String queryFolder = exactFolder
+                    ? (folder == null ? "INBOX" : folder)
+                    : normalizeFolder(folder);
             if (accountId != null) {
                 records = mailboxMapper
-                        .listByAccountFolder(userId, accountId, normalized, safeSize, (safePage - 1) * safeSize)
+                        .listByAccountFolder(userId, accountId, queryFolder, safeSize, (safePage - 1) * safeSize)
                         .stream()
                         .map(this::toResponse)
                         .toList();
-                total = mailboxMapper.countByAccountFolder(userId, accountId, normalized);
+                total = mailboxMapper.countByAccountFolder(userId, accountId, queryFolder);
             } else {
                 records = mailboxMapper
-                        .listByFolder(userId, normalized, safeSize, (safePage - 1) * safeSize)
+                        .listByFolder(userId, queryFolder, safeSize, (safePage - 1) * safeSize)
                         .stream()
                         .map(this::toResponse)
                         .toList();
-                total = mailboxMapper.countByFolder(userId, normalized);
+                total = mailboxMapper.countByFolder(userId, queryFolder);
             }
         }
 

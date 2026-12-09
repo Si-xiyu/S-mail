@@ -53,12 +53,11 @@ public class MailboxController {
     public ApiResponse<PageResponse<MailboxItemResponse>> list(
             @RequestParam(defaultValue = "INBOX") String folder,
             @RequestParam(required = false) Long accountId,
+            @RequestParam(defaultValue = "false") boolean exactFolder,
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize
     ) {
-        return ApiResponse.ok(accountId == null
-                ? mailboxService.list(folder, page, pageSize)
-                : mailboxService.list(folder, page, pageSize, accountId));
+        return ApiResponse.ok(mailboxService.list(folder, page, pageSize, accountId, exactFolder));
     }
 
     @PatchMapping("/items/{itemId}/read")

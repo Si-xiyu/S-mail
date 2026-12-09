@@ -15,9 +15,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Builds the Core left-pane tree: every connected account, its six standard folders
+ * Builds the Core left-pane tree: every account, its six standard folders
  * (always present, even when empty) and any non-standard folders that contain mail.
  * Folder keys reuse the existing {@code mailbox_item.folder} values instead of
  * introducing a second folder enum.
@@ -26,6 +27,14 @@ import java.util.Map;
 public class MailboxTreeService {
     private static final String KIND_STANDARD = "standard";
     private static final String KIND_OTHER = "other";
+    private static final String STATUS_ACTIVE = "ACTIVE";
+    private static final String STATUS_DISCONNECTED = "DISCONNECTED";
+
+    /**
+     * Account badges intentionally match {@code MailboxItemMapper.countUnread},
+     * which only counts inbox and junk mail. Per-folder unread counts stay complete.
+     */
+    private static final Set<String> ACCOUNT_UNREAD_FOLDERS = Set.of("INBOX", "JUNK");
 
     /** Fixed order and Chinese labels required by the Core information architecture. */
     private static final List<StandardFolder> STANDARD_FOLDERS = List.of(
@@ -62,12 +71,14 @@ public class MailboxTreeService {
                 long total = count == null ? 0 : count.total();
                 long unread = count == null ? 0 : count.unread();
                 folders.add(new MailboxTreeFolder(standard.key(), standard.label(), KIND_STANDARD, total, unread));
-                accountUnread += unread;
+                if (ACCOUNT_UNREAD_FOLDERS.contains(standard.key())) {
+                    accountUnread += unread;
+                }
             }
 
             // A grouped row only exists when at least one visible item is in that folder,
             // so empty non-standard folders are naturally omitted. Sort by key for a
-            // stable tree across requests.
+            // stable tree across requests. Other folders never contribute to the account badge.
             List<Map.Entry<String, FolderCount>> others = counts.entrySet().stream()
                     .filter(entry -> !isStandard(entry.getKey()))
                     .sorted(Map.Entry.comparingByKey())
@@ -75,7 +86,6 @@ public class MailboxTreeService {
             for (Map.Entry<String, FolderCount> other : others) {
                 FolderCount count = other.getValue();
                 folders.add(new MailboxTreeFolder(other.getKey(), other.getKey(), KIND_OTHER, count.total(), count.unread()));
-                accountUnread += count.unread();
             }
 
             accounts.add(new MailboxTreeAccount(
@@ -83,6 +93,8 @@ public class MailboxTreeService {
                     account.email(),
                     providerKind(account.provider()),
                     displayName(account),
+                    connected(account),
+                    status(account),
                     accountUnread,
                     List.copyOf(folders)));
         }
@@ -115,6 +127,24 @@ public class MailboxTreeService {
         if ("PROJECT".equals(provider) || "PROJECT".equals(preset)) return "项目邮箱";
         if ("CUSTOM".equals(provider) || "CUSTOM".equals(preset)) return "IMAP / SMTP";
         return hasText(provider) ? provider : "IMAP / SMTP";
+    }
+
+    /**
+     * Native mailboxes are usable only while ACTIVE. Other providers are usable when
+     * a credential is still stored; their cached messages remain listed after disconnecting.
+     */
+    private static boolean connected(AccountRow account) {
+        if ("NATIVE".equals(normalize(account.provider()))) {
+            return STATUS_ACTIVE.equals(normalize(account.nativeStatus()));
+        }
+        return account.hasCredential();
+    }
+
+    private static String status(AccountRow account) {
+        if ("NATIVE".equals(normalize(account.provider()))) {
+            return hasText(account.nativeStatus()) ? account.nativeStatus().trim().toUpperCase(Locale.ROOT) : "UNKNOWN";
+        }
+        return account.hasCredential() ? STATUS_ACTIVE : STATUS_DISCONNECTED;
     }
 
     private static String normalize(String value) {

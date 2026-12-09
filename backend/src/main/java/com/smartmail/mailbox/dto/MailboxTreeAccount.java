@@ -7,6 +7,8 @@ public record MailboxTreeAccount(
         String email,
         String provider,
         String displayName,
+        boolean connected,
+        String status,
         long unreadCount,
         List<MailboxTreeFolder> folders
 ) {
