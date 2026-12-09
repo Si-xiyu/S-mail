@@ -61,7 +61,7 @@ describe('workspace cross-account regression', () => {
     store.pageSize = 20
   })
 
-  it('keeps the account source, attachment mark and account filter across pagination', async () => {
+  it('keeps the account source and attachment mark while paging a scoped inbox', async () => {
     vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
       records: [item({ itemId: 22, mailId: 102 })],
       total: 45,
@@ -69,14 +69,15 @@ describe('workspace cross-account regression', () => {
       pageSize: 20
     })
 
-    const wrapper = mount(MailList)
+    const wrapper = mount(MailList, { props: { selectedItemId: 21 } })
     await flushPromises()
 
     expect(wrapper.text()).toContain('writer@qq.com')
-    expect(wrapper.text()).toContain('📎')
-    expect((wrapper.find('select[aria-label="按邮箱账号筛选收件箱"]').element as HTMLSelectElement).value).toBe('7')
+    expect(wrapper.find('.attachment-icon').exists()).toBe(true)
+    expect(wrapper.find('.mail-row').classes()).toContain('selected')
+    expect(wrapper.find('select[aria-label="按邮箱账号筛选收件箱"]').exists()).toBe(false)
 
-    await wrapper.findAll('.header-right button').find(button => button.text() === '›')!.trigger('click')
+    await wrapper.find('button[aria-label="下一页"]').trigger('click')
     await flushPromises()
 
     expect(apiClient.listWorkspaceMailItems).toHaveBeenLastCalledWith(

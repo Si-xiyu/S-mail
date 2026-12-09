@@ -7,6 +7,9 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     port: 5173,
+    watch: {
+      ignored: ['**/.tmp/**', '**/e2e/.artifacts/**']
+    },
     proxy: {
       '/api': {
         target: apiTarget,
