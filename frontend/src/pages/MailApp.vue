@@ -6,7 +6,6 @@ import * as apiClient from '../api/client'
 import AccessControlDialog from '../components/AccessControlDialog.vue'
 import AppRail from '../components/AppRail.vue'
 import ComposeDialog from '../components/ComposeDialog.vue'
-import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import HelpDialog from '../components/HelpDialog.vue'
 import MailAccountsDialog from '../components/MailAccountsDialog.vue'
 import MailboxTree from '../components/MailboxTree.vue'
@@ -14,14 +13,13 @@ import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import MailList from '../components/MailList.vue'
 import NativeMailboxDialog from '../components/NativeMailboxDialog.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
-import SpacePlaceholder from '../components/SpacePlaceholder.vue'
 import AgentMailPage from './AgentMailPage.vue'
+import BotsPage from './BotsPage.vue'
 import NotificationsPage from './NotificationsPage.vue'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 
 type WorkspaceSpace = 'core' | 'agent-mail' | 'bots' | 'notifications'
-type PlaceholderSpace = Exclude<WorkspaceSpace, 'core'>
 
 const STANDARD_FOLDER_IDS = ['INBOX', 'DRAFTS', 'SENT', 'TRASH', 'JUNK', 'ARCHIVE']
 
@@ -37,7 +35,6 @@ const showAccessControl = ref(false)
 const showNativeMailboxes = ref(false)
 const accessInitialAccountId = ref<number | undefined>(undefined)
 const accessInitialTab = ref<'keys' | 'approvals'>('keys')
-const showGlobalAgent = ref(false)
 const showHelp = ref(false)
 const syncing = ref(false)
 const lastSyncedAt = ref<Date | null>(null)
@@ -50,7 +47,11 @@ let synchronizationInitialized = false
 let lastLoadedScope = ''
 
 const space = computed<WorkspaceSpace>(() => (route.meta.space as WorkspaceSpace) || 'core')
-const placeholderSpace = computed<'bots' | null>(() => (space.value === 'bots' ? 'bots' : null))
+const botId = computed(() => String(route.params.botId || '') || null)
+const openBotSession = (sessionId: number, selectedBotId: string, replace: boolean) => {
+  const target = { name: 'mail-bots', params: { botId: selectedBotId, sessionId } }
+  void (replace ? router.replace(target) : router.push(target))
+}
 
 const parseNumericParam = (value: unknown): number | null => {
   const raw = Array.isArray(value) ? value[0] : value
@@ -404,7 +405,6 @@ watch(pollInterval, value => {
           @accounts-click="showMailAccounts = true"
           @native-click="openNativeMailboxes"
           @access-click="openAccessControl()"
-          @global-agent-click="showGlobalAgent = true"
           @retry-accounts-click="loadTree"
         />
 
@@ -430,7 +430,13 @@ watch(pollInterval, value => {
 
       <AgentMailPage v-else-if="space === 'agent-mail'" @open-settings="showSettings = true" />
       <NotificationsPage v-else-if="space === 'notifications'" />
-      <SpacePlaceholder v-else-if="placeholderSpace" :space="placeholderSpace" />
+      <BotsPage
+        v-else-if="space === 'bots'"
+        :initial-bot-id="botId"
+        :initial-session-id="parseNumericParam(route.params.sessionId)"
+        @select-bot="id => router.push({ name: 'mail-bots', params: { botId: id, sessionId: '' } })"
+        @select-session="openBotSession"
+      />
     </main>
 
     <ComposeDialog v-model="showCompose" />
@@ -452,7 +458,6 @@ watch(pollInterval, value => {
       :syncing="syncing"
       @sync-now="pollMailbox(true)"
     />
-    <GlobalAgentDrawer v-model="showGlobalAgent" @open-item="selectMail" @open-settings="showSettings = true" />
     <HelpDialog v-model="showHelp" />
   </div>
 </template>

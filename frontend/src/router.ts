@@ -42,7 +42,7 @@ const routes: RouteRecordRaw[] = [
     meta: { space: 'agent-mail' }
   },
   {
-    path: '/mail/bots',
+    path: '/mail/bots/:botId?/:sessionId?',
     name: 'mail-bots',
     component: MailApp,
     meta: { space: 'bots' }

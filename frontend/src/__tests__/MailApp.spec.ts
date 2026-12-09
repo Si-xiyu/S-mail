@@ -5,7 +5,6 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as apiClient from '../api/client'
 import DailyBriefingCard from '../components/DailyBriefingCard.vue'
-import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import MailApp from '../pages/MailApp.vue'
 import { useMailStore } from '../stores/mailStore'
 import type { MailAccount, MailDetail, MailboxItem, MailboxTreeAccount, MailboxTreeFolder } from '../types/mail'
@@ -193,18 +192,6 @@ describe('MailApp route-level entry points', () => {
     const briefing = wrapper.findComponent(DailyBriefingCard)
     expect(briefing.exists()).toBe(true)
     briefing.vm.$emit('selectMail', 21)
-    await flushPromises()
-
-    expect(router.currentRoute.value.fullPath).toBe('/mail/core/8/INBOX/21')
-  })
-
-  it('resolves an account for a global assistant item before navigating', async () => {
-    vi.mocked(apiClient.getMailDetailByItem).mockResolvedValue(detailFor(21, 8))
-    const { wrapper, router } = await mountApp('/mail/core/1/INBOX')
-
-    const assistant = wrapper.findComponent(GlobalAgentDrawer)
-    expect(assistant.exists()).toBe(true)
-    assistant.vm.$emit('openItem', 21)
     await flushPromises()
 
     expect(router.currentRoute.value.fullPath).toBe('/mail/core/8/INBOX/21')

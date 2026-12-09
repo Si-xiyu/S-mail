@@ -14,7 +14,6 @@ import BotSessionList from '../views/bots/BotSessionList.vue'
 
 const props = withDefaults(
   defineProps<{
-    /** 预留给后续路由接入：/mail/bots/:botId?/:sessionId? 的参数。 */
     initialBotId?: string | null
     initialSessionId?: number | null
   }>(),
@@ -23,7 +22,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   selectBot: [botId: string]
-  selectSession: [sessionId: number]
+  selectSession: [sessionId: number, botId: string, replace: boolean]
   filterChange: [filter: BotSessionFilter]
 }>()
 
@@ -153,7 +152,7 @@ async function loadSessions(options: { autoSelect?: boolean } = {}) {
     const preferred = pendingInitialSessionId.value
     if (preferred !== null && list.some(session => session.id === preferred)) {
       pendingInitialSessionId.value = null
-      await selectSession(preferred)
+      await selectSession(preferred, true)
       return
     }
 
@@ -162,7 +161,7 @@ async function loadSessions(options: { autoSelect?: boolean } = {}) {
     }
 
     if (options.autoSelect !== false && list.length) {
-      await selectSession(list[0].id)
+      await selectSession(list[0].id, true)
       return
     }
 
@@ -178,7 +177,7 @@ async function loadSessions(options: { autoSelect?: boolean } = {}) {
   }
 }
 
-async function selectSession(sessionId: number) {
+async function selectSession(sessionId: number, replace = false) {
   const changingSession = selectedSessionId.value !== sessionId
   if (changingSession) {
     draft.value = ''
@@ -196,7 +195,7 @@ async function selectSession(sessionId: number) {
     const detail = await apiClient.getBotSession(sessionId)
     if (token !== detailToken || selectedSessionId.value !== sessionId) return
     sessionDetail.value = detail
-    emit('selectSession', sessionId)
+    emit('selectSession', sessionId, detail.botId, replace)
   } catch (error) {
     if (token !== detailToken) return
     sessionDetail.value = null
@@ -236,7 +235,7 @@ async function startNewSession() {
     const detail = await createSession()
     if (!detail) return
     draft.value = ''
-    emit('selectSession', detail.id)
+    emit('selectSession', detail.id, detail.botId, false)
     await loadSessions({ autoSelect: false })
   } catch (error) {
     sessionsError.value = errorMessage(error, '新建会话失败')
@@ -361,7 +360,9 @@ watch(
   () => props.initialSessionId,
   value => {
     if (value === null || value === undefined || value === selectedSessionId.value) return
-    void selectSession(value)
+    if (filter.value === 'run') filter.value = 'all'
+    pendingInitialSessionId.value = value
+    void loadSessions({ autoSelect: true })
   }
 )
 
