@@ -112,7 +112,7 @@ const fillDemoAccount = (email: string) => {
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: var(--bg-app);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
 }
 
@@ -120,9 +120,9 @@ const fillDemoAccount = (email: string) => {
   width: 100%;
   max-width: 400px;
   padding: 40px;
-  background: white;
+  background: var(--bg-surface);
   border-radius: 12px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 10px 40px var(--shadow-overlay);
 }
 
 .logo {
@@ -133,14 +133,14 @@ const fillDemoAccount = (email: string) => {
 .logo h1 {
   margin: 0;
   font-size: 28px;
-  font-weight: 700;
-  color: #333;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .logo p {
   margin: 8px 0 0 0;
   font-size: 14px;
-  color: #999;
+  color: var(--text-tertiary);
 }
 
 :deep(.el-form) {
@@ -165,7 +165,7 @@ const fillDemoAccount = (email: string) => {
 .register-link {
   text-align: center;
   font-size: 14px;
-  color: #666;
+  color: var(--text-secondary);
 }
 
 .register-link :deep(.el-button) {
@@ -176,10 +176,10 @@ const fillDemoAccount = (email: string) => {
 .demo-box {
   margin-top: 18px;
   padding-top: 14px;
-  border-top: 1px dashed #e5e7eb;
+  border-top: 1px dashed var(--border);
   text-align: center;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .demo-box p {
@@ -194,9 +194,9 @@ const fillDemoAccount = (email: string) => {
 }
 
 .demo-buttons button {
-  border: 1px solid #ddd6fe;
-  background: #f5f3ff;
-  color: #4338ca;
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--text-primary);
   border-radius: 6px;
   padding: 4px 8px;
   font-size: 11px;

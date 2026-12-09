@@ -1,5 +1,18 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import {
+  Bot,
+  MailOpen,
+  Paperclip,
+  PenLine,
+  RefreshCw,
+  Settings,
+  Star,
+  TriangleAlert,
+  Undo2,
+  Wrench,
+  X
+} from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { STANDARD_FOLDER_IDS, useMailStore } from '../stores/mailStore'
@@ -15,7 +28,11 @@ import type {
 import { sanitizeHtml } from '../utils/sanitizeHtml'
 import PreSendCheckModal from './PreSendCheckModal.vue'
 
-const props = defineProps<{ itemId?: number | null }>()
+const props = defineProps<{
+  itemId?: number | null
+  accountId?: number | null
+  embedded?: boolean
+}>()
 const emit = defineEmits<{ close: []; openSettings: [] }>()
 const mailStore = useMailStore()
 
@@ -23,6 +40,8 @@ const detail = ref<MailDetail | null>(null)
 const workspaceDetail = ref<WorkspaceMailDetail | null>(null)
 const thread = ref<ThreadMessage[]>([])
 const loading = ref(false)
+const loadError = ref<string | null>(null)
+let loadSequence = 0
 const replyMode = ref<'none' | 'reply' | 'forward'>('none')
 const replyTo = ref('')
 const replyContent = ref('')
@@ -79,40 +98,61 @@ const displayCategories = computed(() => {
   return detail.value?.categories || []
 })
 
+const clearLoadedDetail = () => {
+  detail.value = null
+  workspaceDetail.value = null
+  thread.value = []
+  agentMessages.value = []
+  loadError.value = null
+}
+
 const load = async () => {
-  if (!props.itemId) {
-    detail.value = null
-    workspaceDetail.value = null
-    thread.value = []
-    agentMessages.value = []
+  const sequence = ++loadSequence
+  const itemId = props.itemId
+  const accountId = props.accountId ?? undefined
+  replyMode.value = 'none'
+  if (!itemId) {
+    loading.value = false
+    clearLoadedDetail()
     return
   }
+
   loading.value = true
-  replyMode.value = 'none'
-  agentSessionId.value = `item_${props.itemId}_${Date.now()}`
-  agentMessages.value = []
+  clearLoadedDetail()
+  agentSessionId.value = `item_${itemId}_${Date.now()}`
   try {
     const [mailRes, wsRes] = await Promise.all([
-      mailStore.getMailDetailByItem(props.itemId, true),
-      mailStore.aiEnabled ? mailStore.getWorkspaceDetail(props.itemId, true) : Promise.resolve(null)
+      mailStore.getMailDetailByItem(itemId, true, accountId),
+      mailStore.aiEnabled ? mailStore.getWorkspaceDetail(itemId, true, accountId) : Promise.resolve(null)
     ])
+    if (sequence !== loadSequence) return
+    if (!mailRes) {
+      loadError.value = '邮件加载失败，请重试'
+      return
+    }
+
     detail.value = mailRes
     workspaceDetail.value = wsRes
-    if (mailRes) {
-      thread.value = await mailStore.getMailThread(mailRes.mailId, true)
-      if (!mailRes.read && mailRes.folder !== 'DRAFTS') {
+    const threadRes = await mailStore.getMailThread(mailRes.mailId, true, accountId)
+    if (sequence !== loadSequence) return
+    thread.value = threadRes
+    if (!mailRes.read && mailRes.folder !== 'DRAFTS') {
+      try {
         await mailStore.markMailRead(mailRes.itemId, true)
         mailRes.read = true
+      } catch (error) {
+        ElMessage.error(error instanceof Error ? error.message : '更新已读状态失败')
       }
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '加载邮件失败')
+    if (sequence !== loadSequence) return
+    loadError.value = error instanceof Error ? error.message : '加载邮件失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 
-watch(() => props.itemId, load, { immediate: true })
+watch([() => props.itemId, () => props.accountId], load, { immediate: true })
 
 const startReply = () => {
   if (!detail.value) return
@@ -435,24 +475,42 @@ const cancelAction = (action: AgentPendingAction) => {
 
 <template>
   <transition name="drawer">
-    <div v-if="itemId" class="drawer-overlay" @click.self="emit('close')">
-      <aside class="drawer-panel">
-        <header class="drawer-header">
-          <button type="button" @click="emit('close')">✕ 关闭</button>
+    <div
+      v-if="props.embedded || itemId"
+      :class="props.embedded ? 'detail-embed' : 'drawer-overlay'"
+      @click.self="!props.embedded && emit('close')"
+    >
+      <aside class="drawer-panel" :class="{ 'embed-panel': props.embedded }">
+        <header v-if="itemId && (detail || !props.embedded)" class="drawer-header">
+          <button v-if="!props.embedded" type="button" @click="emit('close')">
+            <X :size="14" :stroke-width="1.5" />
+            关闭
+          </button>
           <div v-if="detail" class="header-actions">
-            <button type="button" @click="toggleStar">{{ detail.starred ? '★ 已标星' : '☆ 标星' }}</button>
+            <button type="button" @click="toggleStar">
+              <Star :size="14" :stroke-width="1.5" :fill="detail.starred ? 'currentColor' : 'none'" />
+              {{ detail.starred ? '已标星' : '标星' }}
+            </button>
             <select v-model="labelSelectValue" aria-label="添加标签" @change="assignLabel">
-              <option value="">+ 添加标签</option>
+              <option value="">添加标签</option>
               <option v-for="label in customLabels" :key="label.id" :value="label.id">{{ label.name }}</option>
             </select>
             <button v-if="isTrash" type="button" @click="restoreMail">恢复</button>
-            <button v-else-if="!isSent && !isDraft" type="button" @click="moveToJunk">移至 Junk</button>
+            <button v-else-if="!isSent && !isDraft" type="button" @click="moveToJunk">移至垃圾邮件</button>
             <button type="button" class="danger-btn" @click="deleteMail">{{ isTrash ? '永久删除' : '删除' }}</button>
           </div>
         </header>
 
         <div v-if="loading" class="state">正在加载邮件…</div>
-        <div v-else-if="!detail" class="state">{{ mailStore.error || '邮件不存在' }}</div>
+        <div v-else-if="loadError" class="state error-detail" role="alert">
+          <TriangleAlert :size="22" :stroke-width="1.5" aria-hidden="true" />
+          <span>{{ loadError }}</span>
+          <button type="button" @click="load">重试</button>
+        </div>
+        <div v-else-if="!detail" class="state empty-detail">
+          <MailOpen :size="28" :stroke-width="1.25" aria-hidden="true" />
+          <span>{{ props.embedded ? '选择一封邮件开始阅读' : '邮件不存在' }}</span>
+        </div>
         <div v-else class="drawer-content">
           <h1>{{ detail.subject }}</h1>
           <div class="meta">
@@ -474,10 +532,16 @@ const cancelAction = (action: AgentPendingAction) => {
               v-for="cat in displayCategories"
               :key="cat.id ?? cat.name"
               class="category-chip"
-              :style="{ borderColor: cat.color, color: cat.color }"
             >
               {{ cat.name }}
-              <button v-if="cat.id !== null" type="button" @click="removeCategory(cat.id)">×</button>
+              <button
+                v-if="cat.id !== null"
+                type="button"
+                aria-label="移除标签"
+                @click="removeCategory(cat.id)"
+              >
+                <X :size="12" :stroke-width="1.5" />
+              </button>
             </span>
           </div>
 
@@ -485,7 +549,8 @@ const cancelAction = (action: AgentPendingAction) => {
           <section v-if="mailStore.aiEnabled && workspaceDetail" class="ai-card">
             <div class="ai-card-header">
               <div class="ai-title">
-                <span>✨ AI 智能分析</span>
+                <Bot :size="15" :stroke-width="1.5" aria-hidden="true" />
+                <span>AI 智能分析</span>
                 <span class="status-pill" :class="workspaceDetail.analysis.status.toLowerCase()">
                   {{ workspaceDetail.analysis.status }}
                 </span>
@@ -493,7 +558,8 @@ const cancelAction = (action: AgentPendingAction) => {
                   v-if="workspaceDetail.analysis.mode === 'llm'"
                   class="engine-pill llm"
                 >
-                  🤖 {{ workspaceDetail.analysis.model || workspaceDetail.analysis.provider }}
+                  <Bot :size="12" :stroke-width="1.5" aria-hidden="true" />
+                  {{ workspaceDetail.analysis.model || workspaceDetail.analysis.provider }}
                 </span>
                 <button
                   v-else
@@ -502,11 +568,13 @@ const cancelAction = (action: AgentPendingAction) => {
                   title="点击配置自己的大模型 API"
                   @click="emit('openSettings')"
                 >
-                  ⚙ 规则模式 · 配置 API
+                  <Settings :size="12" :stroke-width="1.5" aria-hidden="true" />
+                  规则模式 · 配置 API
                 </button>
               </div>
               <button type="button" class="retry-btn" :disabled="retryingAnalysis" @click="retryAnalysis">
-                {{ retryingAnalysis ? '分析中…' : '🔄 重新分析' }}
+                <RefreshCw :size="13" :stroke-width="1.5" aria-hidden="true" />
+                {{ retryingAnalysis ? '分析中…' : '重新分析' }}
               </button>
             </div>
 
@@ -522,7 +590,10 @@ const cancelAction = (action: AgentPendingAction) => {
               class="risk-alert"
               :class="workspaceDetail.analysis.riskLevel?.toLowerCase()"
             >
-              <strong>⚠ 安全风险提示（{{ workspaceDetail.analysis.riskLevel }}）</strong>
+              <strong>
+                <TriangleAlert :size="13" :stroke-width="1.5" aria-hidden="true" />
+                安全风险提示（{{ workspaceDetail.analysis.riskLevel }}）
+              </strong>
               <ul>
                 <li v-for="(hint, idx) in workspaceDetail.analysis.riskHints" :key="idx">{{ hint }}</li>
               </ul>
@@ -556,7 +627,8 @@ const cancelAction = (action: AgentPendingAction) => {
               type="button"
               @click="downloadAttachment(attachment.id, attachment.fileName)"
             >
-              📎 {{ attachment.fileName }} · {{ Math.max(1, Math.ceil(attachment.fileSize / 1024)) }} KB
+              <Paperclip :size="14" :stroke-width="1.5" aria-hidden="true" />
+              {{ attachment.fileName }} · {{ Math.max(1, Math.ceil(attachment.fileSize / 1024)) }} KB
             </button>
           </section>
 
@@ -571,7 +643,8 @@ const cancelAction = (action: AgentPendingAction) => {
               :disabled="generatingDraft"
               @click="generateAiDraft"
             >
-              {{ generatingDraft ? '生成草稿中…' : '✨ AI 生成回复草稿' }}
+              <PenLine :size="14" :stroke-width="1.5" aria-hidden="true" />
+              {{ generatingDraft ? '生成草稿中…' : 'AI 生成回复草稿' }}
             </button>
           </div>
 
@@ -587,10 +660,12 @@ const cancelAction = (action: AgentPendingAction) => {
                 :disabled="polishingReply"
                 @click="showReplyPolish = !showReplyPolish"
               >
-                {{ polishingReply ? '润色中…' : '✨ AI 润色' }}
+                <PenLine :size="13" :stroke-width="1.5" aria-hidden="true" />
+                {{ polishingReply ? '润色中…' : 'AI 润色' }}
               </button>
               <button v-if="replyUndoBackup !== null" type="button" class="polish-undo" @click="undoReplyPolish">
-                ↩ 撤销润色
+                <Undo2 :size="13" :stroke-width="1.5" aria-hidden="true" />
+                撤销润色
               </button>
               <div v-if="showReplyPolish" class="polish-chips">
                 <button
@@ -606,7 +681,7 @@ const cancelAction = (action: AgentPendingAction) => {
             </div>
             <textarea v-model="replyContent" :placeholder="replyMode === 'reply' ? '撰写回复' : '补充转发说明'"></textarea>
             <div>
-              <button type="button" :disabled="sending || checkingReply" @click="sendReply">
+              <button type="button" class="send-button" :disabled="sending || checkingReply" @click="sendReply">
                 {{ checkingReply ? '检查中…' : sending ? '发送中…' : '发送' }}
               </button>
               <button type="button" class="cancel" @click="replyMode = 'none'">取消</button>
@@ -624,7 +699,10 @@ const cancelAction = (action: AgentPendingAction) => {
           <!-- 当前邮件 Agent 对话区 -->
           <section v-if="mailStore.aiEnabled" class="agent-box">
             <div class="agent-header">
-              <strong>🤖 当前邮件助手</strong>
+              <strong>
+                <Bot :size="14" :stroke-width="1.5" aria-hidden="true" />
+                当前邮件助手
+              </strong>
               <div class="quick-chips">
                 <button type="button" @click="askCurrentMailAgent('这封邮件需要我做什么？')">需要我做什么</button>
                 <button type="button" @click="askCurrentMailAgent('这封邮件安全吗？')">安全检查</button>
@@ -637,9 +715,13 @@ const cancelAction = (action: AgentPendingAction) => {
                 <div class="agent-bubble">
                   <p>{{ msg.text }}</p>
                   <div v-if="msg.role === 'assistant' && msg.mode" class="msg-engine-row">
-                    <span v-if="msg.mode === 'llm'">🤖 {{ msg.model || 'LLM' }}</span>
+                    <span v-if="msg.mode === 'llm'">
+                      <Bot :size="12" :stroke-width="1.5" aria-hidden="true" />
+                      {{ msg.model || 'LLM' }}
+                    </span>
                     <span v-else>
-                      ⚙ 规则降级{{ msg.fallbackReason ? '（' + msg.fallbackReason + '）' : '' }}
+                      <Settings :size="12" :stroke-width="1.5" aria-hidden="true" />
+                      规则降级{{ msg.fallbackReason ? '（' + msg.fallbackReason + '）' : '' }}
                     </span>
                     <button
                       v-if="msg.mode !== 'llm'"
@@ -651,7 +733,10 @@ const cancelAction = (action: AgentPendingAction) => {
                     </button>
                   </div>
                   <div v-if="msg.toolCalls && msg.toolCalls.length" class="tool-pills">
-                    <span v-for="(tc, ti) in msg.toolCalls" :key="ti">🔧 {{ tc.tool }} ({{ tc.status }})</span>
+                    <span v-for="(tc, ti) in msg.toolCalls" :key="ti">
+                      <Wrench :size="11" :stroke-width="1.5" aria-hidden="true" />
+                      {{ tc.tool }} ({{ tc.status }})
+                    </span>
                   </div>
                   <div v-if="msg.pendingActions && msg.pendingActions.length" class="action-cards">
                     <div v-for="act in msg.pendingActions" :key="act.actionId" class="action-card">
@@ -688,13 +773,59 @@ const cancelAction = (action: AgentPendingAction) => {
 </template>
 
 <style scoped>
+.detail-embed {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.embed-panel {
+  width: 100%;
+  height: 100%;
+  box-shadow: none;
+}
+
+.embed-panel .drawer-header {
+  justify-content: flex-end;
+}
+
+.empty-detail,
+.error-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.error-detail {
+  color: var(--danger);
+}
+
+.error-detail button {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.error-detail button:hover {
+  background: var(--bg-hover);
+}
+
 .drawer-overlay {
   position: fixed;
   inset: 0;
   z-index: 300;
   display: flex;
   justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.28);
+  background: var(--backdrop);
 }
 
 .drawer-panel {
@@ -702,8 +833,8 @@ const cancelAction = (action: AgentPendingAction) => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  box-shadow: -12px 0 35px rgba(15, 23, 42, 0.18);
+  background: var(--bg-surface);
+  box-shadow: -12px 0 35px var(--shadow-overlay);
 }
 
 .drawer-header {
@@ -712,22 +843,25 @@ const cancelAction = (action: AgentPendingAction) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
 }
 
 .drawer-header button,
 .drawer-header select {
-  border: 1px solid #d1d5db;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
   border-radius: 7px;
-  background: #fff;
+  background: var(--bg-surface);
   padding: 6px 10px;
   font-size: 12px;
   cursor: pointer;
 }
 
 .danger-btn {
-  color: #dc2626 !important;
-  border-color: #fecaca !important;
+  color: var(--danger) !important;
+  border-color: var(--danger) !important;
 }
 
 .header-actions {
@@ -744,7 +878,7 @@ const cancelAction = (action: AgentPendingAction) => {
 h1 {
   margin: 0 0 18px;
   font-size: 22px;
-  color: #111827;
+  color: var(--text-primary);
 }
 
 .meta {
@@ -757,11 +891,11 @@ h1 {
 .meta small {
   display: block;
   margin-top: 2px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .meta time {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
@@ -771,9 +905,9 @@ h1 {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  color: #4338ca;
-  background: #e0e7ff;
-  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  font-weight: 600;
 }
 
 .tag-strip {
@@ -786,19 +920,19 @@ h1 {
 .priority-pill {
   font-size: 12px;
   padding: 2px 9px;
-  border-radius: 999px;
-  background: #f3f4f6;
-  color: #374151;
+  border-radius: var(--radius-xs);
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .priority-pill.urgent {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .priority-pill.high {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning-strong);
 }
 
 .category-chip {
@@ -807,7 +941,7 @@ h1 {
   gap: 4px;
   font-size: 12px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   border: 1px solid;
 }
 
@@ -823,8 +957,8 @@ h1 {
 .ai-card {
   margin-top: 18px;
   padding: 14px 16px;
-  background: #f8faff;
-  border: 1px solid #dbeafe;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: 10px;
 }
 
@@ -840,41 +974,53 @@ h1 {
   align-items: center;
   gap: 8px;
   font-weight: 600;
-  color: #1e3a8a;
+  color: var(--text-primary);
   font-size: 14px;
 }
 
 .status-pill {
   font-size: 11px;
   padding: 1px 7px;
-  border-radius: 999px;
-  background: #e0e7ff;
-  color: #3730a3;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--text-primary);
 }
 
 .engine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 11px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   border: 0;
 }
 
+.msg-engine-row span,
+.agent-header strong,
+.retry-btn,
+.risk-alert strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .engine-pill.llm {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-soft);
+  color: var(--success-strong);
 }
 
 .engine-pill.rules {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning-strong);
   cursor: pointer;
 }
 
 .fallback-banner {
   font-size: 12px;
-  color: #92400e;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--warning-strong);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
   border-radius: 6px;
   padding: 6px 10px;
   margin-bottom: 10px;
@@ -886,13 +1032,13 @@ h1 {
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .config-link-btn {
   border: 0;
   background: transparent;
-  color: #4f46e5;
+  color: var(--text-primary);
   padding: 0;
   font-size: 11px;
   cursor: pointer;
@@ -900,9 +1046,9 @@ h1 {
 }
 
 .retry-btn {
-  border: 1px solid #bfdbfe;
-  background: #fff;
-  color: #1d4ed8;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--accent-strong);
   border-radius: 6px;
   padding: 4px 10px;
   font-size: 12px;
@@ -913,16 +1059,16 @@ h1 {
   padding: 10px 12px;
   border-radius: 8px;
   margin-bottom: 10px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  color: var(--danger);
   font-size: 13px;
 }
 
 .risk-alert.medium {
-  background: #fffbeb;
-  border-color: #fde68a;
-  color: #92400e;
+  background: var(--warning-soft);
+  border-color: var(--warning);
+  color: var(--warning-strong);
 }
 
 .risk-alert ul,
@@ -935,12 +1081,12 @@ h1 {
 
 .summary-box {
   font-size: 13px;
-  color: #1f2937;
+  color: var(--text-primary);
 }
 
 .summary-empty {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .body,
@@ -948,7 +1094,7 @@ h1 {
   margin-top: 22px;
   white-space: pre-wrap;
   line-height: 1.75;
-  color: #1f2937;
+  color: var(--text-primary);
   font-size: 14px;
 }
 
@@ -958,12 +1104,12 @@ h1 {
 
 .thread details {
   padding: 10px 0;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
 }
 
 .thread summary {
   cursor: pointer;
-  color: #4b5563;
+  color: var(--text-secondary);
   font-size: 13px;
 }
 
@@ -982,9 +1128,9 @@ h1 {
   padding: 9px 12px;
   margin: 6px 0;
   text-align: left;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #f9fafb;
+  background: var(--bg-panel);
   cursor: pointer;
 }
 
@@ -994,7 +1140,7 @@ h1 {
   flex-wrap: wrap;
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border);
 }
 
 .reply-actions button,
@@ -1002,19 +1148,19 @@ h1 {
   padding: 8px 16px;
   border: 0;
   border-radius: 8px;
-  color: #fff;
-  background: #4f46e5;
+  color: var(--bg-surface);
+  background: var(--text-primary);
   cursor: pointer;
   font-size: 13px;
 }
 
 .reply-actions button.secondary {
-  background: #e5e7eb;
-  color: #374151;
+  background: var(--border);
+  color: var(--text-primary);
 }
 
 .reply-actions button.ai-draft-btn {
-  background: #7c3aed;
+  background: var(--text-primary);
 }
 
 .reply-panel {
@@ -1026,7 +1172,7 @@ h1 {
 .reply-panel input,
 .reply-panel textarea {
   padding: 10px 12px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   font: inherit;
 }
@@ -1037,9 +1183,14 @@ h1 {
 }
 
 .reply-panel button.cancel {
-  color: #374151;
-  background: #e5e7eb;
+  color: var(--text-primary);
+  background: var(--bg-hover);
   margin-left: 8px;
+}
+
+.reply-panel button.send-button {
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .reply-polish-bar {
@@ -1050,17 +1201,17 @@ h1 {
 }
 
 .reply-polish-bar .polish-toggle {
-  background: #eef2ff;
-  color: #4338ca;
-  border: 1px solid #c7d2fe;
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
   padding: 4px 10px;
   font-size: 12px;
 }
 
 .reply-polish-bar .polish-undo {
-  background: #fffbeb;
-  color: #92400e;
-  border: 1px solid #fde68a;
+  background: var(--warning-soft);
+  color: var(--warning-strong);
+  border: 1px solid var(--warning);
   padding: 4px 10px;
   font-size: 12px;
 }
@@ -1072,10 +1223,10 @@ h1 {
 }
 
 .polish-chips button {
-  background: #fff;
-  color: #374151;
-  border: 1px solid #d1d5db;
-  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
   padding: 3px 9px;
   font-size: 11px;
 }
@@ -1083,9 +1234,9 @@ h1 {
 .agent-box {
   margin-top: 24px;
   padding: 14px 16px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  background: #fafafa;
+  background: var(--bg-panel);
 }
 
 .agent-header {
@@ -1104,10 +1255,10 @@ h1 {
 }
 
 .quick-chips button {
-  border: 1px solid #ddd6fe;
-  background: #fff;
-  color: #5b21b6;
-  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
   padding: 3px 10px;
   font-size: 12px;
   cursor: pointer;
@@ -1126,13 +1277,13 @@ h1 {
 }
 
 .agent-msg.user .agent-bubble {
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
 }
 
 .agent-bubble {
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;
@@ -1150,7 +1301,13 @@ h1 {
   gap: 6px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-secondary);
+}
+
+.tool-pills span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .action-cards {
@@ -1166,14 +1323,14 @@ h1 {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  background: #f5f3ff;
-  border: 1px solid #ddd6fe;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
 }
 
 .action-info small {
   display: block;
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 11px;
 }
 
@@ -1184,8 +1341,8 @@ h1 {
 
 .action-btns .confirm {
   border: 0;
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
   border-radius: 6px;
   padding: 5px 10px;
   font-size: 12px;
@@ -1193,9 +1350,9 @@ h1 {
 }
 
 .action-btns .cancel {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   border-radius: 6px;
   padding: 5px 10px;
   font-size: 12px;
@@ -1205,7 +1362,7 @@ h1 {
 .action-done {
   font-size: 11px;
   font-weight: 600;
-  color: #047857;
+  color: var(--success-strong);
 }
 
 .agent-input-row {
@@ -1215,7 +1372,7 @@ h1 {
 
 .agent-input-row input {
   flex: 1;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 13px;
@@ -1223,8 +1380,8 @@ h1 {
 
 .agent-input-row button {
   border: 0;
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
   border-radius: 8px;
   padding: 8px 14px;
   cursor: pointer;
@@ -1232,7 +1389,7 @@ h1 {
 
 .state {
   margin: auto;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .drawer-enter-active,

@@ -22,13 +22,41 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/mail',
-    component: MailApp
+    redirect: to => ({ path: '/mail/core', query: to.query })
+  },
+  {
+    path: '/mail/core/:accountId?/:folder?/:itemId?',
+    name: 'mail-core',
+    component: MailApp,
+    meta: { space: 'core' }
+  },
+  {
+    path: '/mail/agent-mail',
+    name: 'mail-agent-mail',
+    component: MailApp,
+    meta: { space: 'agent-mail' }
+  },
+  {
+    path: '/mail/bots',
+    name: 'mail-bots',
+    component: MailApp,
+    meta: { space: 'bots' }
+  },
+  {
+    path: '/mail/notifications',
+    name: 'mail-notifications',
+    component: MailApp,
+    meta: { space: 'notifications' }
+  },
+  {
+    path: '/mail/:pathMatch(.*)*',
+    redirect: to => ({ path: '/mail/core', query: to.query })
   },
   {
     path: '/',
     redirect: () => {
       const token = localStorage.getItem('smartmail_token')
-      return token ? '/mail' : '/auth/login'
+      return token ? '/mail/core' : '/auth/login'
     }
   }
 ]
@@ -60,7 +88,7 @@ router.beforeEach(
 
     // 访问认证页面时，如果已登录则重定向到邮件应用
     if (to.path.startsWith('/auth') && token) {
-      next('/mail')
+      next('/mail/core')
       return
     }
 

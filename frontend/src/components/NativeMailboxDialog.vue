@@ -283,13 +283,13 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
 </template>
 
 <style scoped>
-.intro { margin: 0 0 14px; color: #475569; font-size: 13px; line-height: 1.6; }
-.create-section, .list-section { border-top: 1px solid #e2e8f0; padding-top: 14px; margin-top: 14px; }
-.create-section h3, .list-section h3, .delete-result h3 { margin: 0 0 10px; font-size: 14px; color: #111827; }
+.intro { margin: 0 0 14px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.create-section, .list-section { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 14px; }
+.create-section h3, .list-section h3, .delete-result h3 { margin: 0 0 10px; font-size: 14px; color: var(--text-primary); }
 .create-form { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(180px, 1fr) auto; gap: 10px; align-items: end; }
-.create-form label { display: grid; gap: 4px; font-size: 12px; color: #475569; }
+.create-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 .create-form input {
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   min-height: 34px;
   padding: 4px 8px;
@@ -298,9 +298,9 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
   width: 100%;
 }
 .address-input { display: flex; align-items: center; gap: 6px; }
-.domain-suffix { font-size: 12px; color: #64748b; white-space: nowrap; }
-.hint { margin: 8px 0 0; color: #64748b; font-size: 12px; line-height: 1.5; }
-.error-text { color: #b91c1c; font-size: 12px; margin: 6px 0 0; }
+.domain-suffix { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.hint { margin: 8px 0 0; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.error-text { color: var(--danger); font-size: 12px; margin: 6px 0 0; }
 .primary-btn, .secondary-btn, .danger-btn {
   border-radius: 8px;
   min-height: 34px;
@@ -309,28 +309,28 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
   font-weight: 600;
   cursor: pointer;
 }
-.primary-btn { border: 0; background: #4f46e5; color: #fff; }
-.secondary-btn { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
-.danger-btn { border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; }
+.primary-btn { border: 0; background: var(--text-primary); color: var(--bg-surface); }
+.secondary-btn { border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary); }
+.danger-btn { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); }
 .primary-btn:disabled, .secondary-btn:disabled, .danger-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.link-btn { border: 0; background: transparent; color: #4338ca; font-size: 12px; cursor: pointer; padding: 0; }
-.empty-hint { color: #64748b; font-size: 13px; }
+.link-btn { border: 0; background: transparent; color: var(--text-primary); font-size: 12px; cursor: pointer; padding: 0; }
+.empty-hint { color: var(--text-secondary); font-size: 13px; }
 .mailbox-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
-.mailbox-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; }
+.mailbox-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
 .mailbox-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .mailbox-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mailbox-actions { display: flex; gap: 8px; }
-.status-chip { padding: 1px 8px; border-radius: 999px; font-size: 11px; background: #f3f4f6; color: #4b5563; }
-.status-chip.status-active { background: #ecfdf5; color: #047857; }
-.status-chip.status-deleting { background: #fef3c7; color: #b45309; }
-.generation-tag { padding: 1px 6px; border-radius: 4px; background: #eef2ff; color: #4338ca; font-size: 11px; }
-.mailbox-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: #64748b; }
-.delete-panel { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #fecaca; }
-.delete-warning { margin: 0 0 8px; color: #b91c1c; font-size: 12px; line-height: 1.6; }
-.delete-panel label { display: grid; gap: 4px; font-size: 12px; color: #475569; }
+.status-chip { padding: 1px 8px; border-radius: var(--radius-xs); font-size: 11px; background: var(--bg-hover); color: var(--text-secondary); }
+.status-chip.status-active { background: var(--success-soft); color: var(--success-strong); }
+.status-chip.status-deleting { background: var(--warning-soft); color: var(--warning-strong); }
+.generation-tag { padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--text-primary); font-size: 11px; }
+.mailbox-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
+.delete-panel { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--danger); }
+.delete-warning { margin: 0 0 8px; color: var(--danger); font-size: 12px; line-height: 1.6; }
+.delete-panel label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 .delete-panel input {
-  border: 1px solid #fca5a5;
+  border: 1px solid var(--danger);
   border-radius: 6px;
   min-height: 34px;
   padding: 4px 8px;
@@ -338,7 +338,7 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
   max-width: 340px;
 }
 .delete-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.delete-result { margin-top: 14px; border: 1px solid #a7f3d0; background: #ecfdf5; border-radius: 10px; padding: 12px; color: #047857; }
+.delete-result { margin-top: 14px; border: 1px solid var(--success); background: var(--success-soft); border-radius: 10px; padding: 12px; color: var(--success-strong); }
 .delete-result p { margin: 0 0 6px; font-size: 13px; }
 .delete-result ul { margin: 0 0 8px; padding-left: 18px; font-size: 12px; line-height: 1.7; }
 </style>

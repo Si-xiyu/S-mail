@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Bot, Settings, ShieldAlert } from 'lucide-vue-next'
 import type { PreSendCheckResponse } from '../types/mail'
 
 defineProps<{
@@ -24,11 +25,16 @@ const severityLabel = (sev: string) => {
     <div class="presend-modal" role="dialog" aria-label="发送前 AI 检查提醒">
       <header class="presend-header">
         <div>
-          <strong>🛡 发送前 AI 检查提醒</strong>
+          <strong>
+            <ShieldAlert :size="14" :stroke-width="1.5" aria-hidden="true" />
+            发送前 AI 检查提醒
+          </strong>
           <small>检测到以下可能需要确认或优化的地方</small>
         </div>
         <span class="engine-badge">
-          {{ result.mode === 'llm' ? `🤖 ${result.model || 'LLM'}` : '⚙ 规则检查' }}
+          <Bot v-if="result.mode === 'llm'" :size="11" :stroke-width="1.5" aria-hidden="true" />
+          <Settings v-else :size="11" :stroke-width="1.5" aria-hidden="true" />
+          {{ result.mode === 'llm' ? (result.model || 'LLM') : '规则检查' }}
         </span>
       </header>
 
@@ -71,7 +77,7 @@ const severityLabel = (sev: string) => {
   position: fixed;
   inset: 0;
   z-index: 900;
-  background: rgba(15, 23, 42, 0.36);
+  background: var(--shadow-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -82,10 +88,10 @@ const severityLabel = (sev: string) => {
   width: min(520px, 95vw);
   max-height: 85vh;
   overflow-y: auto;
-  background: #fff;
+  background: var(--bg-surface);
   border-radius: 12px;
   padding: 18px 20px;
-  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.24);
+  box-shadow: 0 18px 45px var(--shadow-overlay);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -98,14 +104,21 @@ const severityLabel = (sev: string) => {
   gap: 10px;
 }
 
+.presend-header strong,
+.engine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .presend-header strong {
   font-size: 15px;
-  color: #111827;
+  color: var(--text-primary);
 }
 
 .presend-header small {
   display: block;
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
   margin-top: 2px;
 }
@@ -113,9 +126,9 @@ const severityLabel = (sev: string) => {
 .engine-badge {
   font-size: 11px;
   padding: 2px 8px;
-  border-radius: 999px;
-  background: #eef2ff;
-  color: #4338ca;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--text-primary);
   white-space: nowrap;
 }
 
@@ -134,14 +147,14 @@ const severityLabel = (sev: string) => {
   gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
   font-size: 13px;
 }
 
 .issue-item.high {
-  background: #fef2f2;
-  border-color: #fecaca;
+  background: var(--danger-soft);
+  border-color: var(--danger);
 }
 
 .sev-pill {
@@ -149,19 +162,19 @@ const severityLabel = (sev: string) => {
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--border);
   white-space: nowrap;
 }
 
 .issue-body p {
   margin: 4px 0 0;
-  color: #4b5563;
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
 .suggestion-box {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
   font-size: 12px;
@@ -170,21 +183,21 @@ const severityLabel = (sev: string) => {
 .suggestion-label {
   display: block;
   font-weight: 600;
-  color: #334155;
+  color: var(--text-secondary);
   margin-bottom: 6px;
 }
 
 .suggested-subject {
   font-weight: 600;
   margin-bottom: 6px;
-  color: #1e293b;
+  color: var(--text-primary);
 }
 
 .suggested-content {
   margin: 0;
   white-space: pre-wrap;
   font-family: inherit;
-  color: #334155;
+  color: var(--text-secondary);
   max-height: 150px;
   overflow-y: auto;
 }
@@ -206,19 +219,19 @@ const severityLabel = (sev: string) => {
 
 .btn-apply {
   border: 0;
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
 }
 
 .btn-edit {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .btn-send {
-  border: 1px solid #f59e0b;
-  background: #fffbeb;
-  color: #b45309;
+  border: 1px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning-strong);
 }
 </style>

@@ -53,13 +53,13 @@ const emit = defineEmits<{
   flex-direction: column;
   gap: 14px;
   font-size: 13px;
-  color: #374151;
+  color: var(--text-primary);
   line-height: 1.65;
 }
 
 h4 {
   margin: 0 0 6px;
-  color: #111827;
+  color: var(--text-primary);
   font-size: 14px;
 }
 
@@ -73,15 +73,15 @@ p {
 }
 
 code {
-  background: #f3f4f6;
+  background: var(--bg-hover);
   padding: 1px 6px;
   border-radius: 4px;
 }
 
 .done-btn {
   border: 0;
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
   padding: 8px 18px;
   border-radius: 8px;
   cursor: pointer;
