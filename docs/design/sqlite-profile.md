@@ -39,6 +39,12 @@ java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=s
 - 版本管理：`SqliteSchemaInitializer` 读取 `PRAGMA user_version`，只执行大于当前版本的脚本，
   成功后写回版本号。脚本自身使用 `IF NOT EXISTS`，失败可安全重跑；不自动删库，因为草稿与
   Bot 会话是本地唯一数据。
+- 迁移登记：
+  - v1：`db/sqlite/01_schema.sql`（核心业务表）。
+  - v2：`db/mysql/11_notification_state.sql`（通知空间的状态表）。该脚本是跨方言 DDL，
+    MySQL 与 SQLite 共用。独立存储分支上该资源可能尚未随通知分支合入：初始化只告警并停在
+    v1，不会跳过该版本；集成树中资源存在时自动升到 v2。`NotificationSchema` 只在
+    `spring.sql.init.mode=always` 的 H2 开发档执行，SQLite 档由本初始化器负责，二者不重复。
 
 ## 3. 运行时 SQL 适配
 
@@ -77,19 +83,23 @@ MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分�
 
 自动化（`backend/`）：
 
-- `mvn -o test`：224 个测试全部通过，其中新增
-  `SqliteProfileIntegrationTest`（6 项）与 `SqliteCredentialBoundaryTest`（1 项）。
+- `mvn -o test`：226 个测试全部通过，其中新增
+  `SqliteProfileIntegrationTest`（6 项）、`SqliteCredentialBoundaryTest`（1 项）与
+  `SqliteSchemaInitializerTest`（2 项）。
 - `SqliteProfileIntegrationTest` 覆盖：真实 schema 初始化、WAL、外键、UTC 默认时间、
   注册/登录、站内本地投递、列表、详情、原生邮箱缓存同步（进程内 `NativeServerStub`，
   不访问真实上游）、JSON 文本、`AUTOINCREMENT` 生成 ID、窗口函数、读写一致性、
   精确文件夹大小写、`FOR UPDATE` 兼容查询。
 - `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支。
+- `SqliteSchemaInitializerTest` 覆盖：通知迁移资源存在时执行到 v2 且可幂等重跑；资源缺失时
+  停在 v1 并保留核心表。
 
-真启动（端口 8280，独立数据库文件）已实际执行：健康检查 `UP`，schema 迁移到版本 1，
-注册/登录、向本地注册用户发信、收件箱列表与两种详情接口均返回预期结果，中文主题与正文
-往返正确；数据库侧确认 `journal_mode=wal`、`user_version=1`、`foreign_key_check` 为空、
-`mail_account.credential` 无非空值、生成 ID 递增。发信只使用站内本地测试目标，未触碰真实
-Gmail/QQ/SMTP。
+真启动（端口 8280，独立数据库文件）已实际执行：健康检查 `UP`，独立分支上 schema 迁移到
+版本 1（通知迁移资源缺失时告警并停在 v1），注册/登录、向本地注册用户发信、收件箱列表与
+两种详情接口均返回预期结果，中文主题与正文往返正确；数据库侧确认 `journal_mode=wal`、
+`user_version=1`、`foreign_key_check` 为空、`mail_account.credential` 无非空值、生成 ID
+递增。发信只使用站内本地测试目标，未触碰真实 Gmail/QQ/SMTP。临时放入通知分支的真实
+`11_notification_state.sql` 复验时，迁移日志升到 v2 且测试通过（该文件未提交）。
 
 ## 6. 已知缺口
 

@@ -105,7 +105,8 @@ class SqliteProfileIntegrationTest {
         assertThat(dialect.allowsUpstreamCredentialStorage()).isFalse();
         assertThat(jdbc.queryForObject("PRAGMA journal_mode", String.class)).isEqualTo("wal");
         assertThat(jdbc.queryForObject("PRAGMA foreign_keys", Integer.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(1);
+        // 独立分支上通知迁移资源可能尚未合入（停在 v1）；集成树中会升到 v2。
+        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isGreaterThanOrEqualTo(1);
 
         Integer tables = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", Integer.class);

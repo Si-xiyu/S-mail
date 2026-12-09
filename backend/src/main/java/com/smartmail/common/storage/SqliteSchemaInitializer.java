@@ -21,8 +21,9 @@ import java.sql.Statement;
  * 客户端 SQLite 建表与版本迁移。
  *
  * <p>只执行一次版本号大于 {@code PRAGMA user_version} 的脚本；脚本本身也使用
- * {@code IF NOT EXISTS}，因此半途失败后可以安全重跑。设计约定「缓存可重建」，
- * 但草稿与 Bot 会话是本地唯一数据，所以这里不自动删库，失败时向上抛出由启动日志暴露。</p>
+ * {@code IF NOT EXISTS}，因此半途失败后可以安全重跑。跨工作包迁移资源暂缺时只告警并
+ * 停在当前版本，不阻塞独立分支启动。设计约定「缓存可重建」，但草稿与 Bot 会话是本地
+ * 唯一数据，所以这里不自动删库，失败时向上抛出由启动日志暴露。</p>
  */
 @Component
 @Profile("sqlite")
@@ -34,7 +35,10 @@ public class SqliteSchemaInitializer implements InitializingBean {
     }
 
     private static final Migration[] MIGRATIONS = {
-            new Migration(1, "classpath:db/sqlite/01_schema.sql")
+            new Migration(1, "classpath:db/sqlite/01_schema.sql"),
+            // 通知状态表由通知分支提供，脚本为跨方言 DDL（MySQL 与 SQLite 共用）。
+            // 独立存储分支上该资源可能尚未合入，缺失时停在上一版本，集成后自动补跑。
+            new Migration(2, "classpath:db/mysql/11_notification_state.sql")
     };
 
     private final DataSource dataSource;
@@ -55,6 +59,13 @@ public class SqliteSchemaInitializer implements InitializingBean {
                     continue;
                 }
                 Resource script = resources.getResource(migration.location());
+                if (!script.exists()) {
+                    // 独立分支可能暂时没有其它工作包的迁移资源；不要越过它继续升版本，
+                    // 否则资源合入后该版本会被永久跳过。集成树中资源存在时正常执行。
+                    log.warn("SQLite migration {} resource {} is missing; staying at version {}",
+                            migration.version(), migration.location(), current);
+                    break;
+                }
                 ScriptUtils.executeSqlScript(connection, new EncodedResource(script, StandardCharsets.UTF_8));
                 setUserVersion(connection, migration.version());
                 current = migration.version();
