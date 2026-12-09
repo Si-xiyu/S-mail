@@ -17,6 +17,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -135,6 +136,27 @@ class GmailProviderContractTest {
         assertThat(url).contains("state=state-123");
         assertThat(url).contains("code_challenge=challenge-xyz");
         assertThat(url).contains("code_challenge_method=S256");
+        assertThat(url).doesNotContain("secret", "code_verifier");
+    }
+
+    @Test
+    void exchangesCodeWithPkceAndReadsTheAuthorizedProfile() {
+        server.expect(requestTo(TOKENS)).andExpect(method(HttpMethod.POST))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED))
+                .andExpect(content().string(containsString("grant_type=authorization_code")))
+                .andExpect(content().string(containsString("code=fixture-code")))
+                .andExpect(content().string(containsString("code_verifier=fixture-verifier")))
+                .andExpect(content().string(containsString("redirect_uri=http%3A%2F%2Flocalhost%2Fcallback")))
+                .andRespond(withSuccess("{\"access_token\":\"test-access\",\"refresh_token\":\"fixture-refresh\"}",
+                        MediaType.APPLICATION_JSON));
+        get("/profile", "{\"emailAddress\":\"fixture@example.net\"}");
+
+        var connected = provider.exchange("fixture-code", "fixture-verifier");
+
+        assertThat(connected.email()).isEqualTo("fixture@example.net");
+        assertThat(connected.refreshToken()).isEqualTo("fixture-refresh");
+        assertThat(connected.toString()).doesNotContain("fixture-refresh");
+        server.verify();
     }
 
     @Test
