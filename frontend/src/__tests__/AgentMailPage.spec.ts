@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AgentMailPage from '../pages/AgentMailPage.vue'
-import type { MailboxItem, MailboxTreeAccount } from '../types/mail'
+import type { MailboxItem, MailboxTreeAccount, MailboxTreeFolder } from '../types/mail'
 import { mergeInboxPages } from '../views/agent-mail/mergeInbox'
 
 const mocks = vi.hoisted(() => ({
@@ -14,7 +14,7 @@ vi.mock('../api/client', () => ({
   listAccountMailbox: mocks.listAccountMailbox
 }))
 
-const folders = (inboxUnread = 1) => [
+const folders = (inboxUnread = 1): MailboxTreeFolder[] => [
   { key: 'INBOX', label: '收件箱', kind: 'standard', count: 2, unreadCount: inboxUnread },
   { key: 'DRAFTS', label: '草稿', kind: 'standard', count: 0, unreadCount: 0 },
   { key: 'SENT', label: '已发送', kind: 'standard', count: 1, unreadCount: 0 },

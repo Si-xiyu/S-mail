@@ -457,14 +457,7 @@ export async function listMailbox(
   }
 }
 
-/** Core 左栏树：账号、标准文件夹与各文件夹计数。 */
-export async function getMailboxTree(): Promise<MailboxTreeResponse> {
-  const { data } = await http.get<ApiResponse<MailboxTreeResponse>>('/mailbox/tree')
-  if (data.code !== 0) {
-    throw new ApiError(data.message || '无法读取邮箱树')
-  }
-  return data.data
-}
+/** 邮箱树读取统一使用「邮箱账号 API」一节的 getMailboxTree，避免重复实现。 */
 
 /** 单个账号 + 文件夹的邮件列表，供 Agent Mail 审阅视图使用。 */
 export async function listAccountMailbox(

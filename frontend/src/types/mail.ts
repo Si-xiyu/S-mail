@@ -375,7 +375,7 @@ interface MailAccountSource {
 export interface MailboxTreeAccount {
   accountId: number
   email: string
-  provider: string
+  provider: MailboxTreeProvider
   displayName: string
   connected: boolean
   status: string
@@ -386,7 +386,7 @@ export interface MailboxTreeAccount {
 export interface MailboxTreeFolder {
   key: string
   label: string
-  kind: 'standard' | 'other' | string
+  kind: MailboxTreeFolderKind
   count: number
   unreadCount: number
 }

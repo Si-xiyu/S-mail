@@ -15,6 +15,8 @@ import MailList from '../components/MailList.vue'
 import NativeMailboxDialog from '../components/NativeMailboxDialog.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import SpacePlaceholder from '../components/SpacePlaceholder.vue'
+import AgentMailPage from './AgentMailPage.vue'
+import NotificationsPage from './NotificationsPage.vue'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 
@@ -48,7 +50,7 @@ let synchronizationInitialized = false
 let lastLoadedScope = ''
 
 const space = computed<WorkspaceSpace>(() => (route.meta.space as WorkspaceSpace) || 'core')
-const placeholderSpace = computed<PlaceholderSpace | null>(() => (space.value === 'core' ? null : space.value))
+const placeholderSpace = computed<'bots' | null>(() => (space.value === 'bots' ? 'bots' : null))
 
 const parseNumericParam = (value: unknown): number | null => {
   const raw = Array.isArray(value) ? value[0] : value
@@ -426,6 +428,8 @@ watch(pollInterval, value => {
         </div>
       </template>
 
+      <AgentMailPage v-else-if="space === 'agent-mail'" @open-settings="showSettings = true" />
+      <NotificationsPage v-else-if="space === 'notifications'" />
       <SpacePlaceholder v-else-if="placeholderSpace" :space="placeholderSpace" />
     </main>
 
