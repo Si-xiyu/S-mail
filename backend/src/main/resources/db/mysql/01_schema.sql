@@ -358,3 +358,14 @@ CREATE TABLE IF NOT EXISTS bot_message (
     INDEX idx_bot_message_session (session_id, created_at),
     CONSTRAINT fk_bot_message_session FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 通知已读/已处理状态。旧库增量升级见 11_notification_state.sql。
+CREATE TABLE IF NOT EXISTS notification_state (
+    user_id BIGINT NOT NULL,
+    kind VARCHAR(24) NOT NULL,
+    source_id BIGINT NOT NULL,
+    group_key VARCHAR(48) NOT NULL,
+    progress SMALLINT NOT NULL,
+    PRIMARY KEY (user_id, kind, source_id, group_key),
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

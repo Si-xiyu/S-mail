@@ -84,14 +84,15 @@ class NotificationEventsTest {
         audit(1, 61L, "READ_DETAIL", "DENY", "2026-12-09 12:00:00");
         audit(1, 62L, "READ_LIST", "DENY", "2026-12-09 13:00:00");
         audit(1, 62L, "secret-in-action", "DENY", "2026-12-09 14:00:00");
+        audit(1, 63L, "AUTHENTICATE", "DENY", "2026-12-09 09:30:00");
         audit(1, 61L, "READ_ATTACHMENT", "ALLOW", "2026-12-09 15:00:00");
         audit(2, 71L, "READ_LIST", "DENY", "2026-12-09 15:00:00");
         audit(1, null, "KEY_VERIFY", "DENY", "2026-12-09 16:00:00");
 
         var first = events.list("security-access", 0, 20);
-        assertThat(first.total()).isEqualTo(4);
+        assertThat(first.total()).isEqualTo(5);
         assertThat(first.records()).extracting(NotificationEvents.Event::action)
-                .containsExactly("OTHER", "READ_LIST", "READ_DETAIL", "READ_LIST");
+                .containsExactly("OTHER", "READ_LIST", "READ_DETAIL", "READ_LIST", "AUTHENTICATE");
         assertThat(first.records().toString()).doesNotContain("secret");
         var latestReadList = first.records().get(3);
         assertThat(latestReadList.occurredAt()).startsWith("2026-12-09T11:00:00");
@@ -101,7 +102,7 @@ class NotificationEventsTest {
         audit(1, 61L, "READ_LIST", "DENY", "2026-12-10 11:00:00");
         NotificationEvents reloaded = new NotificationEvents(new JdbcTemplate(database));
         var page = reloaded.list("all", 0, 1);
-        assertThat(page.total()).isEqualTo(5);
+        assertThat(page.total()).isEqualTo(6);
         assertThat(page.records()).singleElement().satisfies(event -> {
             assertThat(event.id()).isEqualTo(latestReadList.id());
             assertThat(event.state()).isEqualTo(HANDLED);

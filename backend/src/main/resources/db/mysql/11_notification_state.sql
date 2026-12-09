@@ -1,4 +1,7 @@
 -- Apply after the core schema on new and existing MySQL installations.
+-- Safe to re-run; new databases already get this table from 01_schema.sql.
+USE smartmail;
+
 CREATE TABLE IF NOT EXISTS notification_state (
     user_id BIGINT NOT NULL,
     kind VARCHAR(24) NOT NULL,

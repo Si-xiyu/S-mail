@@ -77,74 +77,82 @@ const emptyHint = computed(() =>
     </div>
 
     <template v-else>
-      <div v-if="error" class="state error-state" role="alert">
+      <div v-if="loading" class="state loading-state" role="status">正在读取通知…</div>
+
+      <div v-else-if="error && approvals.length === 0 && events.length === 0" class="state error-state" role="alert">
         <AlertTriangle :size="16" :stroke-width="1.5" aria-hidden="true" />
         <span>{{ error }}</span>
         <button type="button" class="retry-btn" @click="emit('refresh')">重试</button>
       </div>
 
-      <div v-else-if="loading" class="state loading-state" role="status">正在读取通知…</div>
+      <template v-else>
+        <div v-if="error" class="state error-state partial-state" role="alert">
+          <AlertTriangle :size="16" :stroke-width="1.5" aria-hidden="true" />
+          <span>部分数据源读取失败：{{ error }}</span>
+          <button type="button" class="retry-btn" @click="emit('refresh')">重试</button>
+        </div>
 
-      <div v-else-if="approvals.length === 0 && events.length === 0" class="empty-body" role="status">
-        <Inbox :size="26" :stroke-width="1.25" aria-hidden="true" />
-        <h3>{{ emptyTitle }}</h3>
-        <p>{{ emptyHint }}</p>
-      </div>
+        <div v-if="approvals.length === 0 && events.length === 0" class="empty-body" role="status">
+          <Inbox :size="26" :stroke-width="1.25" aria-hidden="true" />
+          <h3>{{ emptyTitle }}</h3>
+          <p>{{ emptyHint }}</p>
+        </div>
 
-      <ul v-else class="notification-rows">
-        <li v-for="approval in approvals" :key="approval.id">
-          <button
-            type="button"
-            class="notification-row"
-            :class="{ selected: approval.id === selectedId }"
-            :aria-current="approval.id === selectedId ? 'true' : undefined"
-            @click="emit('select', approval.id)"
-          >
-            <span class="row-top">
-              <span class="status-chip" :class="`tone-${approvalStatusTone(approval.status)}`">
-                {{ approvalStatusLabel(approval.status) }}
+        <ul v-else class="notification-rows">
+          <li v-for="approval in approvals" :key="approval.id">
+            <button
+              type="button"
+              class="notification-row"
+              :class="{ selected: approval.id === selectedId }"
+              :aria-current="approval.id === selectedId ? 'true' : undefined"
+              @click="emit('select', approval.id)"
+            >
+              <span class="row-top">
+                <span class="status-chip" :class="`tone-${approvalStatusTone(approval.status)}`">
+                  {{ approvalStatusLabel(approval.status) }}
+                </span>
+                <span class="row-time">{{ formatDateTime(approval.requestedAt) }}</span>
               </span>
-              <span class="row-time">{{ formatDateTime(approval.requestedAt) }}</span>
-            </span>
 
-            <strong class="row-subject">{{ approval.subject || '（无主题）' }}</strong>
+              <strong class="row-subject">{{ approval.subject || '（无主题）' }}</strong>
 
-            <span class="row-meta">
-              <span class="mono row-account">{{ approval.accountEmail }}</span>
-              <span class="row-recipients">收件人：{{ approval.to.join('、') || '—' }}</span>
-            </span>
-
-            <span class="row-foot">
-              <span v-if="approval.apiKeyId" class="mono">Key {{ shortKeyId(approval.apiKeyId) }}</span>
-              <span v-if="approval.attachmentCount" class="row-attachment">
-                <Paperclip :size="11" :stroke-width="1.5" aria-hidden="true" />
-                {{ approval.attachmentCount }}
+              <span class="row-meta">
+                <span class="mono row-account">{{ approval.accountEmail }}</span>
+                <span class="row-recipients">收件人：{{ approval.to.join('、') || '—' }}</span>
               </span>
-              <span v-if="approval.attempts > 0">尝试 {{ approval.attempts }} 次</span>
-            </span>
-          </button>
-        </li>
-        <li v-for="event in events" :key="event.id">
-          <button
-            type="button"
-            class="notification-row"
-            :class="{ selected: event.id === selectedId }"
-            :aria-current="event.id === selectedId ? 'true' : undefined"
-            @click="emit('select', event.id)"
-          >
-            <span class="row-top">
-              <span class="status-chip" :class="event.state === 'UNREAD' ? 'tone-pending' : 'tone-info'">
-                {{ eventStateLabels[event.state] }}
-              </span>
-              <span class="row-time">{{ formatDateTime(event.occurredAt) }}</span>
-            </span>
-            <strong class="row-subject">{{ eventTitle(event) }}</strong>
-            <span class="row-meta">{{ eventSummary(event) }}</span>
-          </button>
-        </li>
-      </ul>
 
-      <footer v-if="!error && !loading && hasPagination" class="pagination-row">
+              <span class="row-foot">
+                <span v-if="approval.apiKeyId" class="mono">Key {{ shortKeyId(approval.apiKeyId) }}</span>
+                <span v-if="approval.attachmentCount" class="row-attachment">
+                  <Paperclip :size="11" :stroke-width="1.5" aria-hidden="true" />
+                  {{ approval.attachmentCount }}
+                </span>
+                <span v-if="approval.attempts > 0">尝试 {{ approval.attempts }} 次</span>
+              </span>
+            </button>
+          </li>
+          <li v-for="event in events" :key="event.id">
+            <button
+              type="button"
+              class="notification-row"
+              :class="{ selected: event.id === selectedId }"
+              :aria-current="event.id === selectedId ? 'true' : undefined"
+              @click="emit('select', event.id)"
+            >
+              <span class="row-top">
+                <span class="status-chip" :class="event.state === 'UNREAD' ? 'tone-pending' : 'tone-info'">
+                  {{ eventStateLabels[event.state] }}
+                </span>
+                <span class="row-time">{{ formatDateTime(event.occurredAt) }}</span>
+              </span>
+              <strong class="row-subject">{{ eventTitle(event) }}</strong>
+              <span class="row-meta">{{ eventSummary(event) }}</span>
+            </button>
+          </li>
+        </ul>
+      </template>
+
+      <footer v-if="!loading && hasPagination" class="pagination-row">
         <span>第 {{ page }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
         <button type="button" :disabled="page <= 1" @click="emit('previous-page')">上一页</button>
         <button type="button" :disabled="page >= totalPages" @click="emit('next-page')">下一页</button>

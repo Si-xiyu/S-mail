@@ -124,7 +124,7 @@ public class NotificationEvents {
                     null, null, time, state);
         }
         String action = switch (group) {
-            case "READ_LIST", "READ_SEARCH", "READ_DETAIL", "READ_ATTACHMENT",
+            case "AUTHENTICATE", "READ_LIST", "READ_SEARCH", "READ_DETAIL", "READ_ATTACHMENT",
                  "KEY_SELF", "KEY_VERIFY", "KEY_ISSUE", "KEY_LIST", "KEY_REVOKE", "KEY_REVOKE_ALL" -> group;
             default -> "OTHER";
         };

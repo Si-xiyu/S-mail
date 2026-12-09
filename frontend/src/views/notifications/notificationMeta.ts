@@ -69,6 +69,7 @@ export const isDataCategory = (id: NotificationCategoryId): boolean =>
 export const eventStateLabels = { UNREAD: '未读', READ: '已读', HANDLED: '已处理' }
 
 const eventActionLabels: Record<string, string> = {
+  AUTHENTICATE: '认证失败',
   READ_LIST: '读取列表',
   READ_SEARCH: '搜索邮件',
   READ_DETAIL: '读取邮件详情',

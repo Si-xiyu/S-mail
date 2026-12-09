@@ -6,6 +6,10 @@ spring:
     username: ${SMARTMAIL_DB_USERNAME:root}
     password: ${SMARTMAIL_DB_PASSWORD:123456}
     driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      # 通知事件查询把连接级字符串与表的 utf8mb4_unicode_ci 列做 UNION；
+      # Connector/J 的会话默认排序规则不同，会报 Illegal mix of collations。
+      connection-init-sql: "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci"
   sql:
     init:
       mode: never

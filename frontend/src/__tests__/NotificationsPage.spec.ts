@@ -1,9 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as apiClient from '../api/client'
 import { listNotificationEvents, markNotificationEvent, type NotificationEvent } from '../api/notifications'
 import NotificationsPage from '../pages/NotificationsPage.vue'
+import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import type { SendApproval } from '../types/mail'
 
 const { messageSuccess, messageError } = vi.hoisted(() => ({
@@ -101,7 +103,9 @@ const paged = (
 }
 
 const mountPage = async () => {
-  const wrapper = mount(NotificationsPage)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(NotificationsPage, { global: { plugins: [pinia] } })
   await flushPromises()
   await flushPromises()
   await flushPromises()
@@ -187,6 +191,7 @@ describe('NotificationsPage', () => {
   it('approves from the detail pane and removes the decided request from the pending list', async () => {
     allApprovals = [approval()]
     const wrapper = await mountPage()
+    expect(useMailboxAdminStore().pendingApprovalCount).toBe(1)
     vi.mocked(apiClient.approveSendApproval).mockResolvedValue(approval({
       status: 'SUBMITTED',
       decidedAt: '2026-12-07T10:00:00',
@@ -203,6 +208,7 @@ describe('NotificationsPage', () => {
     expect(wrapper.find('.detail-head .status-chip').text()).toBe('已发送')
     expect(wrapper.find('.action-line.success-text').text()).toBe('已批准并发送。')
     expect(wrapper.find('.count-badge').exists()).toBe(false)
+    expect(useMailboxAdminStore().pendingApprovalCount).toBe(0)
     expect(messageSuccess).toHaveBeenCalledWith('已批准并发送。')
   })
 
@@ -355,6 +361,51 @@ describe('NotificationsPage', () => {
 
     expect(wrapper.find('.error-state').exists()).toBe(false)
     expect(wrapper.findAll('.notification-row')).toHaveLength(1)
+  })
+
+  it('keeps approvals visible when the event source fails in the All category', async () => {
+    allApprovals = [approval()]
+    vi.mocked(listNotificationEvents).mockRejectedValue(new Error('事件源暂时不可用'))
+    const wrapper = await mountPage()
+
+    await categoryButton(wrapper, '全部').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findAll('.notification-row')).toHaveLength(1)
+    expect(wrapper.find('.row-subject').text()).toBe('季度复盘')
+    expect(wrapper.find('.partial-state').text()).toContain('部分数据源读取失败')
+    expect(wrapper.find('.partial-state').text()).toContain('事件源暂时不可用')
+  })
+
+  it('keeps event notifications visible when the approval source fails in the All category', async () => {
+    allApprovals = [approval()]
+    vi.mocked(listNotificationEvents).mockResolvedValue({ records: [syncFailure], total: 1 })
+    const wrapper = await mountPage()
+    vi.mocked(apiClient.listSendApprovals).mockRejectedValue(new Error('审批源暂时不可用'))
+
+    await categoryButton(wrapper, '全部').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findAll('.notification-row')).toHaveLength(1)
+    expect(wrapper.find('.row-subject').text()).toBe('邮箱同步失败')
+    expect(wrapper.find('.partial-state').text()).toContain('审批源暂时不可用')
+    expect(wrapper.get('.detail-head').text()).toContain('writer@qq.com')
+  })
+
+  it('names failed key authentication instead of collapsing it into other actions', async () => {
+    vi.mocked(listNotificationEvents).mockResolvedValue({
+      records: [{ ...denial, id: 'deny:23', action: 'AUTHENTICATE' }],
+      total: 1
+    })
+    const wrapper = await mountPage()
+    await categoryButton(wrapper, '安全与访问').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.notification-row .row-meta').text()).toContain('认证失败')
+    expect(wrapper.find('.notification-row .row-meta').text()).not.toContain('其他操作')
+    expect(wrapper.get('.detail-head').text()).toContain('认证失败')
   })
 
   it('pages through approvals and downloads a detail attachment', async () => {

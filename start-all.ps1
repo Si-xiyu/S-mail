@@ -4,7 +4,9 @@
 .DESCRIPTION
     Uses H2 in-memory DB (dev profile) by default and seeds demo accounts, while starting Native Mail Server (8090/2525).
     If a default port is busy (e.g. Windows portproxy on 8080), the next available port is selected automatically.
-    For MySQL 8, run backend/src/main/resources/db/mysql/01_schema.sql first and pass -Profile mysql.
+    For MySQL 8, run backend/src/main/resources/db/mysql/01_schema.sql on a new database, or apply
+    the missing 03..11 upgrade scripts in numeric order to an existing database (never drop it), then
+    pass -Profile mysql. This launcher does not run migrations.
 #>
 param(
     [ValidateSet("dev", "mysql")]
