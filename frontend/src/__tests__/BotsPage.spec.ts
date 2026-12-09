@@ -190,16 +190,19 @@ describe('BotsPage', () => {
     const wrapper = await mountPage()
 
     expect(wrapper.find('.session-title').text()).toBe('项目进度怎么安排')
-    expect(wrapper.text()).toContain('项目进展顺利，下周进入联调。')
+    expect(wrapper.get('.conversation-panel .message-row.assistant').text()).toContain('目前进展顺利，下周进入联调。')
 
     const runTab = wrapper.findAll('.filter-tab').find(tab => tab.text() === '自动运行')!
     await runTab.trigger('click')
     await flushPromises()
 
-    const calls = vi.mocked(apiClient.listBotSessions).mock.calls
-    expect(calls[calls.length - 1]).toEqual(['builtin-assistant', 'run'])
-    expect(wrapper.text()).toContain('自动运行记录即将支持')
+    expect(apiClient.listBotSessions).toHaveBeenLastCalledWith('builtin-assistant', 'run')
+    expect(runTab.attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('.session-panel .empty-state').text()).toContain('自动运行记录即将支持')
+    expect(wrapper.get('.conversation-panel .panel-state.empty').text()).toContain('自动运行记录即将支持')
+    expect(wrapper.find('.session-row').exists()).toBe(false)
     expect(wrapper.find('.new-button').exists()).toBe(false)
+    expect(wrapper.find('.empty-action').exists()).toBe(false)
     expect(wrapper.find('.primary-button').exists()).toBe(false)
     expect(wrapper.find('.composer textarea').exists()).toBe(false)
   })
