@@ -195,6 +195,25 @@ public class AttachmentService {
         pendingMapper.deleteById(pendingId);
     }
 
+    /**
+     * 发信前读取并校验待绑定附件，供组装 MIME 使用；不写库。
+     * 任一附件不属于该用户或状态不再是 UPLOADED 时，在提交上游前失败。
+     */
+    public List<PendingAttachment> requirePendingForUser(long userId, List<Long> pendingIds) {
+        if (pendingIds == null || pendingIds.isEmpty()) {
+            return List.of();
+        }
+        List<PendingAttachment> result = new ArrayList<>(pendingIds.size());
+        for (Long pendingId : pendingIds) {
+            PendingAttachment pending = pendingMapper.findOwnedPending(pendingId, userId);
+            if (pending == null) {
+                throw new BusinessException(400, "待绑定附件不存在或无权操作: " + pendingId);
+            }
+            result.add(pending);
+        }
+        return result;
+    }
+
     public void bindToMail(Long mailId, List<Long> pendingIds) {
         Long userId = UserContext.requireUserId();
         bindPendingAttachments(userId, mailId, pendingIds);

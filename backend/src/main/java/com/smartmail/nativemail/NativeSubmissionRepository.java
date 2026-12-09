@@ -57,31 +57,34 @@ public class NativeSubmissionRepository {
     public void markSubmitted(long mailboxId, String key, NativeServerClient.Submission submission) {
         String recipients = write(submission.recipients());
         String results = write(submission.recipientResults());
+        LocalDateTime now = LocalDateTime.now();
         requiresNew.executeWithoutResult(status -> jdbc.update(
                 "UPDATE native_submission SET server_submission_id=?, rfc_message_id=?, status=?, recipients=?, " +
-                        "recipient_results=?, last_error=?, updated_at=CURRENT_TIMESTAMP " +
+                        "recipient_results=?, last_error=?, updated_at=? " +
                         "WHERE mailbox_id=? AND idempotency_key=?",
                 submission.submissionId(), submission.rfcMessageId(), submission.status(), recipients, results,
-                submission.lastError(), mailboxId, key));
+                submission.lastError(), now, mailboxId, key));
     }
 
     public void markAmbiguous(long mailboxId, String key, String error) {
         requiresNew.executeWithoutResult(status -> jdbc.update(
-                "UPDATE native_submission SET status='UNKNOWN', last_error=?, updated_at=CURRENT_TIMESTAMP " +
-                        "WHERE mailbox_id=? AND idempotency_key=?", cap(error, 500), mailboxId, key));
+                "UPDATE native_submission SET status='UNKNOWN', last_error=?, updated_at=? " +
+                        "WHERE mailbox_id=? AND idempotency_key=?", cap(error, 500), LocalDateTime.now(), mailboxId, key));
     }
 
     public void markFailed(long mailboxId, String key, String error) {
         requiresNew.executeWithoutResult(status -> jdbc.update(
-                "UPDATE native_submission SET status='FAILED', last_error=?, updated_at=CURRENT_TIMESTAMP " +
-                        "WHERE mailbox_id=? AND idempotency_key=?", cap(error, 500), mailboxId, key));
+                "UPDATE native_submission SET status='FAILED', last_error=?, updated_at=? " +
+                        "WHERE mailbox_id=? AND idempotency_key=?", cap(error, 500), LocalDateTime.now(), mailboxId, key));
     }
 
-    /** 提交成功后把本地邮件与 Server submission 关联；工作台按 mailId 查询投递状态。 */
+    /**
+     * 提交成功后把本地邮件与 Server submission 关联。调用方在本地落地事务内执行，
+     * 这里加入当前事务而不是再开 REQUIRES_NEW，避免单连接池等待第二条连接。
+     */
     public void bindMail(String serverSubmissionId, long mailId) {
-        requiresNew.executeWithoutResult(status -> jdbc.update(
-                "UPDATE native_submission SET mail_id=?, updated_at=CURRENT_TIMESTAMP WHERE server_submission_id=?",
-                mailId, serverSubmissionId));
+        jdbc.update("UPDATE native_submission SET mail_id=?, updated_at=? WHERE server_submission_id=?",
+                mailId, LocalDateTime.now(), serverSubmissionId);
     }
 
     public Optional<Row> byMail(long mailboxId, long mailId) {
@@ -100,16 +103,17 @@ public class NativeSubmissionRepository {
     public void refresh(Row row, NativeServerClient.Submission submission) {
         requiresNew.executeWithoutResult(status -> jdbc.update(
                 "UPDATE native_submission SET status=?, recipients=?, recipient_results=?, last_error=?, " +
-                        "rfc_message_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                        "rfc_message_id=?, updated_at=? WHERE id=?",
                 submission.status(), write(submission.recipients()), write(submission.recipientResults()),
-                submission.lastError(), submission.rfcMessageId(), row.id()));
+                submission.lastError(), submission.rfcMessageId(), LocalDateTime.now(), row.id()));
     }
 
     /** 永久删除开始时取消该邮箱未完成的 submission 记录（Server 侧提交随邮箱清理）。 */
     public void cancelForMailbox(long mailboxId) {
         requiresNew.executeWithoutResult(status -> jdbc.update(
-                "UPDATE native_submission SET status='CANCELLED', updated_at=CURRENT_TIMESTAMP " +
-                        "WHERE mailbox_id=? AND status IN ('QUEUED','DELIVERING','UNKNOWN')", mailboxId));
+                "UPDATE native_submission SET status='CANCELLED', updated_at=? " +
+                        "WHERE mailbox_id=? AND status IN ('QUEUED','DELIVERING','UNKNOWN')",
+                LocalDateTime.now(), mailboxId));
     }
 
     private String write(Object value) {
@@ -123,7 +127,11 @@ public class NativeSubmissionRepository {
     private Row map(java.sql.ResultSet rs) throws java.sql.SQLException {
         LocalDateTime submitted = rs.getObject("submitted_at", LocalDateTime.class);
         LocalDateTime updated = rs.getObject("updated_at", LocalDateTime.class);
-        return new Row(rs.getLong("id"), rs.getLong("mailbox_id"), rs.getObject("mail_id", Long.class),
+        // SQLite 驱动对 getObject(Long.class) 读 NULL 会抛 "Bad value for type Long"，
+        // 统一用 getLong + wasNull 兼容 MySQL/H2/SQLite 的可空列。
+        long rawMailId = rs.getLong("mail_id");
+        Long mailId = rs.wasNull() ? null : rawMailId;
+        return new Row(rs.getLong("id"), rs.getLong("mailbox_id"), mailId,
                 rs.getString("idempotency_key"), rs.getString("server_submission_id"),
                 rs.getString("rfc_message_id"), rs.getString("payload_hash"), rs.getString("subject"),
                 rs.getString("status"), rs.getString("recipients"),

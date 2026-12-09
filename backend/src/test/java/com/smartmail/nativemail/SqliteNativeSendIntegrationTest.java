@@ -1,0 +1,220 @@
+package com.smartmail.nativemail;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariDataSource;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * SQLite 单写者连接池下的原生邮箱真实发信与失败重试。
+ *
+ * <p>SMail Server 由进程内 HTTP 替身提供，不访问真实上游。重点验证：外层写事务不再跨越
+ * 网络提交，意图（独立事务）→ 投递（无事务）→ 本地落地（单事务）三段边界在单连接池上
+ * 不死锁，且响应丢失后的重试仍复用同一 Idempotency-Key、不重复创建 submission。</p>
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("sqlite")
+class SqliteNativeSendIntegrationTest {
+
+    private static final Path DATABASE;
+    private static final Path ATTACHMENTS;
+    private static final NativeServerStub SERVER = new NativeServerStub("sqlite-native-send-token");
+
+    static {
+        try {
+            Path root = Files.createTempDirectory("smartmail-sqlite-native-send");
+            DATABASE = root.resolve("smartmail.db");
+            ATTACHMENTS = root.resolve("attachments");
+            Files.createDirectories(ATTACHMENTS);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    @DynamicPropertySource
+    static void sqliteProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + DATABASE.toString().replace('\\', '/')
+                + "?journal_mode=WAL&busy_timeout=5000&foreign_keys=on&synchronous=NORMAL");
+        registry.add("smartmail.storage.attachment-path", ATTACHMENTS::toString);
+        registry.add("smartmail.provider-sync-delay-ms", () -> "3600000");
+        registry.add("smartmail.ai.enabled", () -> "false");
+        registry.add("smartmail.demo-seed.enabled", () -> "false");
+        registry.add("smartmail.auth.token-secret", () -> "sqlite-native-send-test-secret");
+        registry.add("smartmail.native.base-url", SERVER::baseUrl);
+        registry.add("smartmail.native.token", SERVER::token);
+        registry.add("smartmail.native.domain", () -> "smail.test");
+        registry.add("smartmail.native.read-timeout-ms", () -> "3000");
+    }
+
+    @AfterAll
+    static void stopServer() {
+        SERVER.close();
+    }
+
+    @Autowired MockMvc http;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired DataSource dataSource;
+
+    @Test
+    void usesSingleConnectionPoolTheBlockerScenario() {
+        assertThat(dataSource).isInstanceOf(HikariDataSource.class);
+        assertThat(((HikariDataSource) dataSource).getMaximumPoolSize()).isEqualTo(1);
+    }
+
+    @Test
+    void nativeSendWritesLocalMailAndTracksDelivery() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+
+        JsonNode sent = send(token, mailboxId, "Native send works", "Hello native send");
+        long mailId = sent.path("data").path("mailId").asLong();
+        assertThat(mailId).isPositive();
+        assertThat(sent.path("data").path("delivery").path("submitted").get(0).asText())
+                .isEqualTo("bob@gmail.com");
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE id=? AND sender_email LIKE '%@smail.test'",
+                Integer.class, mailId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mailbox_item WHERE mail_id=? AND folder='SENT'",
+                Integer.class, mailId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_recipient WHERE mail_id=? AND recipient_type='TO'",
+                Integer.class, mailId)).isEqualTo(1);
+        String submissionId = jdbc.queryForObject(
+                "SELECT server_submission_id FROM native_submission WHERE mailbox_id=? AND mail_id=?",
+                String.class, mailboxId, mailId);
+        assertThat(submissionId).isNotBlank();
+
+        http.perform(get("/api/v1/native-mailboxes/" + mailboxId + "/messages/" + mailId + "/delivery")
+                        .header("Authorization", bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("QUEUED"));
+        SERVER.deliver(submissionId);
+        http.perform(get("/api/v1/native-mailboxes/" + mailboxId + "/messages/" + mailId + "/delivery")
+                        .header("Authorization", bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DELIVERED"));
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(1);
+    }
+
+    @Test
+    void responseLossRetriesWithSameIdempotencyKeyAndOnlyOneLocalMail() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+
+        SERVER.failNextSubmitsAfterCreating(1);
+        http.perform(post("/api/v1/mails").header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sendBody(mailboxId, "Idempotent native send", "same body")))
+                .andExpect(status().isServiceUnavailable());
+
+        // 意图已提交，但本地落地未发生：没有本地邮件，submission 尚未绑定 mail_id。
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Idempotent native send'",
+                Integer.class)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=? AND mail_id IS NULL " +
+                        "AND status IN ('QUEUED','UNKNOWN')", Integer.class, mailboxId)).isEqualTo(1);
+
+        JsonNode retried = send(token, mailboxId, "Idempotent native send", "same body");
+        long mailId = retried.path("data").path("mailId").asLong();
+        assertThat(mailId).isPositive();
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Idempotent native send'",
+                Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=? AND mail_id=?",
+                Integer.class, mailboxId, mailId)).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private String register() throws Exception {
+        String email = "native-send-" + UUID.randomUUID() + "@example.test";
+        MvcResult result = http.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "email", email, "username", "Native Send", "password", "Password123!"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("email").asText();
+    }
+
+    private String login(String email) throws Exception {
+        MvcResult result = http.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("email", email, "password", "Password123!"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("token").asText();
+    }
+
+    private long createMailbox(String token) throws Exception {
+        String localPart = "native" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        MvcResult result = http.perform(post("/api/v1/native-mailboxes")
+                        .header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("localPart", localPart, "displayName", "Native Send"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("id").asLong();
+    }
+
+    private JsonNode send(String token, long mailboxId, String subject, String content) throws Exception {
+        MvcResult result = http.perform(post("/api/v1/mails")
+                        .header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(sendBody(mailboxId, subject, content)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private String sendBody(long mailboxId, String subject, String content) throws Exception {
+        return json.writeValueAsString(Map.of(
+                "accountId", mailboxId,
+                "to", List.of("bob@gmail.com"),
+                "subject", subject,
+                "contentText", content));
+    }
+
+    private static String bearer(String token) {
+        return "Bearer " + token;
+    }
+}
