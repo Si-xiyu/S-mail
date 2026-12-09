@@ -126,13 +126,10 @@ const formatTime = (value: string) => {
       </article>
     </div>
 
-    <footer class="list-footer">
-      <span v-if="props.mode === 'all'" class="merged-note">
-        合并视图：每个地址取收件箱第 1 页（最多 20 封），共 {{ props.items.length }} 封
-      </span>
-      <span v-else class="pagination">{{ rangeStart }}–{{ rangeEnd }} / {{ props.total }}</span>
+    <footer v-if="!props.loading && !props.error" class="list-footer">
+      <span class="pagination">{{ rangeStart }}–{{ rangeEnd }} / {{ props.total }}</span>
 
-      <div v-if="props.mode === 'folder'" class="pagination-actions">
+      <div class="pagination-actions">
         <button
           type="button"
           class="icon-button"
@@ -393,7 +390,6 @@ const formatTime = (value: string) => {
   background: var(--bg-panel);
 }
 
-.merged-note,
 .pagination {
   color: var(--text-tertiary);
   font-size: 10px;

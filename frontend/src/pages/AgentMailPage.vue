@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { RefreshCw, TriangleAlert } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as apiClient from '../api/client'
 import type { MailboxItem, MailboxTreeAccount } from '../types/mail'
 import AgentMailEmptyState from '../views/agent-mail/AgentMailEmptyState.vue'
 import AgentMailList from '../views/agent-mail/AgentMailList.vue'
 import AgentMailSidebar from '../views/agent-mail/AgentMailSidebar.vue'
 import AgentMailThread from '../views/agent-mail/AgentMailThread.vue'
-import { mergeInboxPages, type AgentInboxPage } from '../views/agent-mail/mergeInbox'
+import { collectAccountInbox, mergeInboxPages } from '../views/agent-mail/mergeInbox'
 import {
   AGENT_FOLDER_LABELS,
   agentFolderLabel,
@@ -34,7 +34,9 @@ const pageSize = ref(PAGE_SIZE)
 const total = ref(0)
 const selectedItem = ref<MailboxItem | null>(null)
 
+let allItems: MailboxItem[] = []
 let listRequestSeq = 0
+let treeRequestSeq = 0
 
 const showTreeLoading = computed(() => treeLoading.value && accounts.value.length === 0)
 const showTreeError = computed(() => Boolean(treeError.value) && accounts.value.length === 0)
@@ -56,7 +58,7 @@ const listTitle = computed(() => {
 
 const listSubtitle = computed(() => {
   if (scope.value.kind === 'all') {
-    return `合并 ${accounts.value.length} 个地址的收件箱首页，按接收时间倒序`
+    return `合并 ${accounts.value.length} 个地址的收件箱，按接收时间倒序`
   }
   const account = selectedAccount.value
   return account ? `来自 ${account.email} 的 ${agentFolderLabel(account, scope.value.folder)}` : ''
@@ -87,6 +89,7 @@ const pruneSelection = () => {
 
 const resetList = () => {
   listRequestSeq += 1
+  allItems = []
   items.value = []
   listError.value = null
   listNotice.value = null
@@ -94,14 +97,14 @@ const resetList = () => {
   page.value = 1
   pageSize.value = PAGE_SIZE
   total.value = 0
-  clearSelection()
 }
 
-const fetchTree = async (): Promise<boolean> => {
+const fetchTree = async (requestId: number): Promise<boolean> => {
   treeLoading.value = true
   treeError.value = null
   try {
     const tree = await apiClient.getMailboxTree()
+    if (requestId !== treeRequestSeq) return false
     const nativeAccounts = (tree.accounts || []).filter(
       account => String(account.provider || '').toUpperCase() === 'NATIVE'
     )
@@ -111,51 +114,47 @@ const fetchTree = async (): Promise<boolean> => {
     expandedAccountIds.value = [...expanded]
     return true
   } catch (error) {
+    if (requestId !== treeRequestSeq) return false
     treeError.value = errorText(error, '无法读取 Agent 邮箱')
     return false
   } finally {
-    treeLoading.value = false
+    if (requestId === treeRequestSeq) treeLoading.value = false
   }
+}
+
+const showAllPage = (requestedPage: number) => {
+  const start = (requestedPage - 1) * PAGE_SIZE
+  page.value = requestedPage
+  pageSize.value = PAGE_SIZE
+  total.value = allItems.length
+  items.value = allItems.slice(start, start + PAGE_SIZE)
+  pruneSelection()
 }
 
 const loadAll = async () => {
   const requestId = ++listRequestSeq
+  const isCurrent = () => requestId === listRequestSeq
   const targets = accounts.value.slice()
   listLoading.value = true
   listError.value = null
   listNotice.value = null
-  items.value = []
-  page.value = 1
-  pageSize.value = PAGE_SIZE
-  total.value = 0
 
   const settled = await Promise.allSettled(
-    targets.map(async account => {
-      const result = await apiClient.listAccountMailbox(account.accountId, 'INBOX', 1, PAGE_SIZE)
-      return { account, items: result.records } satisfies AgentInboxPage
-    })
+    targets.map(account => collectAccountInbox(account, PAGE_SIZE, apiClient.listAccountMailbox, isCurrent))
   )
-  if (requestId !== listRequestSeq) return
+  if (!isCurrent()) return
 
-  const pages: AgentInboxPage[] = []
-  const failures: string[] = []
-  settled.forEach((result, index) => {
-    if (result.status === 'fulfilled') {
-      pages.push(result.value)
-    } else {
-      failures.push(targets[index].email)
-    }
-  })
+  const pages = settled.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+  const failures = targets.filter((_, index) => settled[index].status === 'rejected')
 
   if (targets.length > 0 && failures.length === targets.length) {
     listError.value = '无法读取 Agent 收件箱，请稍后重试'
   } else {
-    items.value = mergeInboxPages(pages)
-    total.value = items.value.length
+    allItems = mergeInboxPages(pages)
+    showAllPage(1)
     if (failures.length) {
-      listNotice.value = `以下地址加载失败：${failures.join('、')}`
+      listNotice.value = `仅显示已完整加载的地址。加载失败：${failures.map(account => account.email).join('、')}`
     }
-    pruneSelection()
   }
   listLoading.value = false
 }
@@ -192,29 +191,27 @@ const reloadScope = async () => {
   const { accountId, folder } = scope.value
   if (!accounts.value.some(account => account.accountId === accountId)) {
     scope.value = { kind: 'all' }
+    clearSelection()
     await loadAll()
     return
   }
   await loadFolder(accountId, folder, 1)
 }
 
-const loadInitial = async () => {
-  const ok = await fetchTree()
-  if (!ok) return
-  if (!accounts.value.length) {
-    resetList()
+const refreshAll = async () => {
+  resetList()
+  listLoading.value = true
+  const requestId = ++treeRequestSeq
+  const ok = await fetchTree(requestId)
+  if (requestId !== treeRequestSeq) return
+  if (!ok) {
+    listLoading.value = false
+    listError.value = treeError.value
     return
   }
-  expandedAccountIds.value = accounts.value.map(account => account.accountId)
-  scope.value = { kind: 'all' }
-  await loadAll()
-}
-
-const refreshAll = async () => {
-  const ok = await fetchTree()
-  if (!ok) return
   if (!accounts.value.length) {
     resetList()
+    clearSelection()
     return
   }
   await reloadScope()
@@ -222,8 +219,10 @@ const refreshAll = async () => {
 
 const selectAll = () => {
   scope.value = { kind: 'all' }
+  resetList()
   clearSelection()
-  void loadAll()
+  if (treeLoading.value) listLoading.value = true
+  else void loadAll()
 }
 
 const selectFolder = (accountId: number, folder: AgentFolderKey) => {
@@ -231,8 +230,10 @@ const selectFolder = (accountId: number, folder: AgentFolderKey) => {
   if (!expandedAccountIds.value.includes(accountId)) {
     expandedAccountIds.value = [...expandedAccountIds.value, accountId]
   }
+  resetList()
   clearSelection()
-  void loadFolder(accountId, folder, 1)
+  if (treeLoading.value) listLoading.value = true
+  else void loadFolder(accountId, folder, 1)
 }
 
 const toggleAccount = (accountId: number) => {
@@ -242,8 +243,9 @@ const toggleAccount = (accountId: number) => {
 }
 
 const changePage = (nextPage: number) => {
-  if (scope.value.kind !== 'folder' || nextPage < 1) return
-  void loadFolder(scope.value.accountId, scope.value.folder, nextPage)
+  if (listLoading.value || nextPage < 1 || (nextPage - 1) * pageSize.value >= total.value) return
+  if (scope.value.kind === 'all') showAllPage(nextPage)
+  else void loadFolder(scope.value.accountId, scope.value.folder, nextPage)
 }
 
 const selectItem = (item: MailboxItem) => {
@@ -257,11 +259,17 @@ const selectItem = (item: MailboxItem) => {
 }
 
 const retryList = () => {
-  void reloadScope()
+  if (treeError.value) void refreshAll()
+  else void reloadScope()
 }
 
 onMounted(() => {
-  void loadInitial()
+  void refreshAll()
+})
+
+onBeforeUnmount(() => {
+  treeRequestSeq += 1
+  listRequestSeq += 1
 })
 </script>
 
@@ -272,7 +280,7 @@ onMounted(() => {
     <div v-else-if="showTreeError" class="page-state error" role="alert">
       <TriangleAlert :size="22" :stroke-width="1.5" aria-hidden="true" />
       <span>{{ treeError }}</span>
-      <button type="button" @click="loadInitial">
+      <button type="button" @click="refreshAll">
         <RefreshCw :size="14" :stroke-width="1.5" aria-hidden="true" />
         重试
       </button>

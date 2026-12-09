@@ -61,6 +61,15 @@ const pageOf = (records: MailboxItem[], total = records.length, page = 1, pageSi
   pageSize
 })
 
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+const rowIds = (wrapper: ReturnType<typeof mountPage>) =>
+  wrapper.findAll('.mail-row').map(row => Number(row.attributes('data-item-id')))
+
 const mountPage = () =>
   mount(AgentMailPage, {
     global: {
@@ -76,7 +85,7 @@ describe('AgentMailPage', () => {
     mocks.listAccountMailbox.mockReset()
   })
 
-  it('keeps only NATIVE accounts and merges every inbox first page by received time', async () => {
+  it('keeps only NATIVE accounts and merges inboxes by received time', async () => {
     mocks.getMailboxTree.mockResolvedValue({
       accounts: [
         agent(10, 'agent-a@smail.example'),
@@ -139,7 +148,112 @@ describe('AgentMailPage', () => {
     const rowIds = wrapper.findAll('.mail-row').map(row => row.attributes('data-item-id'))
     expect(rowIds).toEqual(['3', '2', '1'])
     expect(wrapper.findAll('.all-row')[0].classes()).toContain('active')
-    expect(wrapper.text()).toContain('每个地址取收件箱第 1 页（最多 20 封）')
+    expect(wrapper.get('.pagination').text()).toBe('1–3 / 3')
+  })
+
+  it('paginates the globally sorted unique rows across multiple pages of both addresses', async () => {
+    mocks.getMailboxTree.mockResolvedValue({
+      accounts: [agent(10, 'agent-a@smail.example'), agent(11, 'agent-b@smail.example')]
+    })
+    // Most of A's second source page is newer than even the first row from B.
+    const source = (firstId: number) => Array.from({ length: 23 }, (_, index) => {
+      const itemId = firstId - index
+      return mail({
+        itemId,
+        accountId: null,
+        accountEmail: null,
+        receivedAt: new Date(Date.UTC(2026, 11, 9, 0, itemId)).toISOString()
+      })
+    })
+    const first = source(60)
+    const second = source(39).slice(1)
+    second.push(second[19])
+    mocks.listAccountMailbox.mockImplementation(async (accountId: number, _folder: string, page: number) => {
+      const records = accountId === 10 ? first : second
+      return pageOf(records.slice((page - 1) * 20, page * 20), records.length, page)
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(rowIds(wrapper)).toEqual(first.slice(0, 20).map(item => item.itemId))
+    expect(wrapper.get('.pagination').text()).toBe('1–20 / 44')
+    expect(mocks.listAccountMailbox).toHaveBeenCalledWith(10, 'INBOX', 2, 20)
+    expect(mocks.listAccountMailbox).toHaveBeenCalledWith(11, 'INBOX', 2, 20)
+
+    await wrapper.get('[aria-label="下一页"]').trigger('click')
+    expect(rowIds(wrapper)).toEqual(Array.from({ length: 20 }, (_, index) => 40 - index))
+    await wrapper.get('.mail-row[data-item-id="37"]').trigger('click')
+    expect(wrapper.get('.agent-thread').attributes('data-account-id')).toBe('11')
+    expect(wrapper.get('.agent-thread').text()).toContain('agent-b@smail.example')
+
+    await wrapper.get('[aria-label="下一页"]').trigger('click')
+    expect(rowIds(wrapper)).toEqual([20, 19, 18, 17])
+    expect(wrapper.get('.pagination').text()).toBe('41–44 / 44')
+    expect(wrapper.get('[aria-label="下一页"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.agent-thread').attributes('data-item-id')).toBe('')
+    await wrapper.get('[aria-label="上一页"]').trigger('click')
+    expect(wrapper.get('.pagination').text()).toBe('21–40 / 44')
+    expect(mocks.listAccountMailbox).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps the newest refresh and selected folder when earlier requests finish late', async () => {
+    const pendingInbox = deferred<ReturnType<typeof pageOf>>()
+    const oldTree = deferred<{ accounts: MailboxTreeAccount[] }>()
+    const newTree = deferred<{ accounts: MailboxTreeAccount[] }>()
+    const account = agent(10, 'agent-a@smail.example')
+    mocks.getMailboxTree
+      .mockResolvedValueOnce({ accounts: [account] })
+      .mockReturnValueOnce(oldTree.promise)
+      .mockReturnValueOnce(newTree.promise)
+    mocks.listAccountMailbox.mockImplementation(async (_accountId: number, folder: string, page: number) => {
+      if (folder === 'SENT') return pageOf([mail({ itemId: 99, folder })])
+      if (page === 2) return pendingInbox.promise
+      return pageOf([mail({ itemId: 1 })], 50)
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    const refresh = wrapper.get('.agent-sidebar [aria-label="刷新 Agent 地址"]')
+    await refresh.trigger('click')
+    await refresh.trigger('click')
+    await wrapper.get('[data-account-id="10"][data-folder="SENT"]').trigger('click')
+    newTree.resolve({ accounts: [account] })
+    await flushPromises()
+    expect(rowIds(wrapper)).toEqual([99])
+
+    oldTree.resolve({ accounts: [agent(11, 'stale@smail.example')] })
+    pendingInbox.resolve(pageOf([mail({ itemId: 2 })], 50, 2))
+    await flushPromises()
+    expect(rowIds(wrapper)).toEqual([99])
+    expect(wrapper.text()).not.toContain('stale@smail.example')
+    expect(mocks.listAccountMailbox).not.toHaveBeenCalledWith(10, 'INBOX', 3, 20)
+  })
+
+  it('reports a later page failure and rebuilds the total on refresh', async () => {
+    mocks.getMailboxTree.mockResolvedValue({
+      accounts: [agent(10, 'agent-a@smail.example'), agent(11, 'agent-b@smail.example')]
+    })
+    let fail = true
+    mocks.listAccountMailbox.mockImplementation(async (accountId: number, _folder: string, page: number) => {
+      if (accountId === 11) return pageOf([mail({ itemId: 99, accountId: null, accountEmail: null })])
+      if (page === 1) {
+        return pageOf(Array.from({ length: 20 }, (_, index) => mail({ itemId: index + 1 })), 21)
+      }
+      if (fail) throw new Error('network error')
+      return pageOf([mail({ itemId: 21 })], 21, 2)
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(rowIds(wrapper)).toEqual([99])
+    expect(wrapper.get('.notice').text()).toContain('agent-a@smail.example')
+    expect(wrapper.get('.pagination').text()).toBe('1–1 / 1')
+
+    fail = false
+    await wrapper.get('[aria-label="刷新列表"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.notice').exists()).toBe(false)
+    expect(wrapper.get('.pagination').text()).toBe('1–20 / 22')
   })
 
   it('loads a single account folder and opens its thread with the account scope', async () => {
@@ -208,7 +322,7 @@ describe('AgentMailPage', () => {
 })
 
 describe('mergeInboxPages', () => {
-  it('sorts the merged first pages by receivedAt desc and keeps the source address', () => {
+  it('sorts the merged rows by receivedAt desc and keeps the source address', () => {
     const merged = mergeInboxPages([
       {
         account: agent(10, 'agent-a@smail.example'),
