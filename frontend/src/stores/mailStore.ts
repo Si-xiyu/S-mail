@@ -43,6 +43,7 @@ export const useMailStore = defineStore('mail', () => {
   const briefingLoading = ref(false)
 
   const currentLabel = ref<string>('INBOX')
+  const currentAccountId = ref<number>()
   const mailAccounts = ref<MailAccount[]>([])
   const inboxAccountId = ref<number>()
   const connectedMailAccounts = computed(() => mailAccounts.value.filter(account => account.connected))
@@ -243,6 +244,7 @@ export const useMailStore = defineStore('mail', () => {
     mailThreadCache.value.clear()
     dailyBriefing.value = null
     currentLabel.value = 'INBOX'
+    currentAccountId.value = undefined
     mailAccounts.value = []
     inboxAccountId.value = undefined
     localDraftCount.value = 0
@@ -373,6 +375,65 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
+  /**
+   * 以账号 + 文件夹为范围加载列表。URL 是唯一范围来源，旧的无账号
+   * loadMailbox 仍保留给既有调用方，两者共享同一份列表状态。
+   */
+  const loadScopedMailbox = async (
+    accountId: number,
+    folder: string,
+    requestedPage: number = 1,
+    requestedPageSize: number = pageSize.value
+  ): Promise<void> => {
+    const requestId = ++listRequestSeq
+    isLoading.value = true
+    error.value = null
+    selectedItemIds.value = []
+    currentAccountId.value = accountId
+    try {
+      let result: apiClient.PageResponse<MailboxItem>
+      if (folder === 'STARRED') {
+        result = aiEnabled.value
+          ? await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, requestedPageSize, accountId)
+          : await apiClient.searchMailbox({ accountId, starred: true, page: requestedPage, pageSize: requestedPageSize })
+      } else if (aiEnabled.value && !/^\d+$/.test(folder)) {
+        result = await apiClient.listWorkspaceMailItems(
+          folder.toLowerCase(), undefined, undefined, requestedPage, requestedPageSize, accountId
+        )
+      } else {
+        result = await apiClient.searchMailbox({
+          accountId,
+          ...(/^\d+$/.test(folder) ? { categoryId: Number(folder) } : { folder }),
+          page: requestedPage,
+          pageSize: requestedPageSize
+        })
+      }
+
+      if (requestId !== listRequestSeq) return
+      mailboxItems.value = result.records
+      total.value = result.total
+      pageSize.value = result.pageSize
+      page.value = result.page
+      currentLabel.value = folder
+    } catch (err) {
+      if (requestId !== listRequestSeq) return
+      error.value = err instanceof Error ? err.message : '加载邮箱失败'
+      throw err
+    } finally {
+      if (requestId === listRequestSeq) isLoading.value = false
+    }
+  }
+
+  const selectMailboxScope = async (
+    accountId: number,
+    folder: string,
+    requestedPage: number = 1
+  ): Promise<void> => {
+    searchQuery.value = ''
+    advancedFilters.value = {}
+    await loadScopedMailbox(accountId, folder, requestedPage)
+  }
+
   const loadStarredMails = async (requestedPage: number = 1): Promise<void> => {
     const requestId = ++listRequestSeq
     isLoading.value = true
@@ -433,7 +494,7 @@ export const useMailStore = defineStore('mail', () => {
       const fallbackCategoryId = params.categoryId ?? (/^\d+$/.test(currentLabel.value) ? Number(currentLabel.value) : undefined)
       const fallbackStarred = params.starred ?? (currentLabel.value === 'STARRED' ? true : undefined)
 
-      const accountId = currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined
+      const accountId = currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
       const result = await apiClient.searchMailbox({
         ...(accountId !== undefined ? { accountId } : {}),
         keyword: searchQuery.value,
@@ -469,11 +530,13 @@ export const useMailStore = defineStore('mail', () => {
     if (user.value?.id === userId) {
       mailAccounts.value = accounts
       if (!accounts.some(account => account.id === inboxAccountId.value)) inboxAccountId.value = undefined
+      if (!accounts.some(account => account.id === currentAccountId.value)) currentAccountId.value = undefined
     }
   }
 
   const selectInboxAccount = async (accountId: number | undefined): Promise<void> => {
     inboxAccountId.value = accountId
+    currentAccountId.value = accountId
     if (hasActiveFilters.value) {
       await searchMailbox({ ...advancedFilters.value, keyword: searchQuery.value })
     } else {
@@ -484,6 +547,10 @@ export const useMailStore = defineStore('mail', () => {
   const clearSearch = async (): Promise<void> => {
     searchQuery.value = ''
     advancedFilters.value = {}
+    if (currentAccountId.value !== undefined) {
+      await loadScopedMailbox(currentAccountId.value, currentLabel.value, 1)
+      return
+    }
     await selectLabel(currentLabel.value)
   }
 
@@ -493,13 +560,21 @@ export const useMailStore = defineStore('mail', () => {
     mailThreadCache.value.clear()
   }
 
+  const refreshToPage = async (requestedPage: number): Promise<void> => {
+    if (currentAccountId.value !== undefined) {
+      await loadScopedMailbox(currentAccountId.value, currentLabel.value, requestedPage, pageSize.value)
+    } else if (currentLabel.value === 'STARRED') {
+      await loadStarredMails(requestedPage)
+    } else {
+      await loadMailbox(currentLabel.value, requestedPage, pageSize.value)
+    }
+  }
+
   const refreshCurrent = async (): Promise<void> => {
     if (hasActiveFilters.value) {
       await searchMailbox({ ...advancedFilters.value, keyword: searchQuery.value }, page.value)
-    } else if (currentLabel.value === 'STARRED') {
-      await loadStarredMails(page.value)
     } else {
-      await loadMailbox(currentLabel.value, page.value, pageSize.value)
+      await refreshToPage(page.value)
     }
     void refreshWorkspaceViews()
   }
@@ -521,7 +596,7 @@ export const useMailStore = defineStore('mail', () => {
       const item = mailboxItems.value.find(m => m.itemId === itemId)
       const scopedAccountId = accountId
         ?? item?.accountId
-        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
       const detail = await apiClient.getMailDetailByItem(itemId, scopedAccountId)
       if (version !== sessionVersion) return null
       mailDetailCache.value.set(itemId, detail)
@@ -545,7 +620,7 @@ export const useMailStore = defineStore('mail', () => {
     try {
       const item = mailboxItems.value.find(m => m.itemId === itemId)
       const scopedAccountId = item?.accountId
-        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
       const detail = await apiClient.getWorkspaceMailItemDetail(itemId, scopedAccountId)
       if (version !== sessionVersion) return null
       workspaceDetailCache.value.set(itemId, detail)
@@ -577,12 +652,12 @@ export const useMailStore = defineStore('mail', () => {
       try {
         const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
         const scopedAccountId = matched?.accountId
-          ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+          ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
         thread = await apiClient.getMailThread(mailId, scopedAccountId)
       } catch {
         const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
         const scopedAccountId = matched?.accountId
-          ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+          ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
         const current = await apiClient.getMailDetail(mailId, scopedAccountId)
         thread = [{
           mailId: current.mailId,
@@ -610,7 +685,7 @@ export const useMailStore = defineStore('mail', () => {
     try {
       const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
       const scopedAccountId = matched?.accountId
-        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
       const path = await apiClient.getMailPath(mailId, scopedAccountId)
       path.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
       if (version !== sessionVersion) return []
@@ -863,6 +938,7 @@ export const useMailStore = defineStore('mail', () => {
   const selectLabel = async (label: string): Promise<void> => {
     searchQuery.value = ''
     advancedFilters.value = {}
+    currentAccountId.value = undefined
     currentLabel.value = label
     if (label === 'STARRED') {
       await loadStarredMails()
@@ -975,11 +1051,14 @@ export const useMailStore = defineStore('mail', () => {
     aiEnabled,
     agentHealth,
     currentLabel,
+    currentAccountId,
     mailAccounts,
     connectedMailAccounts,
     inboxAccountId,
     reloadMailAccounts,
     selectInboxAccount,
+    selectMailboxScope,
+    loadScopedMailbox,
     labels,
     workspaceViews,
     mailboxItems,
@@ -1015,6 +1094,7 @@ export const useMailStore = defineStore('mail', () => {
     searchMailbox,
     clearSearch,
     refreshCurrent,
+    refreshToPage,
     clearMailCaches,
     refreshWorkspaceViews,
     refreshAgentHealth,
