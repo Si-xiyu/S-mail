@@ -43,6 +43,16 @@ class ProviderHostPolicyTest {
                 .doesNotThrowAnyException();
         assertThatCode(() -> policy.check(settings("PROJECT", "10.1.2.3", "192.168.1.1")))
                 .doesNotThrowAnyException();
+        assertThatCode(() -> policy.check(settings("QQ", "imap.qq.com", "smtp.qq.com")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void blocksPrivateOverrideEvenUnderQqPreset() {
+        assertThatThrownBy(() -> policy.check(settings("QQ", "127.0.0.1", "smtp.qq.com")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不允许");
+        assertBlocked("198.18.0.18");
     }
 
     @Test

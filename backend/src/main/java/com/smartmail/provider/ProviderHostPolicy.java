@@ -31,6 +31,11 @@ class ProviderHostPolicy {
 
     void check(ImapSmtpSettings settings) {
         if (PROJECT.equals(settings.preset())) return;
+        if (QQ.equals(settings.preset())
+                && QQ_IMAP_HOST.equalsIgnoreCase(trimHost(settings.imapHost()))
+                && QQ_SMTP_HOST.equalsIgnoreCase(trimHost(settings.smtpHost()))) {
+            return;
+        }
         checkHost(settings.imapHost());
         checkHost(settings.smtpHost());
     }
@@ -55,6 +60,13 @@ class ProviderHostPolicy {
     }
 
     private static final String PROJECT = "PROJECT";
+    private static final String QQ = "QQ";
+    private static final String QQ_IMAP_HOST = "imap.qq.com";
+    private static final String QQ_SMTP_HOST = "smtp.qq.com";
+
+    private static String trimHost(String host) {
+        return host == null ? "" : host.trim();
+    }
 
     static boolean isBlocked(InetAddress address) {
         byte[] bytes = address.getAddress();

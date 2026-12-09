@@ -35,6 +35,8 @@ smartmail:
     timeout-seconds: 30
   storage:
     attachment-path: ./storage/attachments
+  provider:
+    allowed-hosts: ${SMARTMAIL_PROVIDER_ALLOWED_HOSTS:imap.qq.com,smtp.qq.com}
   agent-keys:
     stub:
       enabled: ${SMARTMAIL_AGENT_KEY_STUB_ENABLED:true}

@@ -6,6 +6,7 @@
 | --- | --- |
 | [目标架构图](design/arch.svg) | 核对 Desktop、Core、Server 和外部服务的调用方向 |
 | [工作台信息架构](design/workspace-ia.md) | 查工作台的空间划分、各视图职责和跨空间共用概念 |
+| [存储架构](design/storage-architecture.md) | 查服务端 MySQL 与客户端 SQLite 的数据归属、同步方向和凭证边界 |
 | [视觉语言](design/visual-language.md) | 查颜色、字体、形状、图标、组件和动效的取值 |
 | [实施与验收记录](design/unified-inbox.md) | 查现有实现、已有测试证据和待联调项 |
 | [原生邮箱选型与验收](design/native-mail-server.md) | 查邮件基础设施候选、DNS/资源清单、外测缺口和复验步骤 |
