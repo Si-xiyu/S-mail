@@ -97,7 +97,7 @@ const countText = (count: number) => (count > 99 ? '99+' : String(count))
         </span>
         <span class="row-copy">
           <strong>All</strong>
-          <small>全部 Agent 地址 · 收件箱首页合并</small>
+          <small>全部 Agent 地址 · 合并收件箱</small>
         </span>
         <span v-if="allUnread" class="count-badge" :aria-label="`${allUnread} 封未读`">
           {{ countText(allUnread) }}
