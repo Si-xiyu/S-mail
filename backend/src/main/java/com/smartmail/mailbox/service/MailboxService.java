@@ -255,6 +255,10 @@ public class MailboxService {
         if (message == null) {
             throw new BusinessException(500, "邮件消息不存在: mailId=" + item.getMailId());
         }
+        return toResponse(item, message);
+    }
+
+    MailboxItemResponse toResponse(MailboxItem item, MailMessage message) {
         String content = message.getContentText() == null ? "" : message.getContentText().replaceAll("\\s+", " ");
         String preview = content.length() > 80 ? content.substring(0, 80) : content;
         List<MailItemBriefResponse.CategoryBrief> categories = categoryService
