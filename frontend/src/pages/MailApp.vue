@@ -31,6 +31,7 @@ const router = useRouter()
 const showCompose = ref(false)
 const showSettings = ref(false)
 const showMailAccounts = ref(false)
+const gmailResult = ref<'connected' | 'failed' | null>(null)
 const showAccessControl = ref(false)
 const showNativeMailboxes = ref(false)
 const accessInitialAccountId = ref<number | undefined>(undefined)
@@ -289,9 +290,8 @@ const pollMailbox = async (manual: boolean) => {
 const handleGmailCallback = () => {
   const { gmail, ...query } = route.query
   if (gmail !== 'connected' && gmail !== 'failed') return
+  gmailResult.value = gmail
   showMailAccounts.value = true
-  if (gmail === 'connected') ElMessage.success('Gmail 已连接')
-  else ElMessage.error('Gmail 授权未完成，请重新连接')
   void router.replace({ query })
 }
 
@@ -440,7 +440,13 @@ watch(pollInterval, value => {
     </main>
 
     <ComposeDialog v-model="showCompose" />
-    <MailAccountsDialog v-model="showMailAccounts" @native-click="openNativeMailboxes" />
+    <MailAccountsDialog
+      v-model="showMailAccounts"
+      :gmail-result="gmailResult"
+      @update:model-value="gmailResult = null"
+      @gmail-start="gmailResult = null"
+      @native-click="openNativeMailboxes"
+    />
     <AccessControlDialog
       v-model="showAccessControl"
       :initial-account-id="accessInitialAccountId"

@@ -36,8 +36,8 @@ const account = (overrides: Partial<MailAccount> = {}): MailAccount => ({
   ...overrides
 })
 
-const mountDialog = () => mount(MailAccountsDialog, {
-  props: { modelValue: true },
+const mountDialog = (gmailResult?: 'connected' | 'failed') => mount(MailAccountsDialog, {
+  props: { modelValue: true, gmailResult },
   global: {
     stubs: {
       'el-dialog': { template: '<div class="dialog-stub"><slot /></div>' },
@@ -59,6 +59,38 @@ describe('MailAccountsDialog', () => {
       account(),
       account({ id: 2, provider: 'GMAIL', email: 'owner@gmail.com', lastSyncedAt: null })
     ])
+  })
+
+  it('shows the Gmail callback result alongside the refreshed account list', async () => {
+    const wrapper = mountDialog('connected')
+    await flushPromises()
+
+    expect(apiClient.listMailAccounts).toHaveBeenCalled()
+    expect(wrapper.get('.connect-section [role="status"]').text()).toBe('Gmail 已连接')
+    expect(wrapper.text()).toContain('owner@gmail.com')
+  })
+
+  it('lets the user retry after a failed callback and keeps authorization errors private', async () => {
+    vi.mocked(apiClient.beginGmailAuthorization)
+      .mockRejectedValueOnce(new Error('fixture-private-response'))
+      .mockResolvedValueOnce('https://example.test/?code=fixture-private-code')
+    const wrapper = mountDialog('failed')
+    await flushPromises()
+
+    expect(wrapper.get('.connect-section [role="alert"]').text()).toContain('Gmail 授权未完成')
+    await buttonByText(wrapper, '重新连接 Gmail').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('gmailStart')).toHaveLength(1)
+    await wrapper.setProps({ gmailResult: undefined })
+    expect(wrapper.get('.connect-section [role="alert"]').text()).toContain('请重试')
+    expect(wrapper.text()).not.toContain('fixture-private-response')
+    expect(buttonByText(wrapper, '重新连接 Gmail').attributes('disabled')).toBeUndefined()
+
+    await buttonByText(wrapper, '重新连接 Gmail').trigger('click')
+    await flushPromises()
+    expect(apiClient.beginGmailAuthorization).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.connect-section [role="alert"]').text()).toContain('请重试')
+    expect(wrapper.text()).not.toContain('fixture-private-code')
   })
 
   it('lists connected mailboxes with provider source and sync feedback', async () => {
