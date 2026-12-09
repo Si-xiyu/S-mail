@@ -63,3 +63,13 @@ node e2e/workspace-acceptance.mjs
 - 切到「Key 即将过期」，断言列表与详情都显示「数据源尚未接入」占位。
 - 打开旧的「Key 与发信审批」对话框，断言只保留状态与详情，没有批准/驳回动作，并有「前往通知空间处理审批」链接。
 - 事件 API 返回 404（未合入或未启用）时打印 `Notifications: event API is not in this build; ... skipped`，明确跳过而不是静默通过。
+
+## Key 绑定内置 Bot 的归因复验
+
+发出 Key 时显式绑定内置 Bot 的改动（`71f5508`）合入后，脚本在设置里签发一把 `readAllowed=true`、`sendPolicy=FORBIDDEN`、`botId=builtin-assistant` 的只读 Key，并复用脚本经 8255 环回 SMTP 真实收到并同步的原生邮件：
+
+- 用该 Key `GET` 邮件详情，断言 `/mailbox/items/{itemId}/key-attribution` 出现 `READ_DETAIL` 条目，`bot` 为 `SMail 助手`，`maskedKey` 为服务端截断的前 8 位加 `...`。
+- 在 Agent Mail 邮件头断言 `.key-usage-chip.is-bot` 同时显示「SMail 助手」、掩码 Key 和「读取邮件详情」，且不包含完整 Key。
+- 最后从设置撤销该 Key，并断言 `/api/v1/agent-api/key` 返回 401。
+
+旧服务缺少绑定字段或 UI 选择器时打印明确跳过；设 `SMAIL_ACCEPTANCE_REQUIRE_BOT_BINDING=1` 可强制最终验收，字段或断言缺失即失败。

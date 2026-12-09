@@ -490,6 +490,122 @@ try {
   await row.getByRole('button', { name: '发 Key', exact: true }).click()
   await settings.getByRole('heading', { name: '签发新 Key' }).waitFor()
   assert.equal(await settings.getByLabel('选择要管理 Key 的邮箱').inputValue(), String(rebuilt.accountId))
+
+  // 绑定内置 Bot 的只读 Key：真实读取一封原生邮件，再核对邮件头归因与撤销。
+  const checkBoundBotAttribution = async () => {
+    const requireBinding = process.env.SMAIL_ACCEPTANCE_REQUIRE_BOT_BINDING === '1'
+    const missingMessage = 'Key bot binding fields are not in this build; bound-bot attribution check skipped ' +
+      '(set SMAIL_ACCEPTANCE_REQUIRE_BOT_BINDING=1 to require it)'
+    const botSelect = settings.getByLabel('绑定内置 Bot', { exact: true })
+    if (await botSelect.count() === 0) {
+      if (requireBinding) assert.fail(missingMessage)
+      console.log('Key bot binding: ' + missingMessage)
+      return
+    }
+
+    const boundKeyName = 'Bound bot ' + prefix
+    await settings.getByLabel('选择要管理 Key 的邮箱').selectOption(String(rebuilt.accountId))
+    await settings.getByPlaceholder('例如 review-agent').fill(boundKeyName)
+    const readToggle = settings.getByRole('checkbox', { name: '允许读取邮箱' })
+    if (!(await readToggle.isChecked())) await readToggle.check()
+    await settings.getByRole('radio', { name: '禁止发信' }).check()
+    await botSelect.selectOption('builtin-assistant')
+    const boundIssueResponse = settings.waitForResponse(response =>
+      response.request().method() === 'POST' && /\/agent-keys$/.test(response.url()))
+    await settings.getByRole('button', { name: '签发 Key', exact: true }).click()
+    const issueResponse = await boundIssueResponse
+    assert.ok(issueResponse.ok(), 'Issue bound key failed: ' + issueResponse.status())
+    const boundIssue = (await issueResponse.json()).data
+    const boundKey = boundIssue.key
+    assert.ok(boundKey?.startsWith('smk_'), 'Issued bound key is missing')
+    const boundPanel = settings.getByRole('status').filter({ hasText: '新 Key 已创建' })
+    await boundPanel.waitFor()
+
+    if (!boundIssue.agentKey?.bot?.botId) {
+      await boundPanel.getByRole('button', { name: '关闭', exact: true }).click()
+      await context.request.delete(
+        new URL('/api/v1/mailboxes/ACCOUNT/' + rebuilt.accountId + '/agent-keys/' + boundIssue.agentKey.keyId, base).href,
+        { headers: { Authorization: 'Bearer ' + token } }
+      )
+      if (requireBinding) assert.fail(missingMessage)
+      console.log('Key bot binding: response is missing the declared bot; ' + missingMessage)
+      return
+    }
+    assert.equal(boundIssue.agentKey.bot.botId, 'builtin-assistant')
+    assert.equal(boundIssue.agentKey.bot.name, 'SMail 助手')
+    await boundPanel.getByRole('button', { name: '关闭', exact: true }).click()
+    const boundKeyRow = settings.locator('.key-row:not(.revoked)', { hasText: boundKeyName })
+    await boundKeyRow.waitFor()
+    await boundKeyRow.getByText('SMail 助手', { exact: true }).waitFor()
+
+    const inboxResponse = await context.request.get(
+      new URL('/api/v1/mailbox?folder=INBOX&accountId=' + rebuilt.accountId + '&page=1&pageSize=100', base).href,
+      { headers: { Authorization: 'Bearer ' + token } }
+    )
+    assert.ok(inboxResponse.ok(), 'Bound key inbox query failed: ' + inboxResponse.status())
+    const localItem = (await inboxResponse.json()).data.records.find(item => item.subject === localSubject)
+    assert.ok(localItem, 'The real received native mail was not found: ' + localSubject)
+    const boundRead = await context.request.get(
+      new URL('/api/v1/agent-api/mailboxes/ACCOUNT/' + rebuilt.accountId + '/messages/' + localItem.itemId, base).href,
+      { headers: { 'X-SMail-Key': boundKey } }
+    )
+    assert.equal(boundRead.status(), 200, 'Bound read-only key detail read failed: ' + boundRead.status())
+
+    const expectedMasked = boundKey.slice(0, 8) + '...'
+    const attributionResponse = await context.request.get(
+      new URL('/api/v1/mailbox/items/' + localItem.itemId + '/key-attribution', base).href,
+      { headers: { Authorization: 'Bearer ' + token } }
+    )
+    assert.ok(attributionResponse.ok(), 'Key attribution query failed: ' + attributionResponse.status())
+    const attribution = (await attributionResponse.json()).data
+    const boundEntry = attribution.entries.find(entry =>
+      entry.operation === 'READ_DETAIL' && entry.bot?.botId === 'builtin-assistant')
+    assert.ok(boundEntry, 'READ_DETAIL/ALLOW attribution with the declared bot is missing')
+    assert.equal(boundEntry.bot.name, 'SMail 助手')
+    assert.equal(boundEntry.maskedKey, expectedMasked)
+
+    await rail.getByRole('link', { name: 'Agent Mail' }).click()
+    const boundAccount = page.locator('.agent-sidebar .account-group', { hasText: rebuilt.address })
+    await boundAccount.getByRole('button', { name: /收件箱/ }).click()
+    const boundList = page.getByRole('region', { name: 'Agent 邮件列表' })
+    await boundList.locator('.mail-row').first().waitFor()
+    let boundRow = boundList.locator('.mail-row', { hasText: localSubject })
+    if (await boundRow.count() === 0) {
+      await boundList.getByRole('button', { name: '下一页' }).click()
+      await page.waitForFunction(() => {
+        const text = document.querySelector('.agent-list .pagination')?.textContent?.trim() || ''
+        return text.startsWith('21–')
+      })
+      boundRow = boundList.locator('.mail-row', { hasText: localSubject })
+    }
+    await boundRow.waitFor()
+    await boundRow.click()
+    await page.getByRole('heading', { name: localSubject, exact: true }).waitFor()
+    const usage = page.locator('.agent-thread .thread-key-usage')
+    await usage.waitFor()
+    const botChip = usage.locator('.key-usage-chip.is-bot', { hasText: 'SMail 助手' })
+    await botChip.waitFor()
+    const chipText = ((await botChip.textContent()) || '').replace(/\s+/g, ' ').trim()
+    const chipTitle = (await botChip.getAttribute('title')) || ''
+    assert.match(chipText, /SMail 助手/)
+    assert.match(chipText, /读取邮件详情/)
+    assert.match(chipTitle, /SMail 助手/)
+    assert.match(chipTitle, /读取邮件详情/)
+    assert.ok(chipText.includes(expectedMasked), 'Masked key missing from mail header: ' + chipText)
+    assert.equal(chipText.includes(boundKey), false, 'Mail header must not leak the full key')
+    await snap(page, 'agent-mail-bound-bot')
+
+    await boundKeyRow.getByRole('button', { name: '撤销', exact: true }).click()
+    await boundKeyRow.getByRole('button', { name: '确认撤销', exact: true }).click()
+    await boundKeyRow.waitFor({ state: 'detached' })
+    const revokedBoundKey = await context.request.get(new URL('/api/v1/agent-api/key', base).href, {
+      headers: { 'X-SMail-Key': boundKey }
+    })
+    assert.equal(revokedBoundKey.status(), 401, 'Revoked bound key must be rejected')
+    console.log('Key bot binding: bound read-only key produced READ_DETAIL/ALLOW; header shows SMail 助手, masked key, and real read label; key revoked')
+  }
+  await checkBoundBotAttribution()
+
   const keyName = 'Acceptance ' + prefix
   await settings.getByPlaceholder('例如 review-agent').fill(keyName)
   await settings.getByRole('radio', { name: '逐封审批' }).check()
