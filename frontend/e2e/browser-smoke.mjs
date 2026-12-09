@@ -67,6 +67,16 @@ try {
     await page.getByRole('button', { name: '邮箱账号', exact: true }).waitFor()
   })
 
+  await step('renders account tree unread badges and non-standard folders', async () => {
+    const writer = page.locator('.account-row', { hasText: 'writer@qq.com' })
+    await writer.locator('.account-unread', { hasText: '1' }).waitFor()
+    await page.getByRole('button', { name: /QQ邮件订阅/ }).click()
+    await page.getByText('订阅周报').waitFor()
+    assert.match(decodeURIComponent(page.url()), /\/mail\/core\/1\/QQ邮件订阅$/)
+    await page.getByRole('button', { name: /收件箱/ }).click()
+    await page.locator('.mail-row', { hasText: '季度复盘' }).waitFor()
+  })
+
   await step('switches between rail spaces', async () => {
     await page.getByRole('link', { name: 'Bots' }).click()
     await page.getByText('会话存储与接口准备好后在此接入。').waitFor()

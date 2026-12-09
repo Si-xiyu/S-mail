@@ -8,10 +8,11 @@ import DailyBriefingCard from '../components/DailyBriefingCard.vue'
 import GlobalAgentDrawer from '../components/GlobalAgentDrawer.vue'
 import MailApp from '../pages/MailApp.vue'
 import { useMailStore } from '../stores/mailStore'
-import type { MailAccount, MailDetail, MailboxItem } from '../types/mail'
+import type { MailAccount, MailDetail, MailboxItem, MailboxTreeAccount, MailboxTreeFolder } from '../types/mail'
 
 vi.mock('../api/client', () => ({
   listMailAccounts: vi.fn(),
+  getMailboxTree: vi.fn(),
   pollNotifications: vi.fn(),
   getWorkspaceViews: vi.fn(),
   listWorkspaceMailItems: vi.fn(),
@@ -27,6 +28,41 @@ vi.mock('../api/client', () => ({
 const accounts: MailAccount[] = [
   { id: 1, provider: 'QQ', email: 'writer@qq.com', connected: true, lastSyncedAt: null, syncError: null },
   { id: 8, provider: 'GMAIL', email: 'other@gmail.com', connected: true, lastSyncedAt: null, syncError: null }
+]
+
+const standardFolders = (): MailboxTreeFolder[] => [
+  { key: 'INBOX', label: '收件箱', kind: 'standard', count: 1, unreadCount: 1 },
+  { key: 'DRAFTS', label: '草稿', kind: 'standard', count: 0, unreadCount: 0 },
+  { key: 'SENT', label: '已发送', kind: 'standard', count: 0, unreadCount: 0 },
+  { key: 'TRASH', label: '已删除', kind: 'standard', count: 0, unreadCount: 0 },
+  { key: 'JUNK', label: '垃圾邮件', kind: 'standard', count: 0, unreadCount: 0 },
+  { key: 'ARCHIVE', label: '存档', kind: 'standard', count: 0, unreadCount: 0 }
+]
+
+const treeAccounts: MailboxTreeAccount[] = [
+  {
+    accountId: 1,
+    email: 'writer@qq.com',
+    provider: 'IMAP',
+    displayName: 'QQ 邮箱',
+    connected: true,
+    status: 'ACTIVE',
+    unreadCount: 1,
+    folders: [
+      ...standardFolders(),
+      { key: 'QQ邮件订阅', label: 'QQ邮件订阅', kind: 'other', count: 2, unreadCount: 1 }
+    ]
+  },
+  {
+    accountId: 8,
+    email: 'other@gmail.com',
+    provider: 'GMAIL',
+    displayName: 'Gmail',
+    connected: true,
+    status: 'ACTIVE',
+    unreadCount: 0,
+    folders: standardFolders()
+  }
 ]
 
 const item = (overrides: Partial<MailboxItem> = {}): MailboxItem => ({
@@ -128,6 +164,7 @@ describe('MailApp route-level entry points', () => {
       clear: () => storage.clear()
     })
     vi.mocked(apiClient.listMailAccounts).mockResolvedValue(accounts)
+    vi.mocked(apiClient.getMailboxTree).mockResolvedValue({ accounts: treeAccounts })
     vi.mocked(apiClient.pollNotifications).mockResolvedValue({
       unreadCount: 0,
       newMailCount: 0,
@@ -223,5 +260,46 @@ describe('MailApp route-level entry points', () => {
       'archive', undefined, undefined, 1, 20, 8
     )
     expect(wrapper.find('.error-state').exists()).toBe(false)
+  })
+
+  it('keeps a non-standard folder key from the tree route and loads it by folder', async () => {
+    const { router, store } = await mountApp('/mail/core/1/QQ邮件订阅')
+
+    expect(router.currentRoute.value.params.folder).toBe('QQ邮件订阅')
+    expect(store.currentLabel).toBe('QQ邮件订阅')
+    expect(apiClient.searchMailbox).toHaveBeenLastCalledWith({
+      accountId: 1,
+      folder: 'QQ邮件订阅',
+      page: 1,
+      pageSize: 20
+    })
+  })
+
+  it('switches account and folder scopes from the tree and updates the URL', async () => {
+    const { wrapper, router } = await mountApp('/mail/core/8/SENT')
+
+    const writerAccount = wrapper
+      .findAll('button.account-select')
+      .find(button => button.text().includes('writer@qq.com'))!
+    await writerAccount.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/mail/core/1/INBOX')
+
+    const otherFolder = wrapper
+      .findAll('button.folder-row')
+      .find(button => button.text().includes('QQ邮件订阅'))!
+    await otherFolder.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.params).toMatchObject({
+      accountId: '1',
+      folder: 'QQ邮件订阅'
+    })
+  })
+
+  it('shows the mailbox tree unread counts from the tree endpoint', async () => {
+    const { wrapper } = await mountApp('/mail/core/1/INBOX')
+
+    expect(wrapper.find('.account-unread').text()).toBe('1')
+    expect(wrapper.findAll('.unread-count').some(node => node.text() === '1')).toBe(true)
   })
 })

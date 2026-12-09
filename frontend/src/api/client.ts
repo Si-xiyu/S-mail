@@ -26,6 +26,7 @@ import type {
   MailApiKey,
   MailDetail,
   MailboxItem,
+  MailboxTreeResponse,
   MailSendResponse,
   NativeMailbox,
   NativeMailboxDeleteResult,
@@ -213,6 +214,16 @@ export async function listMailAccounts(): Promise<MailAccount[]> {
   const { data } = await http.get<ApiResponse<MailAccount[]>>('/mail-accounts')
   if (data.code !== 0) throw new ApiError(data.message)
   return data.data
+}
+
+/**
+ * Core 左栏的账号级邮箱树：账号、标准文件夹、其他文件夹与各自未读数。
+ * 未读数为服务端聚合值，前端不自行累加。
+ */
+export async function getMailboxTree(): Promise<MailboxTreeResponse> {
+  const { data } = await http.get<ApiResponse<MailboxTreeResponse>>('/mailbox/tree')
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取邮箱树')
+  return { accounts: data.data?.accounts || [] }
 }
 
 export async function connectMailAccount(payload: ConnectMailAccountPayload): Promise<{ id: number }> {
