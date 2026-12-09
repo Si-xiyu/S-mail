@@ -263,6 +263,15 @@ CREATE TABLE IF NOT EXISTS agent_api_key (
     CONSTRAINT fk_agent_key_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 可选的 Key → 内置 Bot 绑定。仅用于归因展示，不改变权限；旧库由
+-- 12_agent_key_bot_binding.sql 补建，二者保持同一表结构。
+CREATE TABLE IF NOT EXISTS agent_key_bot_binding (
+    key_id BIGINT NOT NULL PRIMARY KEY,
+    bot_id VARCHAR(64) NOT NULL,
+    bound_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_agent_key_bot_key FOREIGN KEY (key_id) REFERENCES agent_api_key(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS agent_access_audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     key_id BIGINT NULL,

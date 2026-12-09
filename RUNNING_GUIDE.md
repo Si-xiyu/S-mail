@@ -54,6 +54,12 @@ npm run dev
 
 在目标 MySQL 实例初始化数据库时执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)。已初始化的旧 MySQL 库先备份，再按顺序执行增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`、`09_native_address_width.sql`。按各脚本注释执行，已应用的 `03_mail_accounts.sql` 应跳过，持久化配置由部署环境提供，MySQL profile 启动时不会自动执行建表 SQL。用下列命令启用此配置。
 
+可选的 Key → 内置 Bot 绑定表 `agent_key_bot_binding` 已包含在全新安装的 `01_schema.sql` 中。旧库在完成 Key 相关迁移后执行 `12_agent_key_bot_binding.sql`；该脚本不含 `USE`，SQLite 客户端迁移和 H2 开发档可原样执行，请在 MySQL 命令中显式指定库名：
+
+```bash
+mysql -u root -p smartmail < backend/src/main/resources/db/mysql/12_agent_key_bot_binding.sql
+```
+
 ```bash
 cd backend
 java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=mysql --server.address=127.0.0.1

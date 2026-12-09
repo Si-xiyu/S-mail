@@ -25,9 +25,12 @@
 
 接线方式（给 Lead）：
 
-1. H2/测试库：`backend/src/main/resources/schema.sql` 已包含建表和 DROP 顺序，启动时自动生效。
-2. MySQL 持久库：新增 `backend/src/main/resources/db/mysql/12_agent_key_bot_binding.sql`，在通知分支的 `11` 迁移之后执行一次；不依赖、也不修改 `01_schema.sql` 或 `11`。
-3. 若持久库尚未执行该迁移，后端启动和 Key 列表不受影响，只是所有 Key 都按「外部使用」显示；不要回填或猜测 Bot。
+1. H2/测试库：`backend/src/main/resources/schema.sql` 已包含建表；`agent_key_bot_binding` 的 DROP 排在外键目标 `agent_api_key` 之前，建表排在其后并保留 `ON DELETE CASCADE` 外键，全部 `@SpringBootTest` 会实际跑一次建库验证。
+2. MySQL 全新建库：`db/mysql/01_schema.sql` 已同步同一张表，新装无需额外跑 `12`。
+3. MySQL 旧库：`db/mysql/12_agent_key_bot_binding.sql` 保持跨方言 DDL，不含 `USE`，也不含 MySQL 8 不支持的 `CREATE INDEX IF NOT EXISTS`；旧库在完成 Key 相关迁移后显式指定库名执行：
+   `mysql -u root -p smartmail < backend/src/main/resources/db/mysql/12_agent_key_bot_binding.sql`。
+4. SQLite 客户端：SQLite 工作树负责把该文件登记为 v3 迁移（`classpath:db/mysql/12_agent_key_bot_binding.sql`），本工作树不修改其初始化器。已用 Spring `ScriptUtils` 与 sqlite-jdbc 3.46.1.3 原样执行本文件验证：无 `USE`、建表成功、外键级联删除生效。
+5. 若持久库尚未执行该迁移，后端启动和 Key 列表不受影响，只是所有 Key 都按「外部使用」显示；不要回填或猜测 Bot。
 
 ## 匹配与展示规则
 
@@ -72,12 +75,16 @@ GET /api/v1/mailbox/items/{itemId}/key-attribution
 文档：
 
 - `docs/api/agent-api.md`、`docs/api/frontend-api.md`：补充签发参数、响应字段与归因规则。
+- `RUNNING_GUIDE.md`：补充旧 MySQL 库显式库名执行 `12` 的命令，并说明全新建库已由 `01_schema.sql` 覆盖。
+- `db/mysql/01_schema.sql`：同步 `agent_key_bot_binding` 全新建表 DDL。
 
 ## 验证
 
 - `mvn -q -Dtest=AgentKeyBotBindingApiTest test`：通过。覆盖显式绑定持久化、默认外部、非法 Bot 404 且不创建 Key、列表显示、绑定不改变读取/发信权限、未绑定不猜测、撤销后绑定仍保留、外部客户端不能用绑定获得工作台身份。
 - `mvn -q -Dtest=AgentKeyServiceTest test`：通过。覆盖签发持久化、非法 Bot 提前拒绝、无绑定不写表、列表按绑定显示、指向已移除 Bot 的旧绑定不显示。
 - `mvn -q -Dtest=MailItemKeyAttributionApiTest test`：通过。覆盖允许读取、DENY 排除、精确 item、跨账号隔离、发信 `mailId` 精确匹配、同前缀记录超出首批仍能命中、历史无绑定 `bot=null`。
+- SQLite 迁移核实：用 Spring `ScriptUtils` 与 sqlite-jdbc 3.46.1.3 原样执行 `12_agent_key_bot_binding.sql`；脚本无 `USE`，建表成功，`PRAGMA foreign_key_check` 为空，删除 `agent_api_key` 后绑定行按外键级联删除。
+- H2 建库核实：`schema.sql` 先 DROP `agent_key_bot_binding` 再 DROP `agent_api_key`，建表保留指向 Key 表的外键；全部后端测试均从空 H2 库执行该顺序。
 - `mvn -q test`：全量后端测试通过。
 - `npm run test`：17 个测试文件、107 项全部通过。
 - `npm run build`：`vue-tsc -b` 与 `vite build` 成功。esbuild 在沙箱内需要更宽的进程与临时目录权限，构建时改用工作区临时目录完成；产物在已忽略的 `dist/`。

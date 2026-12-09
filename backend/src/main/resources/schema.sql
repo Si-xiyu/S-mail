@@ -285,7 +285,6 @@ CREATE TABLE agent_key_bot_binding (
     bound_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (key_id) REFERENCES agent_api_key(id) ON DELETE CASCADE
 );
-CREATE INDEX idx_agent_key_bot ON agent_key_bot_binding(bot_id);
 
 CREATE TABLE agent_access_audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
