@@ -7,10 +7,12 @@ import type { MailAccount, MailAccountProvider } from '../types/mail'
 import ImapSmtpConnectForm from './ImapSmtpConnectForm.vue'
 
 const props = defineProps<{ modelValue: boolean
-  embedded?: boolean }>()
+  embedded?: boolean
+  gmailResult?: 'connected' | 'failed' | null }>()
 const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
+  gmailStart: []
   nativeClick: []
 }>()
 const mailStore = useMailStore()
@@ -18,6 +20,7 @@ const mailStore = useMailStore()
 const busy = ref(false)
 const loading = ref(false)
 const loadError = ref('')
+const gmailError = ref(false)
 const reconnectAccount = ref<MailAccount | null>(null)
 const formKey = ref(0)
 const formBusy = ref(false)
@@ -51,6 +54,7 @@ const loadAccounts = async () => {
 
 watch(() => props.modelValue, open => {
   reconnectAccount.value = null
+  gmailError.value = false
   formBusy.value = false
   formKey.value += 1
   if (open) {
@@ -60,13 +64,16 @@ watch(() => props.modelValue, open => {
 }, { immediate: true })
 
 const connectGmail = async () => {
+  if (busy.value || formBusy.value) return
   busy.value = true
+  gmailError.value = false
+  emit('gmailStart')
   try {
     const url = new URL(await apiClient.beginGmailAuthorization())
     if (url.origin !== 'https://accounts.google.com') throw new Error('Gmail 授权地址无效')
     window.location.assign(url.toString())
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '无法开始 Gmail 授权')
+  } catch {
+    gmailError.value = true
     busy.value = false
   }
 }
@@ -207,8 +214,13 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
     <section class="connect-section">
       <h3>添加邮箱</h3>
       <p class="ai-data-notice">开启 AI 时，已同步的邮件可能由你在设置中配置的模型服务分析。</p>
+      <p v-if="gmailResult === 'connected'" role="status">Gmail 已连接</p>
+      <p v-else-if="gmailResult === 'failed'" class="gmail-error" role="alert">Gmail 授权未完成，请重新连接。</p>
+      <p v-if="gmailError" class="gmail-error" role="alert">无法开始 Gmail 授权，请重试或联系管理员检查配置。</p>
       <div class="gmail-row">
-        <el-button :disabled="busy || formBusy" @click="connectGmail">连接 Gmail（OAuth）</el-button>
+        <el-button :disabled="busy || formBusy" @click="connectGmail">
+          {{ gmailResult === 'failed' || gmailError ? '重新连接 Gmail' : '连接 Gmail（OAuth）' }}
+        </el-button>
         <span class="gmail-hint">使用 Google 账号授权，SMail 不保存你的 Google 密码。</span>
       </div>
       <ImapSmtpConnectForm
@@ -253,4 +265,5 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
 .ai-data-notice { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
 .gmail-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .gmail-hint { color: var(--text-secondary); font-size: 12px; }
+.gmail-error { color: var(--danger); }
 </style>

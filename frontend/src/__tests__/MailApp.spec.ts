@@ -153,6 +153,20 @@ const mountApp = async (path: string, options: { withUser?: boolean } = {}) => {
 const storage = new Map<string, string>()
 
 describe('MailApp route-level entry points', () => {
+  it.each(['connected', 'failed'] as const)('opens accounts and consumes the Gmail %s result once', async result => {
+    const { wrapper, router } = await mountApp(`/mail/core/1/INBOX?gmail=${result}&source=fixture`, { withUser: true })
+
+    const accountsDialog = wrapper.getComponent({ name: 'MailAccountsDialog' })
+    expect(accountsDialog.props('modelValue')).toBe(true)
+    expect(accountsDialog.props('gmailResult')).toBe(result)
+    expect(router.currentRoute.value.query).toEqual({ source: 'fixture' })
+
+    accountsDialog.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(accountsDialog.props('gmailResult')).toBeNull()
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     storage.clear()
