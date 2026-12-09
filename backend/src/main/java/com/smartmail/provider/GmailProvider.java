@@ -14,6 +14,9 @@ import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.ByteArrayOutputStream;
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 @Component
@@ -38,8 +42,9 @@ class GmailProvider implements MailProvider {
     @Autowired
     GmailProvider(@Value("${smartmail.gmail.client-id:}") String clientId,
                   @Value("${smartmail.gmail.client-secret:}") String clientSecret,
-                  @Value("${smartmail.gmail.callback:}") String callback) {
-        this(clientId, clientSecret, callback, createHttpClient());
+                  @Value("${smartmail.gmail.callback:}") String callback,
+                  @Value("${smartmail.gmail.proxy:}") String proxyUrl) {
+        this(clientId, clientSecret, callback, createHttpClient(proxyUrl));
     }
 
     GmailProvider(String clientId, String clientSecret, String callback, RestClient http) {
@@ -49,11 +54,34 @@ class GmailProvider implements MailProvider {
         this.http = http;
     }
 
-    private static RestClient createHttpClient() {
-        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5)).build());
+    private static RestClient createHttpClient(String proxyUrl) {
+        var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10));
+        resolveProxy(proxyUrl, System.getenv("HTTPS_PROXY"), System.getenv("HTTP_PROXY"))
+                .ifPresent(addr -> builder.proxy(ProxySelector.of(addr)));
+        var factory = new JdkClientHttpRequestFactory(builder.build());
         factory.setReadTimeout(Duration.ofSeconds(20));
         return RestClient.builder().requestFactory(factory).build();
+    }
+
+    static Optional<InetSocketAddress> resolveProxy(String explicitProxy, String httpsProxy, String httpProxy) {
+        for (String candidate : new String[] { explicitProxy, httpsProxy, httpProxy }) {
+            if (candidate == null || candidate.isBlank()) {
+                continue;
+            }
+            String normalized = candidate.trim();
+            if (!normalized.contains("://")) {
+                normalized = "http://" + normalized;
+            }
+            try {
+                URI uri = URI.create(normalized);
+                if (uri.getHost() != null && !uri.getHost().isBlank() && uri.getPort() > 0) {
+                    return Optional.of(new InetSocketAddress(uri.getHost(), uri.getPort()));
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Ignore malformed proxy entry and continue fallback chain
+            }
+        }
+        return Optional.empty();
     }
 
     public String type() { return "GMAIL"; }

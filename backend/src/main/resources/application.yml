@@ -50,6 +50,7 @@ smartmail:
     client-id: ${SMARTMAIL_GMAIL_CLIENT_ID:}
     client-secret: ${SMARTMAIL_GMAIL_CLIENT_SECRET:}
     callback: ${SMARTMAIL_GMAIL_CALLBACK:}
+    proxy: ${SMARTMAIL_GMAIL_PROXY:}
   project-mail:
     domain: ${SMARTMAIL_PROJECT_MAIL_DOMAIN:}
     imap-host: ${SMARTMAIL_PROJECT_IMAP_HOST:}

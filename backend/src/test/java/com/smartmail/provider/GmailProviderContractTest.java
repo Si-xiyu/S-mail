@@ -123,6 +123,34 @@ class GmailProviderContractTest {
         server.verify();
     }
 
+    @Test
+    void buildsAuthorizationUrlWithPkceAndOfflineGmailScope() {
+        String url = provider.authorization("state-123", "challenge-xyz");
+        assertThat(url).startsWith("https://accounts.google.com/o/oauth2/v2/auth");
+        assertThat(url).contains("client_id=client");
+        assertThat(url).contains("redirect_uri=http%3A%2F%2Flocalhost%2Fcallback");
+        assertThat(url).contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.modify");
+        assertThat(url).contains("access_type=offline");
+        assertThat(url).contains("prompt=consent");
+        assertThat(url).contains("state=state-123");
+        assertThat(url).contains("code_challenge=challenge-xyz");
+        assertThat(url).contains("code_challenge_method=S256");
+    }
+
+    @Test
+    void resolvesProxyFromExplicitOrEnvironmentUrls() {
+        var explicit = GmailProvider.resolveProxy("http://127.0.0.1:7897", "http://127.0.0.1:8888", null);
+        assertThat(explicit).isPresent();
+        assertThat(explicit.get().getHostString()).isEqualTo("127.0.0.1");
+        assertThat(explicit.get().getPort()).isEqualTo(7897);
+
+        var bareHostPort = GmailProvider.resolveProxy(null, "127.0.0.1:7890", null);
+        assertThat(bareHostPort).isPresent();
+        assertThat(bareHostPort.get().getPort()).isEqualTo(7890);
+
+        assertThat(GmailProvider.resolveProxy(" ", "", null)).isEmpty();
+    }
+
     private static final String TOKENS = "https://oauth2.googleapis.com/token";
 
     private MimeMessage message() throws Exception {

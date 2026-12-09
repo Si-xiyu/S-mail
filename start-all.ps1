@@ -109,8 +109,22 @@ $NativeServerToken = if ($env:SMARTMAIL_NATIVE_SERVER_TOKEN) { $env:SMARTMAIL_NA
 $NativeMailDomain = if ($env:SMARTMAIL_NATIVE_MAIL_DOMAIN) { $env:SMARTMAIL_NATIVE_MAIL_DOMAIN } else { "smail.local" }
 $ProviderAllowedHosts = if ($env:SMARTMAIL_PROVIDER_ALLOWED_HOSTS) { $env:SMARTMAIL_PROVIDER_ALLOWED_HOSTS } else { "imap.qq.com,smtp.qq.com" }
 
+foreach ($key in @("SMARTMAIL_GMAIL_CLIENT_ID", "SMARTMAIL_GMAIL_CLIENT_SECRET", "SMARTMAIL_GMAIL_CALLBACK", "SMARTMAIL_GMAIL_PROXY")) {
+    if (-not [Environment]::GetEnvironmentVariable($key, "Process")) {
+        $userVal = [Environment]::GetEnvironmentVariable($key, "User")
+        if ($userVal) {
+            [Environment]::SetEnvironmentVariable($key, $userVal, "Process")
+        }
+    }
+}
+$GmailConfigured = (-not [string]::IsNullOrWhiteSpace($env:SMARTMAIL_GMAIL_CLIENT_ID)) -and (-not [string]::IsNullOrWhiteSpace($env:SMARTMAIL_GMAIL_CLIENT_SECRET))
+if ($GmailConfigured -and [string]::IsNullOrWhiteSpace($env:SMARTMAIL_GMAIL_CALLBACK)) {
+    [Environment]::SetEnvironmentVariable("SMARTMAIL_GMAIL_CALLBACK", "http://localhost:$FrontendPort/api/v1/mail-accounts/gmail/callback", "Process")
+}
+
 Write-Host "===============================================" -ForegroundColor Cyan
 Write-Host "  SmartMail 四服务一键启动 (Profile: $Profile)" -ForegroundColor Cyan
+Write-Host ("  Gmail OAuth:  " + $(if ($GmailConfigured) { "已通过本机环境变量启用 (callback: $($env:SMARTMAIL_GMAIL_CALLBACK))" } else { "未配置 (需设置本机 SMARTMAIL_GMAIL_* 环境变量)" })) -ForegroundColor $(if ($GmailConfigured) { "Green" } else { "Yellow" })
 Write-Host "===============================================" -ForegroundColor Cyan
 
 # 1. 启动 Python Agent
@@ -134,20 +148,20 @@ Write-Host "[3/4] 启动 Spring Boot 后端 (http://127.0.0.1:$BackendPort)..." 
 Start-Process powershell -ArgumentList @(
     "-NoExit",
     "-Command",
-    "`$env:SERVER_PORT='$BackendPort'; `$env:SMARTMAIL_AGENT_BASE_URL='http://127.0.0.1:$AgentPort'; `$env:SMARTMAIL_NATIVE_SERVER_BASE_URL='http://127.0.0.1:$NativeServerPort'; `$env:SMARTMAIL_NATIVE_SERVER_TOKEN='$NativeServerToken'; `$env:SMARTMAIL_NATIVE_MAIL_DOMAIN='$NativeMailDomain'; `$env:SMARTMAIL_PROVIDER_ALLOWED_HOSTS='$ProviderAllowedHosts'; Set-Location '$Root\backend'; mvn -DskipTests package; if (`$LASTEXITCODE -eq 0) { java -jar target\smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=$Profile --server.address=127.0.0.1 }"
+    "`$env:SERVER_PORT='$BackendPort'; `$env:SMARTMAIL_AGENT_BASE_URL='http://127.0.0.1:$AgentPort'; `$env:SMARTMAIL_NATIVE_SERVER_BASE_URL='http://127.0.0.1:$NativeServerPort'; `$env:SMARTMAIL_NATIVE_SERVER_TOKEN='$NativeServerToken'; `$env:SMARTMAIL_NATIVE_MAIL_DOMAIN='$NativeMailDomain'; `$env:SMARTMAIL_PROVIDER_ALLOWED_HOSTS='$ProviderAllowedHosts'; Set-Location '$Root\backend'; mvn -DskipTests package; if (`$LASTEXITCODE -eq 0) { java -Djava.net.useSystemProxies=true -jar target\smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=$Profile --server.address=127.0.0.1 }"
 )
 
 # 4. 启动 Vue 3 前端
-Write-Host "[4/4] 启动 Vue 3 前端工作台 (http://127.0.0.1:$FrontendPort)..." -ForegroundColor Green
+Write-Host "[4/4] 启动 Vue 3 前端工作台 (http://localhost:$FrontendPort)..." -ForegroundColor Green
 Start-Process powershell -ArgumentList @(
     "-NoExit",
     "-Command",
-    "`$env:VITE_API_TARGET='http://127.0.0.1:$BackendPort'; Set-Location '$Root\frontend'; npm run dev -- --port $FrontendPort --host 127.0.0.1"
+    "`$env:VITE_API_TARGET='http://127.0.0.1:$BackendPort'; Set-Location '$Root\frontend'; npm run dev -- --port $FrontendPort --host localhost"
 )
 
 Write-Host ""
 Write-Host "服务已在新窗口启动，首次后端编译约需 15-30 秒：" -ForegroundColor Yellow
-Write-Host "  前端工作台:   http://127.0.0.1:$FrontendPort"
+Write-Host "  前端工作台:   http://localhost:$FrontendPort"
 Write-Host "  后端 API:     http://127.0.0.1:$BackendPort"
 Write-Host "  原生 Server:  http://127.0.0.1:$NativeServerPort (SMTP: $NativeSmtpPort, 域名: $NativeMailDomain)"
 Write-Host "  Swagger UI:   http://127.0.0.1:$BackendPort/swagger-ui.html"

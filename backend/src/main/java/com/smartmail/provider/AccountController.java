@@ -23,6 +23,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/mail-accounts")
 class AccountController {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AccountController.class);
     private final ProviderMailService service;
     private final AccountRepository accounts;
     private final GmailProvider gmail;
@@ -109,7 +110,9 @@ class AccountController {
                 requireActiveAttempt(attempt);
                 accounts.bind(attempt.user(), "GMAIL", connected.email(), connected.refreshToken());
                 result = "connected";
-            } catch (RuntimeException ignored) { }
+            } catch (RuntimeException ex) {
+                log.warn("Gmail OAuth exchange failed: {}", ex.getMessage());
+            }
         }
         return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create("/mail?gmail=" + result)).build();
     }
