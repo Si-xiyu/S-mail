@@ -211,6 +211,26 @@ describe('useMailStore', () => {
     expect(store.mailboxItems.map(item => item.itemId)).toEqual([30])
   })
 
+  it('uses basic search with account and folder when AI is disabled in the shell', async () => {
+    const store = useMailStore()
+    store.userSettings.aiEnabled = false
+    vi.mocked(apiClient.searchMailbox).mockResolvedValue({
+      records: [],
+      total: 0,
+      page: 1,
+      pageSize: 20
+    })
+
+    await store.selectMailboxScope(7, 'ARCHIVE')
+
+    expect(apiClient.searchMailbox).toHaveBeenCalledWith({
+      accountId: 7,
+      folder: 'ARCHIVE',
+      page: 1,
+      pageSize: 20
+    })
+  })
+
   it('keeps the explicit account scope when refreshing the current list', async () => {
     const store = useMailStore()
     vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({

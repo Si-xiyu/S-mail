@@ -169,16 +169,19 @@ describe('workspace cross-account regression', () => {
   it('clears stale detail and shows a retryable local error', async () => {
     const store = useMailStore()
     const detail = detailFor(21, '恢复成功')
-    vi.spyOn(store, 'getMailDetailByItem').mockResolvedValueOnce(null).mockResolvedValue(detail)
+    vi.spyOn(store, 'getMailDetailByItem')
+      .mockRejectedValueOnce(new Error('邮件服务暂不可用'))
+      .mockResolvedValue(detail)
     vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
     vi.spyOn(store, 'getMailThread').mockResolvedValue([])
-    store.error = '邮件服务暂不可用'
 
     const wrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
     await flushPromises()
 
     expect(wrapper.find('.error-detail').text()).toContain('邮件服务暂不可用')
     expect(wrapper.find('.drawer-content').exists()).toBe(false)
+    expect(store.error).toBeNull()
+    expect(store.isLoading).toBe(false)
 
     await wrapper.find('.error-detail button').trigger('click')
     await flushPromises()
@@ -210,5 +213,34 @@ describe('workspace cross-account regression', () => {
 
     expect(wrapper.find('h1').text()).toBe('第二封')
     expect(store.currentAccountId).not.toBe(7)
+  })
+
+  it('ignores a late failure from mail A after mail B is open', async () => {
+    const store = useMailStore()
+    store.mailboxItems = [item()]
+    store.error = '列表请求错误'
+    let rejectFirst!: (reason?: unknown) => void
+    let resolveSecond!: (value: MailDetail) => void
+    vi.spyOn(store, 'getMailDetailByItem')
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve }))
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+
+    const wrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
+    await flushPromises()
+    await wrapper.setProps({ itemId: 22 })
+    await flushPromises()
+
+    resolveSecond(detailFor(22, '第二封'))
+    await flushPromises()
+    rejectFirst(new Error('A 请求失败'))
+    await flushPromises()
+
+    expect(wrapper.find('h1').text()).toBe('第二封')
+    expect(wrapper.find('.error-detail').exists()).toBe(false)
+    expect(store.error).toBe('列表请求错误')
+    expect(store.isLoading).toBe(false)
+    expect(store.mailboxItems).toHaveLength(1)
   })
 })

@@ -27,6 +27,7 @@ const searchInput = ref<HTMLInputElement | null>(null)
 
 const emit = defineEmits<{
   selectMail: [itemId: number, accountId?: number]
+  retry: []
 }>()
 
 defineExpose({
@@ -203,7 +204,7 @@ const formatTime = (iso: string) => {
     <div v-else-if="mailStore.error" class="error-state" role="alert">
       <TriangleAlert :size="18" :stroke-width="1.5" aria-hidden="true" />
       <span>{{ mailStore.error }}</span>
-      <button type="button" @click="refresh">重试</button>
+      <button type="button" @click="emit('retry')">重试</button>
     </div>
     <div v-else class="list-container" role="list">
       <article

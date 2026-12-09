@@ -559,8 +559,6 @@ export const useMailStore = defineStore('mail', () => {
       if (cached) return cached
     }
     const version = sessionVersion
-    isLoading.value = true
-    error.value = null
     try {
       const item = mailboxItems.value.find(m => m.itemId === itemId)
       const scopedAccountId = accountId
@@ -571,12 +569,32 @@ export const useMailStore = defineStore('mail', () => {
       mailDetailCache.value.set(itemId, detail)
       return detail
     } catch (err) {
-      if (version === sessionVersion) {
-        error.value = err instanceof Error ? err.message : '获取邮件详情失败'
-      }
+      if (version !== sessionVersion) return null
+      throw err
+    }
+  }
+
+  /**
+   * 解析一封邮件所属的邮箱账号。用于简报、全局助手等只携带 itemId
+   * 的入口；查询失败或账号不在当前账号列表时返回 null。
+   */
+  const resolveMailAccount = async (
+    itemId: number
+  ): Promise<{ accountId: number; folder: string } | null> => {
+    const item = mailboxItems.value.find(candidate => candidate.itemId === itemId)
+    const cached = mailDetailCache.value.get(itemId) ?? workspaceDetailCache.value.get(itemId)
+    const localAccountId = item?.accountId ?? cached?.accountId
+    if (typeof localAccountId === 'number') {
+      return { accountId: localAccountId, folder: item?.folder ?? cached?.folder ?? 'INBOX' }
+    }
+
+    try {
+      const detail = await apiClient.getMailDetailByItem(itemId)
+      if (typeof detail.accountId !== 'number') return null
+      if (!mailAccounts.value.some(account => account.id === detail.accountId)) return null
+      return { accountId: detail.accountId, folder: detail.folder || 'INBOX' }
+    } catch {
       return null
-    } finally {
-      if (version === sessionVersion) isLoading.value = false
     }
   }
 
@@ -1027,6 +1045,7 @@ export const useMailStore = defineStore('mail', () => {
     loadStarredMails,
     getMailDetail,
     getMailDetailByItem,
+    resolveMailAccount,
     getWorkspaceDetail,
     getMailThread,
     getMailPath,

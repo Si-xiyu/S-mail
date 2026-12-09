@@ -127,7 +127,7 @@ const load = async () => {
     ])
     if (sequence !== loadSequence) return
     if (!mailRes) {
-      loadError.value = mailStore.error || '邮件加载失败，请重试'
+      loadError.value = '邮件加载失败，请重试'
       return
     }
 

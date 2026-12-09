@@ -68,6 +68,7 @@ const selectedAccountId = computed(() => parseNumericParam(route.params.accountI
 const selectedFolder = computed(() => normalizeFolder(route.params.folder))
 const selectedItemId = computed(() => parseNumericParam(route.params.itemId))
 const mailListRef = ref<InstanceType<typeof MailList> | null>(null)
+const isUnresolvedFallback = computed(() => space.value === 'core' && Boolean(route.query.unresolvedItem))
 
 const fallbackAccount = () =>
   mailStore.mailAccounts.find(account => account.connected) ?? mailStore.mailAccounts[0]
@@ -96,10 +97,11 @@ const syncCoreRoute = async () => {
   if (!account) return
   const folder = selectedFolder.value
   const itemId = selectedItemId.value
+  const rawItemId = route.params.itemId
   const needsCanonicalRoute =
     selectedAccountId.value !== account.id ||
     String(route.params.folder ?? '').toUpperCase() !== folder ||
-    (route.params.itemId !== undefined && itemId === null)
+    (rawItemId !== undefined && rawItemId !== '' && itemId === null)
 
   if (needsCanonicalRoute) {
     await router.replace(coreLocation(account.id, folder, itemId))
@@ -139,22 +141,32 @@ const selectFolder = (accountId: number, folder: string) => {
   void router.push(coreLocation(accountId, folder))
 }
 
-const selectMail = (itemId: number, accountId?: number) => {
+const selectMail = async (itemId: number, accountId?: number) => {
   if (space.value !== 'core') return
   const item = mailStore.mailboxItems.find(candidate => candidate.itemId === itemId)
-  const resolvedAccountId = accountId
+  let resolvedAccountId = accountId
     ?? item?.accountId
     ?? mailStore.mailDetailCache.get(itemId)?.accountId
     ?? mailStore.workspaceDetailCache.get(itemId)?.accountId
-  const folder = item?.folder && STANDARD_FOLDER_IDS.includes(item.folder)
+  let resolvedFolder = item?.folder && STANDARD_FOLDER_IDS.includes(item.folder)
     ? item.folder
     : selectedFolder.value
+
+  if (resolvedAccountId === undefined) {
+    const target = await mailStore.resolveMailAccount(itemId)
+    if (target) {
+      resolvedAccountId = target.accountId
+      resolvedFolder = STANDARD_FOLDER_IDS.includes(target.folder) ? target.folder : 'INBOX'
+    }
+  }
+
+  if (space.value !== 'core') return
   const account = resolvedAccountId !== undefined
     ? mailStore.mailAccounts.find(candidate => candidate.id === resolvedAccountId)
     : undefined
   if (account) {
     lastLoadedScope = ''
-    void router.push(coreLocation(account.id, folder, itemId))
+    void router.push(coreLocation(account.id, resolvedFolder, itemId))
     return
   }
 
@@ -162,6 +174,21 @@ const selectMail = (itemId: number, accountId?: number) => {
   mailStore.clearMailboxView()
   void router.push({ name: 'mail-core', query: { unresolvedItem: String(itemId) } })
   ElMessage.error('无法确认这封邮件所属的邮箱账号，请重新选择文件夹后再打开')
+}
+
+const retryList = async () => {
+  if (space.value !== 'core' || isUnresolvedFallback.value) return
+  const account = selectedAccountId.value !== null
+    ? mailStore.mailAccounts.find(candidate => candidate.id === selectedAccountId.value)
+    : fallbackAccount()
+  if (!account) return
+  lastLoadedScope = ''
+  try {
+    await mailStore.selectMailboxScope(account.id, selectedFolder.value, 1)
+  } catch (error) {
+    lastLoadedScope = ''
+    ElMessage.error(error instanceof Error ? error.message : '加载邮箱失败')
+  }
 }
 
 const focusGlobalSearch = () => {
@@ -181,12 +208,17 @@ const schedulePolling = () => {
 
 const pollMailbox = async (manual: boolean) => {
   if (syncing.value || !mailStore.user) return
+  if (isUnresolvedFallback.value) {
+    if (manual) ElMessage.info('当前未选择邮箱范围，请先选择文件夹')
+    return
+  }
   syncing.value = true
   try {
     const notification = await apiClient.pollNotifications(lastPollCursor || undefined)
     mailStore.applyNotificationCounts(notification)
     lastPollCursor = notification.cursor
     lastSyncedAt.value = new Date()
+    if (isUnresolvedFallback.value) return
     if (!synchronizationInitialized) {
       synchronizationInitialized = true
       await mailStore.refreshCurrent()
@@ -328,7 +360,12 @@ watch(pollInterval, value => {
         />
 
         <div class="mail-center">
-          <MailList ref="mailListRef" :selected-item-id="selectedItemId" @select-mail="selectMail" />
+          <MailList
+            ref="mailListRef"
+            :selected-item-id="selectedItemId"
+            @select-mail="selectMail"
+            @retry="retryList"
+          />
         </div>
 
         <div class="mail-detail">
