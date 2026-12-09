@@ -111,7 +111,7 @@ const priorityLabel = (priority: string) => {
 <style scoped>
 .briefing-card {
   margin: 10px 14px 4px;
-  border: 1px solid var(--accent-soft);
+  border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-surface);
 }
@@ -143,8 +143,8 @@ const priorityLabel = (priority: string) => {
   font-size: 12px;
   padding: 2px 8px;
   border-radius: var(--radius-xs);
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 .hint {
@@ -200,7 +200,7 @@ const priorityLabel = (priority: string) => {
 
 .briefing-body {
   padding: 0 14px 12px;
-  border-top: 1px solid var(--accent-soft);
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -258,8 +258,8 @@ const priorityLabel = (priority: string) => {
 }
 
 .todo-item:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .prio-pill {

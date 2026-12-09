@@ -494,8 +494,8 @@ const selectFolder = (accountId: number, folderId: string) => {
   min-width: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
   font-size: 10px;
   line-height: 16px;
   text-align: center;

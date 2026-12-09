@@ -81,8 +81,8 @@ const toolTags = computed(() => {
 }
 
 .message-row.user .bubble {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
 }
 
 .plain-text {
@@ -132,11 +132,7 @@ const toolTags = computed(() => {
 }
 
 .rich-text :deep(a) {
-  color: var(--accent);
-}
-
-.message-row.user .rich-text :deep(a) {
-  color: var(--accent-contrast);
+  color: var(--text-primary);
   text-decoration: underline;
 }
 

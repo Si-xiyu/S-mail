@@ -326,8 +326,8 @@ watch(
   max-width: min(78%, 680px);
   padding: 10px 13px;
   border-radius: var(--radius-lg);
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -470,7 +470,7 @@ watch(
   width: 12px;
   height: 12px;
   border: 1.5px solid var(--border-strong);
-  border-top-color: var(--accent);
+  border-top-color: var(--text-tertiary);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
