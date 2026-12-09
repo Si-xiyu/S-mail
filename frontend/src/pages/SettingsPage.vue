@@ -163,8 +163,8 @@ nav button {
   padding: 10px 12px; border: 0; border-radius: var(--radius-xs);
   background: transparent; color: var(--text-primary); cursor: pointer;
 }
-nav button:hover { background: var(--bg-hover); }
-nav button[aria-current] { background: var(--accent-soft); }
+nav button:hover, nav button[aria-current] { background: var(--bg-hover); }
+nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings-content { padding: 24px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; }
 h2 { margin: 0 0 20px; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
