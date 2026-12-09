@@ -2,6 +2,7 @@ package com.smartmail.nativemail;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartmail.attachment.service.AttachmentService;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -89,6 +92,7 @@ class SqliteNativeSendIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired DataSource dataSource;
+    @Autowired AttachmentService attachmentService;
 
     @Test
     void usesSingleConnectionPoolTheBlockerScenario() {
@@ -205,23 +209,107 @@ class SqliteNativeSendIntegrationTest {
     }
 
     @Test
-    void concurrentSameIntentLandsOnlyOneLocalMail() throws Exception {
+    void newRequestAfterBoundSubmissionCreatesFreshIntent() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+
+        long firstMailId = send(token, mailboxId, "Same content twice", "same body")
+                .path("data").path("mailId").asLong();
+        long secondMailId = send(token, mailboxId, "Same content twice", "same body")
+                .path("data").path("mailId").asLong();
+
+        assertThat(secondMailId).isNotEqualTo(firstMailId);
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Same content twice'",
+                Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(DISTINCT mail_id) FROM native_submission WHERE mailbox_id=? AND mail_id IS NOT NULL",
+                Integer.class, mailboxId)).isEqualTo(2);
+    }
+
+    @Test
+    void concurrentSameContentRecoversUnboundThenCreatesFreshIntent() throws Exception {
         String token = login(register());
         long mailboxId = createMailbox(token);
         String serverMailboxId = jdbc.queryForObject(
                 "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
         SERVER.failNextSubmitsAfterCreating(1);
-        String body = sendBody(mailboxId, "Concurrent idempotent", "same body");
+        String body = sendBody(mailboxId, "Concurrent boundary", "same body");
         assertThat(postMails(token, body).getResponse().getStatus()).isEqualTo(503);
 
         List<Integer> statuses = runConcurrently(token, body);
         assertThat(statuses).containsOnly(200);
-        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mail_message WHERE subject='Concurrent idempotent'",
-                Integer.class)).isEqualTo(1);
+        // 有界互斥串行化整个流程：第一个请求恢复未绑定意图并落地，第二个在绑定后创建新意图。
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Concurrent boundary'",
+                Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=? AND mail_id IS NOT NULL",
-                Integer.class, mailboxId)).isEqualTo(1);
+                Integer.class, mailboxId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(DISTINCT mail_id) FROM native_submission WHERE mailbox_id=? AND mail_id IS NOT NULL",
+                Integer.class, mailboxId)).isEqualTo(2);
+    }
+
+    @Test
+    void deletingClaimedAttachmentIsRejectedAndKeepsFile() throws Exception {
+        String email = register();
+        String token = login(email);
+        long userId = userId(email);
+        long pendingId = upload(token, "claimed-delete.txt");
+        attachmentService.claimForSend(userId, List.of(pendingId));
+        String storagePath = jdbc.queryForObject(
+                "SELECT storage_path FROM pending_attachment WHERE id=?", String.class, pendingId);
+
+        MvcResult result = http.perform(delete("/api/v1/compose/attachments/" + pendingId)
+                        .header("Authorization", bearer(token)))
+                .andReturn();
+        assertThat(result.getResponse().getStatus()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT status FROM pending_attachment WHERE id=?",
+                String.class, pendingId)).isEqualTo("CLAIMED");
+        assertThat(Files.exists(Path.of(storagePath))).isTrue();
+        attachmentService.releaseClaims(userId, List.of(pendingId));
+    }
+
+    @Test
+    void staleClaimIsReclaimedBeforeDelete() throws Exception {
+        String email = register();
+        String token = login(email);
+        long pendingId = upload(token, "stale-claim.txt");
+        String storagePath = jdbc.queryForObject(
+                "SELECT storage_path FROM pending_attachment WHERE id=?", String.class, pendingId);
+        jdbc.update("UPDATE pending_attachment SET status='CLAIMED', updated_at=? WHERE id=?",
+                LocalDateTime.now().minusMinutes(30), pendingId);
+
+        http.perform(delete("/api/v1/compose/attachments/" + pendingId)
+                        .header("Authorization", bearer(token)))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pending_attachment WHERE id=?",
+                Integer.class, pendingId)).isZero();
+        assertThat(Files.exists(Path.of(storagePath))).isFalse();
+    }
+
+    @Test
+    void landingRejectsWhenMailboxDeletedDuringSubmit() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        SERVER.beforeSubmitResponse(() -> {
+            jdbc.update("UPDATE native_mailbox SET status='DELETING' WHERE id=?", mailboxId);
+            jdbc.update("UPDATE mail_account SET revision=revision+1 WHERE id=?", mailboxId);
+        });
+        try {
+            MvcResult result = postMails(token, sendBody(mailboxId, "Deleted during submit", "body"));
+            assertThat(result.getResponse().getStatus()).isIn(409, 503);
+        } finally {
+            SERVER.beforeSubmitResponse(null);
+        }
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Deleted during submit'",
+                Integer.class)).isZero();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -261,6 +349,10 @@ class SqliteNativeSendIntegrationTest {
                 .andReturn();
         return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .path("data").path("token").asText();
+    }
+
+    private long userId(String email) {
+        return jdbc.queryForObject("SELECT id FROM sys_user WHERE email=?", Long.class, email);
     }
 
     private long createMailbox(String token) throws Exception {

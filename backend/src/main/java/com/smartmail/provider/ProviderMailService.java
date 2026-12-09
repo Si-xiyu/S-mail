@@ -62,6 +62,7 @@ public class ProviderMailService {
     private final UserSettingService settings;
     private final TransactionTemplate tx;
     private final boolean ai;
+    private final NativeSendMutex sendMutex;
     private final Set<Long> syncing = ConcurrentHashMap.newKeySet();
 
     ProviderMailService(AccountRepository accounts, ProviderMessageRepository links, GmailProvider gmail,
@@ -70,7 +71,7 @@ public class ProviderMailService {
                         MailMessageMapper messages, MailboxItemMapper items, MailRecipientMapper recipients,
                         MailAttachmentMapper attachments, AttachmentStorageConfig storage, AttachmentService attachmentService,
                         AnalysisService analysis, UserSettingService settings, TransactionTemplate tx,
-                        @Value("${smartmail.ai.enabled:true}") boolean ai) {
+                        @Value("${smartmail.ai.enabled:true}") boolean ai, NativeSendMutex sendMutex) {
         this.accounts = accounts;
         this.links = links;
         this.gmail = gmail;
@@ -88,6 +89,7 @@ public class ProviderMailService {
         this.settings = settings;
         this.tx = tx;
         this.ai = ai;
+        this.sendMutex = sendMutex;
     }
 
     public List<Map<String, Object>> accounts() {
@@ -477,18 +479,23 @@ public class ProviderMailService {
         boolean[] providerCallStarted = {false};
         try {
             return tx.execute(status -> {
+                // 连接邮箱沿用旧行为：在发信事务内锁定并重新读取最新账号，避免使用事务外快照。
+                var current = accounts.require(account.userId(), account.id(), true);
+                if (current.secret() == null) {
+                    throw new BusinessException(400, "发件账号已断开，请先连接");
+                }
                 LocalDateTime now = LocalDateTime.now();
                 Long parentThreadId = parentThreadId(request);
-                ProviderMessageRepository.Link parentRef = parentLink(account, request);
-                MimeMessage outgoing = uncheckedMailCall(() -> compose(account, request, parentRef));
-                MailMessage message = insertLocalMessage(account, request, now, parentThreadId);
-                attachmentService.bindPendingAttachments(account.userId(), message.getId(), request.pendingAttachmentIds());
-                insertSentEntry(account, message, outgoing, now);
+                ProviderMessageRepository.Link parentRef = parentLink(current, request);
+                MimeMessage outgoing = uncheckedMailCall(() -> compose(current, request, parentRef));
+                MailMessage message = insertLocalMessage(current, request, now, parentThreadId);
+                attachmentService.bindPendingAttachments(current.userId(), message.getId(), request.pendingAttachmentIds());
+                insertSentEntry(current, message, outgoing, now);
                 providerCallStarted[0] = true;
-                MailProvider.Submission submitted = uncheckedMailCall(() -> provider(account).send(account, outgoing,
+                MailProvider.Submission submitted = uncheckedMailCall(() -> provider(current).send(current, outgoing,
                         parentRef == null ? null : parentRef.threadKey()));
-                insertProviderLink(account, message, outgoing, submitted);
-                accounts.bumpRevision(account.id());
+                insertProviderLink(current, message, outgoing, submitted);
+                accounts.bumpRevision(current.id());
                 return responseFor(message, outgoing);
             });
         } catch (MailSendException ex) {
@@ -507,22 +514,36 @@ public class ProviderMailService {
     }
 
     /**
-     * 原生邮箱：先原子占用附件并在远程前重验生命周期；submission 意图由 NativeMailProvider
-     * 的独立事务先落库，网络提交不持有本地事务；成功后本地落地在一个短事务内完成，
-     * 并按已存在的 Provider 映射对账，避免同一意图重复落地。
+     * 原生邮箱：按账号有界互斥覆盖「占用附件 → 远端提交 → 本地落地」全流程。
+     * 同一账号在单 Core 内不会在 findReusable 与落地之间交错。
      */
     private MailSendResponse sendNative(MailProvider.Account account, SendMailRequest request) {
+        return sendMutex.withAccount(account.id(), () -> doSendNative(account, request));
+    }
+
+    /**
+     * 原生邮箱发送主体：先原子占用附件并在远程前重验生命周期；submission 意图由
+     * NativeMailProvider 的独立事务先落库，网络提交不持有本地事务；成功后本地落地在
+     * 一个短事务内完成，并按已存在的 Provider 映射对账，避免同一意图重复落地。
+     */
+    private MailSendResponse doSendNative(MailProvider.Account account, SendMailRequest request) {
+        // 拿到互斥后再取一次账号快照，作为本地落地时 revision 校验的基准；
+        // 前一个同账号发送可能已经 bumpRevision，不能用进入互斥前的旧快照。
+        var current = accounts.require(account.userId(), account.id(), false);
+        if (!"NATIVE".equals(current.provider())) {
+            throw new BusinessException(409, "邮箱类型已变化，请刷新后重试");
+        }
         List<PendingAttachment> claimed = attachmentService.claimForSend(
-                account.userId(), request.pendingAttachmentIds());
+                current.userId(), request.pendingAttachmentIds());
         try {
             // 占用附件后、远程提交前再验一次邮箱生命周期，缩小删除/重建与投递的窗口。
-            nativeGuard.requireActiveIfNative(account.id());
+            nativeGuard.requireActiveIfNative(current.id());
             LocalDateTime now = LocalDateTime.now();
             Long parentThreadId = parentThreadId(request);
-            ProviderMessageRepository.Link parentRef = parentLink(account, request);
+            ProviderMessageRepository.Link parentRef = parentLink(current, request);
             MimeMessage outgoing;
             try {
-                outgoing = compose(account, request, parentRef, claimed);
+                outgoing = compose(current, request, parentRef, claimed);
             } catch (BusinessException ex) {
                 throw ex;
             } catch (Exception ex) {
@@ -531,7 +552,7 @@ public class ProviderMailService {
             }
             MailProvider.Submission submitted;
             try {
-                submitted = provider(account).send(account, outgoing,
+                submitted = provider(current).send(current, outgoing,
                         parentRef == null ? null : parentRef.threadKey());
             } catch (BusinessException ex) {
                 throw ex;
@@ -541,7 +562,7 @@ public class ProviderMailService {
                         "邮件提交失败或结果未知，请先检查发件箱再重试", ex);
             }
             try {
-                return persistNative(account, request, outgoing, now, submitted, parentThreadId);
+                return persistNative(current, request, outgoing, now, submitted, parentThreadId);
             } catch (BusinessException ex) {
                 throw ex;
             } catch (RuntimeException ex) {
@@ -550,36 +571,49 @@ public class ProviderMailService {
             }
         } catch (RuntimeException ex) {
             // 远程前失败或远程后本地落地失败都释放占用，允许同一意图/附件重试。
-            attachmentService.releaseClaims(account.userId(), request.pendingAttachmentIds());
+            attachmentService.releaseClaims(current.userId(), request.pendingAttachmentIds());
             throw ex;
         }
     }
 
-    /** 原生发信的本地落地：按远端映射对账，再写本地邮件、已占用附件、条目、收件人与映射。 */
+    /** 原生发信的本地落地：锁账号/邮箱并重验 ACTIVE/revision，按远端映射对账后写本地数据。 */
     private MailSendResponse persistNative(MailProvider.Account account, SendMailRequest request, MimeMessage outgoing,
                                            LocalDateTime now, MailProvider.Submission submitted, Long parentThreadId) {
         return tx.execute(status -> {
+            // 远端提交期间可能发生删除/重建/并发同步：在落地短事务内锁定并重读最新状态。
+            var current = accounts.require(account.userId(), account.id(), true);
+            if (!"NATIVE".equals(current.provider())) {
+                throw new BusinessException(409, "邮箱类型已变化，请刷新后重试");
+            }
+            if (current.revision() != account.revision()) {
+                throw new BusinessException(409, "邮箱状态已变化，请刷新后重试");
+            }
+            String nativeStatus = nativeMailboxes.lockRow(account.id());
+            if (!"ACTIVE".equals(nativeStatus)) {
+                throw new BusinessException(409, "原生邮箱已关闭或正在删除");
+            }
+
             String internetId = MimeContent.messageId(messageIdOf(outgoing));
             String remoteKey = submitted.key() == null
-                    ? "local:" + identity(account, messageIdOf(outgoing))
+                    ? "local:" + identity(current, messageIdOf(outgoing))
                     : submitted.key();
-            var existing = links.byKey(account.id(), remoteKey);
+            var existing = links.byKey(current.id(), remoteKey);
             if (existing.isPresent()) {
                 // 同一 submission 已经落地：释放本次多余的附件占用，返回既有本地邮件。
-                attachmentService.releaseClaims(account.userId(), request.pendingAttachmentIds());
+                attachmentService.releaseClaims(current.userId(), request.pendingAttachmentIds());
                 MailMessage message = messages.selectById(existing.get().mailId());
                 if (message == null) {
                     throw new BusinessException(500, "本地邮件映射不一致，请检查发件箱");
                 }
                 return responseFor(message, outgoing);
             }
-            MailMessage message = insertLocalMessage(account, request, now, parentThreadId);
-            attachmentService.bindClaimedAttachments(account.userId(), message.getId(),
+            MailMessage message = insertLocalMessage(current, request, now, parentThreadId);
+            attachmentService.bindClaimedAttachments(current.userId(), message.getId(),
                     request.pendingAttachmentIds());
-            insertSentEntry(account, message, outgoing, now);
-            links.insert(account.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
-            provider(account).afterSend(account, message.getId(), submitted);
-            accounts.bumpRevision(account.id());
+            insertSentEntry(current, message, outgoing, now);
+            links.insert(current.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
+            provider(current).afterSend(current, message.getId(), submitted);
+            accounts.bumpRevision(current.id());
             return responseFor(message, outgoing);
         });
     }

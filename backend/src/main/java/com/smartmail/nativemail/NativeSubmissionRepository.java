@@ -41,14 +41,14 @@ public class NativeSubmissionRepository {
 
     /**
      * 超时或进程中断后，同一邮箱、同一内容在 30 分钟内复用原 Idempotency-Key，避免重复提交。
-     * 已绑定本地邮件的记录也返回，供本地落地按 Provider 映射对账，避免同一意图重复落地；
-     * 对账是否复用 remote submission 由调用方决定。
+     * 已绑定本地邮件的记录不复用：绑定完成后的独立发送即使内容相同也必须创建新意图，
+     * 不能被误判为上一次请求的恢复。
      */
     public Optional<Row> findReusable(long mailboxId, String payloadHash) {
         if (payloadHash == null) return Optional.empty();
         var cutoff = LocalDateTime.now().minusMinutes(30);
         return jdbc.query("SELECT * FROM native_submission WHERE mailbox_id=? AND payload_hash=? " +
-                        "AND status IN ('QUEUED','UNKNOWN') " +
+                        "AND mail_id IS NULL AND status IN ('QUEUED','UNKNOWN') " +
                         "ORDER BY id DESC LIMIT 10",
                 (rs, row) -> map(rs), mailboxId, payloadHash).stream()
                 .filter(row -> row.submittedAt() == null || row.submittedAt().isAfter(cutoff))

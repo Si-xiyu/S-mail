@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -32,6 +33,9 @@ import java.util.UUID;
 
 @Service
 public class AttachmentService {
+
+    /** 崩溃遗留的 CLAIMED 占用超过该时长后可安全回收为 UPLOADED。 */
+    private static final Duration CLAIM_TTL = Duration.ofMinutes(15);
 
     private final AttachmentStorageConfig storageConfig;
     private final PendingAttachmentMapper pendingMapper;
@@ -168,34 +172,50 @@ public class AttachmentService {
     }
 
     /** 拒绝或取消未执行的审批时清理尚未绑定的附件文件与记录。 */
+    @Transactional
     public void discardPendingForUser(long pendingId, long userId) {
+        reclaimStaleClaims();
         PendingAttachment pending = pendingMapper.selectById(pendingId);
         if (pending == null || !Long.valueOf(userId).equals(pending.getUploaderId())) {
             return;
         }
-        if (!"UPLOADED".equals(pending.getStatus())) {
+        // 先原子删除仍为 UPLOADED 的行；被占用/绑定时返回 0，绝不删除文件。
+        if (pendingMapper.deleteUnclaimed(pendingId, userId) == 0) {
             return;
         }
-        try {
-            Files.deleteIfExists(Path.of(pending.getStoragePath()));
-        } catch (IOException ex) {
-            // 文件未清理时保留记录，让审批取消/邮箱删除保持可重试，而不是留下孤儿文件。
-            throw new IllegalStateException("待绑定附件文件删除失败: " + pending.getStoragePath(), ex);
-        }
-        pendingMapper.deleteById(pendingId);
+        deleteStoredFile(pending.getStoragePath());
     }
 
+    @Transactional
     public void removePending(Long pendingId) {
         Long userId = UserContext.requireUserId();
-        PendingAttachment pending = pendingMapper.findOwnedPending(pendingId, userId);
-        if (pending == null) {
+        reclaimStaleClaims();
+        PendingAttachment pending = pendingMapper.selectById(pendingId);
+        if (pending == null || !Long.valueOf(userId).equals(pending.getUploaderId())) {
             throw new BusinessException(404, "未找到待绑定附件");
         }
-        try {
-            Files.deleteIfExists(Path.of(pending.getStoragePath()));
-        } catch (IOException ignored) {
+        if (!"UPLOADED".equals(pending.getStatus())) {
+            throw new BusinessException(409, "附件正在发送或已绑定，不能删除");
         }
-        pendingMapper.deleteById(pendingId);
+        // 条件删除是原子闸门：并发 claim 成功后 deleteUnclaimed 返回 0，文件保持不动。
+        if (pendingMapper.deleteUnclaimed(pendingId, userId) == 0) {
+            throw new BusinessException(409, "附件正在发送或已绑定，不能删除");
+        }
+        deleteStoredFile(pending.getStoragePath());
+    }
+
+    private void deleteStoredFile(String storagePath) {
+        try {
+            Files.deleteIfExists(Path.of(storagePath));
+        } catch (IOException ex) {
+            // 事务会回滚已删除的 DB 行，保留记录以便重试，而不是留下孤儿路径。
+            throw new IllegalStateException("待绑定附件文件删除失败: " + storagePath, ex);
+        }
+    }
+
+    private void reclaimStaleClaims() {
+        LocalDateTime now = LocalDateTime.now();
+        pendingMapper.reclaimStaleClaims(now.minus(CLAIM_TTL), now);
     }
 
     /**
@@ -230,6 +250,8 @@ public class AttachmentService {
         }
         List<PendingAttachment> claimed = new ArrayList<>(ids.size());
         LocalDateTime now = LocalDateTime.now();
+        // 先回收崩溃遗留的过期占用，避免永久 CLAIMED 让附件无法再次发送。
+        pendingMapper.reclaimStaleClaims(now.minus(CLAIM_TTL), now);
         for (Long pendingId : ids) {
             if (pendingMapper.claim(pendingId, userId, now) != 1) {
                 throw new BusinessException(400, "待绑定附件不存在、已被占用或无权操作: " + pendingId);

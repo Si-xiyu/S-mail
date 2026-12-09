@@ -49,10 +49,9 @@ SQLite 档不持久化令牌正文，也不保存上游凭证；签名密钥必�
     MySQL 与 SQLite 共用。独立存储分支上该资源可能尚未随通知分支合入：初始化只告警并停在
     v1，不会跳过该版本；集成树中资源存在时自动升到 v2。`NotificationSchema` 只在
     `spring.sql.init.mode=always` 的 H2 开发档执行，SQLite 档由本初始化器负责，二者不重复。
-  - v3：`db/mysql/12_agent_key_bot_binding.sql`（可选 Key → 内置 Bot 绑定）。独立存储分支
-    上该资源缺失时停在 v2；集成树中资源存在时升到 v3。注意当前归因分支里的该文件仍是
-    MySQL 专有写法（`USE`、`ENGINE`、内联 `INDEX`），合入前需像 v2 一样改成跨方言脚本，
-    否则 SQLite 迁移会失败。
+  - v3：`db/mysql/12_agent_key_bot_binding.sql`（可选 Key → 内置 Bot 绑定）。集成树已提供
+    跨方言版本，本分支不修改该文件；独立存储分支上资源缺失时停在 v2，集成树中资源存在时
+    升到 v3。
 
 ## 3. 运行时 SQL 适配
 
@@ -73,22 +72,31 @@ MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分�
 
 发信事务按 **Provider 行为** 选择，不按存储 profile 分支：
 
-- **Gmail / IMAP 等连接邮箱**：保留原有单事务行为。账号校验、MIME 组装、本地邮件与附件
-  绑定、Provider 提交、映射写入都在同一事务内完成，失败整体回滚。
-- **原生邮箱（NATIVE）**：拆成三段边界。
-  1. **意图与占用**：账号校验用短事务；重复附件 ID 在远程提交前直接拒绝；原生邮箱先用
-     `UPDATED→CLAIMED` 条件更新原子占用每个待发附件，再重验邮箱生命周期，缩小并发与
-     删除/重建窗口。任一步失败整个占用事务回滚。
+- **Gmail / IMAP 等连接邮箱**：保留原有单事务行为。在发信事务内重新锁定并读取最新账号
+  （`require(..., lock=true)`）后再组装、绑定、提交与写映射，失败整体回滚，避免用事务外
+  的旧快照发信。
+- **原生邮箱（NATIVE）**：拆成三段边界，并用按账号的有界互斥（固定条纹锁）覆盖
+  「占用附件 → 远端提交 → 本地落地」全流程。
+  1. **意图与占用**：拿到互斥后重新读取最新账号；重复附件 ID 在远程提交前直接拒绝；
+     原生邮箱用 `UPLOADED→CLAIMED` 条件更新原子占用每个待发附件，再重验邮箱生命周期。
+     占用超过 15 分钟的 `CLAIMED` 行在后续 claim/删除入口回收为 `UPLOADED`，防止崩溃后
+     永久占用。
   2. **投递**：`NativeSubmissionRepository` 在独立事务（`REQUIRES_NEW`）中先落库
-     submission 意图，网络提交期间不持有本地数据库事务；失败或结果未知时释放本次附件占用，
-     允许用同一意图与附件重试。
-  3. **本地落地**：成功后在短事务内按已存在的 Provider 映射对账；同一远端 submission
-     已落地时直接返回既有本地邮件并释放多余占用，否则写入本地邮件、已占用附件、`SENT`
-     条目、收件人、映射与账号 revision。`afterSend` 的 `bindMail` 加入该事务，不再
-     `REQUIRES_NEW`。
+     submission 意图，网络提交期间不持有本地数据库事务；失败或结果未知时释放本次附件占用。
+     `findReusable` 只复用 `mail_id IS NULL` 的未绑定意图：同一意图可恢复，已绑定后的
+     独立发送即使内容相同也会创建新意图。
+  3. **本地落地**：短事务内锁定并重读账号与原生邮箱行，重验 `ACTIVE` 与 revision 后才
+     按已存在的 Provider 映射对账；同一远端 submission 已落地时返回既有本地邮件并释放
+     多余占用，否则写入本地邮件、已占用附件、`SENT` 条目、收件人、映射与账号 revision。
+     删除/重建与并发对账因此不会插入过期的 `SENT` 或重复落地。`afterSend` 的 `bindMail`
+     加入该事务，不再 `REQUIRES_NEW`。
+
+附件删除先对 `UPLOADED` 行做条件删除，只有真正删掉行（返回 1）才删除文件；并发 claim
+成功后条件删除返回 0，文件保持不动。`discardPendingForUser`/`removePending` 都在事务内
+执行，文件删除失败会回滚数据库行，避免留下指向已删文件的记录。
 
 这样单写者 SQLite 连接池（1 条连接）不会在等待第二条连接时死锁，MySQL/H2 的连接邮箱路径
-保持原有事务语义。原生发信失败重试的幂等依据是 `native_submission` 意图与同一
+保持原有事务语义。原生发信失败重试的幂等依据是 `native_submission` 未绑定意图与同一
 Idempotency-Key，而不是外层事务。
 
 ## 5. 凭证边界与未落地契约
@@ -115,18 +123,19 @@ Idempotency-Key，而不是外层事务。
 
 自动化（`backend/`）：
 
-- `mvn -o test`：237 个测试全部通过，其中新增
+- `mvn -o test`：241 个测试全部通过，其中新增
   `SqliteProfileIntegrationTest`（6 项）、`SqliteCredentialBoundaryTest`（2 项）、
   `SqliteSchemaInitializerTest`（4 项）、`SqliteSecurityGuardTest`（2 项）与
-  `SqliteNativeSendIntegrationTest`（6 项）。
+  `SqliteNativeSendIntegrationTest`（10 项）。
 - `SqliteProfileIntegrationTest` 覆盖：真实 schema 初始化、WAL、外键、UTC 默认时间、
   注册/登录、站内本地投递、列表、详情、原生邮箱缓存同步（进程内 `NativeServerStub`，
   不访问真实上游）、JSON 文本、`AUTOINCREMENT` 生成 ID、窗口函数、读写一致性、
   精确文件夹大小写、`FOR UPDATE` 兼容查询。
 - `SqliteNativeSendIntegrationTest` 覆盖：Hikari 连接池为 1、原生邮箱真实发信与投递状态、
-  响应丢失后的同 Idempotency-Key 重试、不重复创建 submission、失败时没有本地落地、
-  重试成功后只有一封本地邮件；重复附件 ID 在远程提交前被拒绝；同一附件并发提交只有一个
-  成功占用；同一幂等意图并发重试只落地一封本地邮件。SMail Server 由进程内替身提供。
+  响应丢失后的同 Idempotency-Key 重试只恢复未绑定意图、绑定完成后的独立同内容请求创建
+  新意图、同账号并发被有界互斥串行化后不重复落地、落地前邮箱被删除/状态变化时拒绝插入
+  `SENT`；重复附件 ID 在远程提交前被拒绝；同一附件并发提交只有一个成功占用；删除已
+  CLAIMED 附件被拒绝且文件保留，过期 CLAIMED 可回收后删除。SMail Server 由进程内替身提供。
 - `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支、
   旧 credential 残留读取时被屏蔽。
 - `SqliteSchemaInitializerTest` 覆盖：通知迁移 v2 与可选 Bot 绑定 v3 资源存在时执行且可
@@ -154,6 +163,5 @@ Idempotency-Key，而不是外层事务。
    使用本地时间以保持同一路径一致；全局统一 UTC 需要单独改造时间策略。
 2. **缓存容量/失效与整库加密**：仍按存储架构文档列为未确定项。
 3. **增量迁移**：当前登记 v1（核心表）、v2（通知状态表）与 v3（可选 Bot 绑定），后续版本按
-   `SqliteSchemaInitializer` 的版本列表追加；每版原子提交。v3 的共享 MySQL 脚本仍需在合入前
-   改成跨方言写法（当前归因分支包含 `USE`/`ENGINE`/内联 `INDEX`）。
+   `SqliteSchemaInitializer` 的版本列表追加；每版原子提交。v3 使用集成树已提供的跨方言脚本。
 4. **服务端委托与钥匙串**：如第 5 节所述，尚无契约与实现。

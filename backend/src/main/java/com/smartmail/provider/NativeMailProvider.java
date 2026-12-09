@@ -39,8 +39,6 @@ import java.util.Set;
 @Component
 class NativeMailProvider implements MailProvider {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(NativeMailProvider.class);
-    private final java.util.concurrent.ConcurrentHashMap<Long, Object> sendLocks =
-            new java.util.concurrent.ConcurrentHashMap<>();
 
     private final NativeMailboxService nativeMailboxes;
     private final NativeServerClient client;
@@ -222,23 +220,13 @@ class NativeMailProvider implements MailProvider {
             throw new BusinessException(409, "原生邮箱尚未完成创建，请稍后重试");
         }
         NativeServerClient.SubmitRequest request = submitRequest(message);
-        // 同一邮箱串行提交：并发同内容请求在第一个完成后再判断能否复用幂等键。
-        synchronized (sendLocks.computeIfAbsent(mailbox.id(), key -> new Object())) {
-            return doSend(mailbox, request);
-        }
+        // 并发由 ProviderMailService 的按账号有界互斥覆盖到本地落地，这里直接提交。
+        return doSend(mailbox, request);
     }
 
     private Submission doSend(NativeMailboxRepository.Row mailbox, NativeServerClient.SubmitRequest request) {
         String payloadHash = payloadHash(mailbox.id(), request);
-        var existing = submissions.findReusable(mailbox.id(), payloadHash);
-        if (existing.isPresent() && existing.get().mailId() != null) {
-            if (existing.get().serverSubmissionId() == null) {
-                throw new BusinessException(503, "发信记录状态异常，请先在发件箱核对");
-            }
-            // 同一意图已落地过：不再重复提交远端，返回既有 submission 交给本地落地对账。
-            return new Submission("native:" + existing.get().serverSubmissionId(), null);
-        }
-        String idempotencyKey = existing
+        String idempotencyKey = submissions.findReusable(mailbox.id(), payloadHash)
                 .map(NativeSubmissionRepository.Row::idempotencyKey)
                 .orElseGet(() -> submissions.createIntent(mailbox.id(), payloadHash, request.subject()));
         try {

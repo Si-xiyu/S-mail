@@ -47,6 +47,7 @@ public class NativeServerStub implements AutoCloseable {
     private volatile String lastIdempotencyKey;
     private volatile String lastConfirmAddress;
     private volatile JsonNode lastSubmitRequest;
+    private volatile Runnable beforeSubmitResponse;
 
     public NativeServerStub() {
         this("test-server-token");
@@ -157,6 +158,11 @@ public class NativeServerStub implements AutoCloseable {
 
     public JsonNode lastSubmitRequest() {
         return lastSubmitRequest;
+    }
+
+    /** 在 Server 接受 submission、返回响应前执行一次，用于模拟 Core 落地前的并发状态变化。 */
+    public void beforeSubmitResponse(Runnable action) {
+        this.beforeSubmitResponse = action;
     }
 
     /** 模拟 Server 进入 DELETING，后续读取返回 409 MAILBOX_DELETING。 */
@@ -409,6 +415,8 @@ public class NativeServerStub implements AutoCloseable {
                 Instant.now().toString(), null);
         submissions.put(id, submission);
         if (key != null) idempotency.put(idempotencyIndex, id);
+        Runnable hook = beforeSubmitResponse;
+        if (hook != null) hook.run();
         if (submitFailuresAfterCreating.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
             error(exchange, 503, "UNAVAILABLE", "submit response lost");
             return;
