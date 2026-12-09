@@ -906,7 +906,7 @@ h1 {
   place-items: center;
   border-radius: 50%;
   color: var(--text-primary);
-  background: var(--accent-soft);
+  background: var(--bg-subtle);
   font-weight: 600;
 }
 
@@ -982,8 +982,8 @@ h1 {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: var(--radius-xs);
-  background: var(--accent-soft);
-  color: var(--text-primary);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
 }
 
 .engine-pill {
@@ -1048,7 +1048,7 @@ h1 {
 .retry-btn {
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
-  color: var(--accent-strong);
+  color: var(--text-primary);
   border-radius: 6px;
   padding: 4px 10px;
   font-size: 12px;
@@ -1201,7 +1201,7 @@ h1 {
 }
 
 .reply-polish-bar .polish-toggle {
-  background: var(--accent-soft);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
   padding: 4px 10px;
@@ -1323,7 +1323,7 @@ h1 {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  background: var(--accent-soft);
+  background: var(--bg-subtle);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
 }

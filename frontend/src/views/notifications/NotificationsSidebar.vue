@@ -157,8 +157,8 @@ const countText = (count: number): string => (count > 99 ? '99+' : String(count)
   height: 17px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--text-secondary);
+  color: var(--bg-surface);
   font-size: 10px;
   line-height: 17px;
   font-weight: 600;

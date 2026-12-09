@@ -325,7 +325,7 @@ const emitManageKeys = (mailbox: NativeMailbox) => {
 .status-chip { padding: 1px 8px; border-radius: var(--radius-xs); font-size: 11px; background: var(--bg-hover); color: var(--text-secondary); }
 .status-chip.status-active { background: var(--success-soft); color: var(--success-strong); }
 .status-chip.status-deleting { background: var(--warning-soft); color: var(--warning-strong); }
-.generation-tag { padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--text-primary); font-size: 11px; }
+.generation-tag { padding: 1px 6px; border-radius: 4px; background: var(--bg-subtle); color: var(--text-secondary); font-size: 11px; }
 .mailbox-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
 .delete-panel { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--danger); }
 .delete-warning { margin: 0 0 8px; color: var(--danger); font-size: 12px; line-height: 1.6; }

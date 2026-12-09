@@ -599,7 +599,7 @@ const discardDraft = async () => {
 
 .format-bar button.ai-write-trigger {
   border-color: var(--border-strong);
-  background: var(--accent-soft);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -617,7 +617,7 @@ const discardDraft = async () => {
 
 .ai-writer-panel {
   background: var(--bg-panel);
-  border-bottom: 1px solid var(--accent-soft);
+  border-bottom: 1px solid var(--border);
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
@@ -689,7 +689,7 @@ const discardDraft = async () => {
 
 .opt-chip.active {
   border-color: var(--text-primary);
-  background: var(--accent-soft);
+  background: var(--bg-hover);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -795,7 +795,7 @@ const discardDraft = async () => {
 .upload-progress .bar {
   margin-top: 4px;
   height: 5px;
-  background: var(--accent-soft);
+  background: var(--bg-subtle);
   border-radius: var(--radius-xs);
   overflow: hidden;
 }

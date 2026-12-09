@@ -329,7 +329,7 @@ const handleConnect = async () => {
 }
 .preset-pill.active {
   border-color: var(--text-primary);
-  background: var(--accent-soft);
+  background: var(--bg-hover);
   color: var(--text-primary);
   font-weight: 600;
 }

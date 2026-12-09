@@ -195,7 +195,7 @@ const fillDemoAccount = (email: string) => {
 
 .demo-buttons button {
   border: 1px solid var(--border-strong);
-  background: var(--accent-soft);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   border-radius: 6px;
   padding: 4px 8px;
