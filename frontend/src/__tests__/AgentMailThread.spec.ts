@@ -72,7 +72,7 @@ describe('AgentMailThread Key attribution', () => {
     expect(wrapper.find('.thread-key-usage').text()).toContain('发送邮件')
   })
 
-  it('shows the declared built-in Bot only when the entry carries it', async () => {
+  it('labels a declared Bot as an external Key binding instead of a runtime identity', async () => {
     mocks.getMailItemKeyAttribution.mockResolvedValue({
       itemId: 7,
       accountId: 10,
@@ -86,10 +86,10 @@ describe('AgentMailThread Key attribution', () => {
     await flushPromises()
 
     const usage = wrapper.find('.thread-key-usage')
-    expect(usage.text()).toContain('SMail 助手')
+    expect(usage.text()).toContain('外部 Key · 绑定 SMail 助手')
     expect(usage.text()).toContain('外部 Key')
-    expect(wrapper.findAll('.key-usage-chip')[0].classes()).toContain('is-bot')
-    expect(wrapper.findAll('.key-usage-chip')[1].classes()).not.toContain('is-bot')
+    expect(usage.text()).toContain('读取邮件详情')
+    expect(usage.find('svg.lucide-bot').exists()).toBe(false)
   })
 
   it('shows no-attribution state when there are no events', async () => {

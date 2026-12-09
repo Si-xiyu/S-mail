@@ -115,6 +115,10 @@ const loadBots = async () => {
     // Bot 列表不可用时保持默认「外部使用」，不臆造内置 Bot。
     bots.value = []
   }
+  // 取消、换邮箱或 Bot 列表变化后，不保留已经不合法的选择。
+  if (selectedBotId.value && !bots.value.some(bot => bot.id === selectedBotId.value)) {
+    selectedBotId.value = ''
+  }
 }
 
 const loadApprovals = async (
@@ -150,6 +154,7 @@ watch(() => props.modelValue, open => {
     expandedApprovalId.value = null
     rejectingApprovalId.value = null
     revokingKeyId.value = null
+    selectedBotId.value = ''
   }
 })
 
@@ -165,6 +170,7 @@ watch(accounts, list => {
 })
 
 watch(selectedAccountId, () => {
+  selectedBotId.value = ''
   adminStore.clearLastIssuedKey()
   if (activeTab.value === 'keys') void loadKeys()
 })
@@ -185,6 +191,11 @@ const issueKey = async () => {
   }
   if (!keyName.value.trim()) {
     ElMessage.warning('请填写 Key 名称，便于区分不同 Agent')
+    return
+  }
+  if (selectedBotId.value && !bots.value.some(bot => bot.id === selectedBotId.value)) {
+    selectedBotId.value = ''
+    ElMessage.warning('所选 Bot 已不可用，已恢复为外部使用，请确认后重新签发')
     return
   }
   issuing.value = true

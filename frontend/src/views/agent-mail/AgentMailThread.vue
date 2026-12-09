@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AtSign, Bot, Key } from 'lucide-vue-next'
+import { AtSign, Key } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import * as apiClient from '../../api/client'
 import MailDetailDrawer from '../../components/MailDetailDrawer.vue'
@@ -40,7 +40,8 @@ const formatTime = (value: string | null | undefined) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
-const entryLabel = (entry: MailKeyAttributionEntry) => entry.bot?.name || '外部 Key'
+const entryLabel = (entry: MailKeyAttributionEntry) =>
+  entry.bot ? `外部 Key · 绑定 ${entry.bot.name}` : '外部 Key'
 
 const entryTitle = (entry: MailKeyAttributionEntry) => {
   const time = formatTime(entry.occurredAt)
@@ -110,11 +111,9 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
             v-for="(entry, index) in visibleEntries"
             :key="`${entry.operation}-${index}`"
             class="key-usage-chip"
-            :class="{ 'is-bot': Boolean(entry.bot) }"
             :title="entryTitle(entry)"
           >
-            <Bot v-if="entry.bot" :size="11" :stroke-width="1.5" aria-hidden="true" />
-            <Key v-else :size="11" :stroke-width="1.5" aria-hidden="true" />
+            <Key :size="11" :stroke-width="1.5" aria-hidden="true" />
             <span class="key-usage-text">{{ entryText(entry) }}</span>
           </span>
           <span v-if="hiddenEntryCount" class="key-usage-more">+{{ hiddenEntryCount }}</span>

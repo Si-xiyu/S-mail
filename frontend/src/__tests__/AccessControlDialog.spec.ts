@@ -176,6 +176,57 @@ describe('AccessControlDialog', () => {
     expect(wrapper.text()).toContain('smk_bot_secret')
   })
 
+  it('drops a stale Bot selection when switching mailboxes', async () => {
+    const store = useMailStore()
+    store.mailAccounts.push({
+      id: 2,
+      provider: 'GMAIL',
+      email: 'owner@gmail.com',
+      connected: true,
+      lastSyncedAt: null,
+      syncError: null
+    })
+    vi.mocked(apiClient.issueMailboxApiKey).mockResolvedValue({
+      key: key({ id: 16, accountId: 2, name: 'mailbox-two' }),
+      plaintextKey: 'smk_mailbox_two'
+    })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    await wrapper.find('select[aria-label="选择要管理 Key 的邮箱"]').setValue('2')
+    await wrapper.find('input[placeholder="例如 review-agent"]').setValue('mailbox-two')
+    await buttonByText(wrapper, '签发 Key').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.issueMailboxApiKey).toHaveBeenCalledWith(2, {
+      name: 'mailbox-two',
+      readEnabled: true,
+      sendPolicy: 'APPROVAL_REQUIRED'
+    })
+  })
+
+  it('clears an unavailable Bot selection when the dialog is reopened', async () => {
+    vi.mocked(apiClient.listBots)
+      .mockResolvedValueOnce([{ id: 'builtin-assistant', name: 'SMail 助手', description: '内置邮件助手' }])
+      .mockResolvedValueOnce([])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    expect((wrapper.find('select[aria-label="绑定内置 Bot"]').element as HTMLSelectElement).value)
+      .toBe('builtin-assistant')
+
+    await wrapper.setProps({ modelValue: false })
+    await flushPromises()
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+
+    expect((wrapper.find('select[aria-label="绑定内置 Bot"]').element as HTMLSelectElement).value).toBe('')
+  })
+
   it('revokes one key without touching the others', async () => {
     vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([
       key(),
