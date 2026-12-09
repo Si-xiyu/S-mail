@@ -543,6 +543,56 @@ export interface NotificationPollResponse {
   cursor: string
 }
 
+// ============ Bots / Bot Sessions ============
+/** 内置 Bot 的稳定标识由 C2 的 GET /api/v1/bots 返回。 */
+export interface BotSummary {
+  id: string
+  name: string
+  description?: string | null
+}
+
+export type BotSessionKind = 'chat' | 'run'
+/** 中栏筛选：all/chat/run 对应 C2 的 ?kind= 参数。 */
+export type BotSessionFilter = 'all' | BotSessionKind
+
+/** 中栏会话摘要，字段与 BotSessionSummary 对齐。 */
+export interface BotSessionSummary {
+  id: number
+  botId: string
+  title: string
+  kind: BotSessionKind | string
+  preview?: string | null
+  lastMessageRole?: string | null
+  lastMessageAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 右栏消息，toolCalls 是 C2 原样透传的 JSON。 */
+export interface BotMessageView {
+  id: number
+  role: 'user' | 'assistant' | 'tool' | 'system' | string
+  content: string
+  toolCalls?: unknown
+  createdAt: string
+}
+
+export interface BotSessionDetail {
+  id: number
+  botId: string
+  title: string
+  kind: BotSessionKind | string
+  createdAt: string
+  updatedAt: string
+  lastMessageAt: string
+  messages: BotMessageView[]
+}
+
+export interface CreateBotSessionPayload {
+  title?: string
+  kind?: 'chat'
+}
+
 // ============ AI & Agent ============
 export interface AgentTaskResponse {
   task: string
@@ -594,6 +644,10 @@ export interface AgentChatResponse {
   fallbackReason?: string | null
   toolCalls: AgentToolCall[]
   pendingActions: AgentPendingAction[]
+  /** C2 回传的 Bot 会话 ID；与旧的动作 sessionId 不是同一个值。 */
+  botSessionId?: number | null
+  /** 助手消息落库失败时为 true，用户轮次已保留。 */
+  retryable?: boolean
 }
 
 export interface AgentActionExecuteResponse {

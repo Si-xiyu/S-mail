@@ -12,7 +12,12 @@ import type {
   AgentApprovalDetailDto,
   AgentApprovalSummaryDto,
   AgentKeyDto,
+  BotSessionDetail,
+  BotSessionFilter,
+  BotSessionSummary,
+  BotSummary,
   Category,
+  CreateBotSessionPayload,
   CreateNativeMailboxPayload,
   DailyBriefingResponse,
   ConnectMailAccountPayload,
@@ -781,6 +786,43 @@ export async function retryMailAnalysis(itemId: number): Promise<{ status: strin
   return data.data
 }
 
+// ============ Bots & Bot 会话 ============
+export async function listBots(): Promise<BotSummary[]> {
+  const { data } = await http.get<ApiResponse<BotSummary[]>>('/bots')
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取 Bot 列表')
+  return data.data || []
+}
+
+export async function listBotSessions(
+  botId: string,
+  kind: BotSessionFilter = 'all'
+): Promise<BotSessionSummary[]> {
+  const { data } = await http.get<ApiResponse<BotSessionSummary[]>>(
+    `/bots/${encodeURIComponent(botId)}/sessions`,
+    { params: { kind } }
+  )
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取会话列表')
+  return data.data || []
+}
+
+export async function createBotSession(
+  botId: string,
+  payload: CreateBotSessionPayload = { kind: 'chat' }
+): Promise<BotSessionDetail> {
+  const { data } = await http.post<ApiResponse<BotSessionDetail>>(
+    `/bots/${encodeURIComponent(botId)}/sessions`,
+    payload
+  )
+  if (data.code !== 0) throw new ApiError(data.message || '无法创建会话')
+  return data.data
+}
+
+export async function getBotSession(sessionId: number): Promise<BotSessionDetail> {
+  const { data } = await http.get<ApiResponse<BotSessionDetail>>(`/sessions/${sessionId}`)
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取会话')
+  return data.data
+}
+
 export async function getAgentHealth(): Promise<AgentHealthResponse> {
   const { data } = await http.get<ApiResponse<AgentHealthResponse>>('/agent/health')
   if (data.code !== 0) {
@@ -795,6 +837,8 @@ export async function chatWithAgent(payload: {
   message: string
   mailItemId?: number
   context?: Record<string, unknown>
+  /** C2 的 Bot 会话 ID；不传时由服务端新建。 */
+  botSessionId?: number
 }): Promise<AgentChatResponse> {
   const { data } = await http.post<ApiResponse<AgentChatResponse>>('/agent/chat', payload, {
     timeout: 35000
