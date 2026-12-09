@@ -49,8 +49,17 @@ node e2e/workspace-acceptance.mjs
 - 第 23 项：实际渲染面（Bots、rail、邮箱树、AI 简报、撰写/详情/设置/登录、Agent Mail 与通知详情）只允许「发送/批准」类主操作、焦点和未读点使用强调色。其余文件的强调色用量会打印为剩余发现，不隐藏。
 - 浏览器内对 rail、Core 列表和 Bots 空间做计算样式 DENY；正在服务的应用必须已包含本分支改动，否则会命中旧样式。若当前端口服务的是合并前源码，可设 `SMAIL_ACCEPTANCE_RUNTIME_VISUAL=0` 只跑源码审计，合并后去掉该变量复跑。
 - 访问审计：签发 `readAllowed=false` 的 Key 后调用读取接口，要求真实返回 403（`READ_FORBIDDEN`）并撤销该 Key。
-- 可选 `SMAIL_ACCEPTANCE_CONNECTION_FAILURE=1`：向不可达的 IMAP/SMTP 端口做连接测试，要求两侧都返回失败且不创建账号。
+- 可选 `SMAIL_ACCEPTANCE_CONNECTION_FAILURE=1`：仅验证 `/mail-accounts/test` 对不可达的 IMAP/SMTP 返回失败且不创建账号。这不等于 sync_error 通知；真实连接失败由 Lead 单独触发验证。通知 API 存在时，脚本还会断言该测试地址不会出现在 connection-failure 事件里。
 - `SMAIL_ACCEPTANCE_SOURCE_ONLY=1`：只跑源码级 DENY，不启动浏览器；没有可用的 5187/8255 时用它留证据。
 - `SMAIL_ACCEPTANCE_CLEAN_DB=1`：要求 Agent Mail 起始为空。共享演示库已有原生邮箱时默认跳过该空状态断言并打印说明。
 
 服务端聚合分页合入后，脚本向临时原生邮箱投递 21 封邮件，先验证 `/api/v1/mailbox/agent-inbox` 的第 1、2 页不重叠，再在 All 视图点「下一页 / 上一页」复核 `1–20 / N` 与 `21–…`；未检测到聚合接口时打印跳过。造数会写入共享库，建议使用隔离 Core 演示库和 8255 环回 SMTP。
+
+## 通知 API 合入后的复验
+
+`/api/v1/notifications/events` 存在时，脚本沿用已真实触发的 `READ_FORBIDDEN` 403：
+
+- 在「安全与访问」按 Key 短 ID 找到该用户的拒绝条目，验证「读取列表」与未读状态，依次点「标为已读」「标为已处理」，刷新后仍显示已处理且不再有操作按钮。
+- 切到「Key 即将过期」，断言列表与详情都显示「数据源尚未接入」占位。
+- 打开旧的「Key 与发信审批」对话框，断言只保留状态与详情，没有批准/驳回动作，并有「前往通知空间处理审批」链接。
+- 事件 API 返回 404（未合入或未启用）时打印 `Notifications: event API is not in this build; ... skipped`，明确跳过而不是静默通过。

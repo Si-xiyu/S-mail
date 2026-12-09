@@ -566,6 +566,101 @@ try {
   )
   assert.ok(revokeDenyKey.ok(), 'Revoke read-forbidden key: ' + revokeDenyKey.status())
   console.log('Mail Key: real READ_FORBIDDEN DENY returned 403 and the key was revoked')
+
+  // 通知事件 API 未合入时明确跳过；合入后验证安全与访问、Key 过期占位和旧审批对话框。
+  const notificationProbe = await context.request.get(
+    new URL('/api/v1/notifications/events?category=security-access&offset=0&limit=1', base).href,
+    { headers: { Authorization: 'Bearer ' + token } }
+  )
+  const notificationEventsAvailable = notificationProbe.ok()
+  if (!notificationEventsAvailable) {
+    assert.equal(notificationProbe.status(), 404,
+      'Notification event API probe failed: ' + notificationProbe.status())
+    console.log('Notifications: event API is not in this build; security-access, Key expiry, and old approval dialog checks skipped')
+  } else {
+    const denyKeyId = String(denyKey.agentKey.keyId)
+    const denyKeyShort = denyKeyId.length <= 8 ? denyKeyId : denyKeyId.slice(-4)
+    const readSecurityEvents = async () => {
+      const response = await context.request.get(
+        new URL('/api/v1/notifications/events?category=security-access&offset=0&limit=100', base).href,
+        { headers: { Authorization: 'Bearer ' + token } }
+      )
+      assert.ok(response.ok(), 'Security-access events query failed: ' + response.status())
+      return (await response.json()).data
+    }
+    let securityEvent = (await readSecurityEvents()).records.find(event =>
+      event.action === 'READ_LIST' && event.keyId === denyKeyId)
+    for (let attempt = 0; attempt < 10 && !securityEvent; attempt += 1) {
+      await setTimeout(300)
+      securityEvent = (await readSecurityEvents()).records.find(event =>
+        event.action === 'READ_LIST' && event.keyId === denyKeyId)
+    }
+    assert.ok(securityEvent, 'The READ_FORBIDDEN denial must appear as this user\'s security-access event')
+    assert.equal(securityEvent.category, 'security-access')
+    assert.equal(securityEvent.state, 'UNREAD')
+
+    await page.reload()
+    const notificationNav = page.getByRole('navigation', { name: '通知分类' })
+    await notificationNav.getByRole('button', { name: '安全与访问' }).click()
+    const securityList = page.getByRole('region', { name: '安全与访问列表' })
+    const securityRow = securityList.locator('.notification-row', {
+      hasText: new RegExp('Key …' + denyKeyShort + '\\s*·\\s*读取列表')
+    })
+    await securityRow.waitFor()
+    assert.match((await securityRow.textContent()) || '', /读取列表/)
+    await securityRow.click()
+    const securityDetail = page.getByRole('region', { name: '安全与访问详情' })
+    await securityDetail.getByRole('heading', { name: 'Key 访问被拒绝' }).waitFor()
+    const securityState = securityDetail.getByRole('region', { name: '通知状态' })
+    await securityState.getByText('未读', { exact: true }).waitFor()
+
+    const readPatch = page.waitForResponse(response =>
+      response.request().method() === 'PATCH' && /\/notifications\/events\//.test(response.url()))
+    await securityDetail.getByRole('button', { name: '标为已读', exact: true }).click()
+    const readPatchResponse = await readPatch
+    assert.ok(readPatchResponse.ok(), 'Mark security event read failed: ' + readPatchResponse.status())
+    assert.equal((await readPatchResponse.json()).data.state, 'READ')
+    await securityState.getByText('已读', { exact: true }).waitFor()
+
+    const handledPatch = page.waitForResponse(response =>
+      response.request().method() === 'PATCH' && /\/notifications\/events\//.test(response.url()))
+    await securityDetail.getByRole('button', { name: '标为已处理', exact: true }).click()
+    const handledPatchResponse = await handledPatch
+    assert.ok(handledPatchResponse.ok(), 'Mark security event handled failed: ' + handledPatchResponse.status())
+    assert.equal((await handledPatchResponse.json()).data.state, 'HANDLED')
+    await securityState.getByText('已处理', { exact: true }).waitFor()
+    assert.equal(await securityDetail.getByRole('button', { name: /标为/ }).count(), 0)
+    await snap(page, 'notifications-security-access')
+
+    await page.reload()
+    await notificationNav.getByRole('button', { name: '安全与访问' }).click()
+    await securityRow.waitFor()
+    await securityRow.click()
+    await securityDetail.getByRole('heading', { name: 'Key 访问被拒绝' }).waitFor()
+    await securityState.getByText('已处理', { exact: true }).waitFor()
+    assert.equal(await securityState.getByText('未读', { exact: true }).count(), 0)
+    console.log('Notifications: security-access denial entry, read/handled state, and reload persistence passed')
+
+    await notificationNav.getByRole('button', { name: 'Key 即将过期' }).click()
+    const expiryList = page.getByRole('region', { name: 'Key 即将过期列表' })
+    await expiryList.getByText('数据源尚未接入', { exact: true }).waitFor()
+    const expiryDetail = page.getByRole('region', { name: 'Key 即将过期详情' })
+    await expiryDetail.getByRole('heading', { name: '数据源尚未接入' }).waitFor()
+    await snap(page, 'notifications-key-expiry')
+    console.log('Notifications: Key-expiry category keeps the explicit unavailable placeholder')
+
+    await rail.getByRole('link', { name: 'Core' }).click()
+    await page.locator('.mail-list .mail-row').first().waitFor()
+    await page.getByRole('button', { name: 'Key 与发信审批', exact: true }).click()
+    const accessDialog = page.locator('.el-dialog', { hasText: 'Key 与发信审批' })
+    await accessDialog.waitFor()
+    await accessDialog.getByRole('tab', { name: '发信审批' }).click()
+    await accessDialog.getByRole('link', { name: '前往通知空间处理审批' }).waitFor()
+    assert.equal(await accessDialog.getByRole('button', { name: /批准|驳回/ }).count(), 0,
+      'The old Key approval dialog must not offer approve or reject actions')
+    console.log('Notifications: old Key approval dialog is read-only and links to the notifications space')
+  }
+
   if (process.env.SMAIL_ACCEPTANCE_CONNECTION_FAILURE === '1') {
     const failedConnection = await context.request.post(new URL('/api/v1/mail-accounts/test', base).href, {
       headers: { Authorization: 'Bearer ' + token },
@@ -581,7 +676,17 @@ try {
     assert.equal(failedBody.data.imapOk, false)
     assert.equal(failedBody.data.smtpOk, false)
     assert.ok(failedBody.data.imapMessage)
-    console.log('Connection failure probe: IMAP and SMTP failure reported without creating an account')
+    if (notificationEventsAvailable) {
+      const failureEvents = await context.request.get(
+        new URL('/api/v1/notifications/events?category=connection-failure&offset=0&limit=100', base).href,
+        { headers: { Authorization: 'Bearer ' + token } }
+      )
+      assert.ok(failureEvents.ok(), 'Connection-failure events query failed: ' + failureEvents.status())
+      const failureRecords = (await failureEvents.json()).data.records
+      assert.equal(failureRecords.some(event => event.accountEmail === 'failure@example.test'), false,
+        'A connection test failure must not be recorded as a sync_error notification')
+    }
+    console.log('Connection test probe: IMAP/SMTP test failed as expected; not treated as a sync_error notification')
   }
   console.log('Notifications and Mail Key: issue, reject, approve for loopback delivery, and revoke passed')
   assert.deepEqual(errors, [])
