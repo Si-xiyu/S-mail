@@ -20,6 +20,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | `GET /users/me`、`PATCH /users/me` | 读取资料或更新 `username` |
 | `POST /users/me/password` | 更新账户密码 |
 | `GET /mailbox` | 基础文件夹列表，使用 `folder`、`accountId`、`page`、`pageSize`；`accountId` 将结果限制在一个邮箱内 |
+| `GET /mailbox/agent-inbox` | Agent Mail「All」聚合收件箱：一条服务端查询返回当前页与准确 `total`，按 `received_at`、`itemId` 倒序，作用域为当前用户 ACTIVE 原生地址的 `INBOX`；可选 `accountId` 只取一个地址，`pageSize` 上限 50，空页仍返回总数 |
 | `GET /mailbox/search` | 按 `keyword`、`sender`、`folder`、`categoryId`、`read`、`starred`、`dateFrom`、`dateTo`、`accountId` 查询，返回分页结果 |
 | `GET /workspace/views` | Workspace 导航的视图、文件夹和分类计数 |
 | `GET /workspace/mail-items` | 按 `view`、`categoryId`、`keyword`、`accountId`、`page`、`pageSize` 读取工作台列表 |

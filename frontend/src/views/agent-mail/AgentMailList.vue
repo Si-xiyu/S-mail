@@ -15,7 +15,6 @@ const props = defineProps<{
   selectedItemId?: number | null
   loading: boolean
   error?: string | null
-  notice?: string | null
   title: string
   subtitle: string
   mode: 'all' | 'folder'
@@ -76,10 +75,6 @@ const formatTime = (value: string) => {
           <RefreshCw :size="15" :stroke-width="1.5" />
         </button>
       </div>
-      <p v-if="props.notice" class="notice" role="status">
-        <TriangleAlert :size="13" :stroke-width="1.5" aria-hidden="true" />
-        {{ props.notice }}
-      </p>
     </header>
 
     <div v-if="props.loading" class="state" role="status">正在加载 Agent 邮件…</div>
@@ -126,13 +121,10 @@ const formatTime = (value: string) => {
       </article>
     </div>
 
-    <footer class="list-footer">
-      <span v-if="props.mode === 'all'" class="merged-note">
-        合并视图：每个地址取收件箱第 1 页（最多 20 封），共 {{ props.items.length }} 封
-      </span>
-      <span v-else class="pagination">{{ rangeStart }}–{{ rangeEnd }} / {{ props.total }}</span>
+    <footer v-if="!props.loading && !props.error" class="list-footer">
+      <span class="pagination">{{ rangeStart }}–{{ rangeEnd }} / {{ props.total }}</span>
 
-      <div v-if="props.mode === 'folder'" class="pagination-actions">
+      <div class="pagination-actions">
         <button
           type="button"
           class="icon-button"
@@ -221,19 +213,6 @@ const formatTime = (value: string) => {
 .refresh-button:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 5px;
-  margin: 8px 0 0;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--warning-soft);
-  color: var(--warning-strong);
-  font-size: 11px;
-  line-height: 1.45;
 }
 
 .rows {
@@ -393,7 +372,6 @@ const formatTime = (value: string) => {
   background: var(--bg-panel);
 }
 
-.merged-note,
 .pagination {
   color: var(--text-tertiary);
   font-size: 10px;
