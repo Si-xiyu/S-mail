@@ -90,6 +90,12 @@ describe('AgentMailThread Key attribution', () => {
     expect(usage.text()).toContain('外部 Key')
     expect(usage.text()).toContain('读取邮件详情')
     expect(usage.find('svg.lucide-bot').exists()).toBe(false)
+
+    // Edge 复验依赖这个稳定类识别带声明绑定的行。
+    const chips = wrapper.findAll('.key-usage-chip')
+    expect(chips).toHaveLength(2)
+    expect(chips[0].classes()).toContain('is-bot')
+    expect(chips[1].classes()).not.toContain('is-bot')
   })
 
   it('shows no-attribution state when there are no events', async () => {

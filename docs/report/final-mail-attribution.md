@@ -44,7 +44,7 @@ GET /api/v1/mailbox/items/{itemId}/key-attribution
 2. 发信归因：邮件位于 `SENT` 文件夹时，按用户和邮箱分页扫描 `agent_send_request` 的 `SUBMITTED` 记录，在 Java 中解析 `result_json` 并对 `mailId` 做完全相等校验。扫描固定批次推进，直到收集够真实命中、记录用完或达到上限；不使用 `LIKE` 粗筛。
 3. Bot 归因：每条记录先按 `key_id` 关联 `agent_api_key`，只有 Key 的 `user_id` 属于当前用户且 `mailbox_id` 等于当前邮箱时才读取绑定；随后要求事件时间不早于 `bound_at`，且 `bot_id` 仍是 `BotCatalog` 中的合法内置 Bot，才返回 `bot` 对象。`key_id` 为 null、非数字、Key 已删除、跨用户/跨邮箱、历史无绑定、绑定到已移除 Bot、或事件早于绑定时一律回退为无 Bot 的外部 Key，不抛错也不猜测。
 4. 返回字段只有 `operation`、`maskedKey`、`occurredAt` 和可选的 `bot`；不返回拒绝原因、Key 名称或其他非必要字段。`maskedKey` 固定截断为前缀前 8 个字符加 `...`。
-5. 前端把带绑定的记录标为「外部 Key · 绑定 <Bot 名>」，不只用 Bot 名称或图标，避免让人误以为这封邮件由内置 Bot 运行时执行。
+5. 前端把带绑定的记录标为「外部 Key · 绑定 <Bot 名>」，不只用 Bot 名称或图标，避免让人误以为这封邮件由内置 Bot 运行时执行；带声明的行保留稳定类 `.key-usage-chip.is-bot` 供 Edge 复验识别。
 
 边界：
 
@@ -71,7 +71,7 @@ GET /api/v1/mailbox/items/{itemId}/key-attribution
 
 - `frontend/src/types/mail.ts`、`api/client.ts`：Key 与归因类型增加可选 Bot。
 - `frontend/src/components/AccessControlDialog.vue`：签发时可选合法 Bot，默认「外部使用（默认）」；Key 行显示 Bot 或「外部」；换邮箱、关闭弹窗或 Bot 列表变化时清掉失效选择。
-- `frontend/src/views/agent-mail/AgentMailThread.vue`：带绑定的真实记录标为「外部 Key · 绑定 <Bot 名>」，不把 Bot 名称/图标当作内置运行时身份。
+- `frontend/src/views/agent-mail/AgentMailThread.vue`：带绑定的真实记录标为「外部 Key · 绑定 <Bot 名>」，并保留 `.key-usage-chip.is-bot` 识别带声明绑定的行，不把 Bot 名称/图标当作内置运行时身份。
 
 文档：
 
