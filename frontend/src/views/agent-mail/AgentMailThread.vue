@@ -41,19 +41,13 @@ const formatTime = (value: string | null | undefined) => {
 }
 
 const entryTitle = (entry: MailKeyAttributionEntry) => {
-  const parts = [operationLabel(entry)]
-  if (entry.keyName) parts.push(`Key：${entry.keyName}`)
-  parts.push(entry.decision === 'DENY' ? '已拒绝' : '已允许')
-  if (entry.reason) parts.push(`原因：${entry.reason}`)
   const time = formatTime(entry.occurredAt)
-  if (time) parts.push(time)
-  return parts.join(' · ')
+  return time ? `${operationLabel(entry)} · ${time}` : operationLabel(entry)
 }
 
 const entryText = (entry: MailKeyAttributionEntry) => {
   const key = entry.maskedKey || '外部 Key'
-  const operation = operationLabel(entry)
-  return entry.decision === 'DENY' ? `${key} ${operation}（已拒绝）` : `${key} ${operation}`
+  return `${key} ${operationLabel(entry)}`
 }
 
 const loadAttribution = async () => {
@@ -112,9 +106,8 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
           <span class="key-usage-lead">外部 Key</span>
           <span
             v-for="(entry, index) in visibleEntries"
-            :key="`${entry.operation}-${entry.decision}-${index}`"
+            :key="`${entry.operation}-${index}`"
             class="key-usage-chip"
-            :class="{ 'is-denied': entry.decision === 'DENY' }"
             :title="entryTitle(entry)"
           >
             <Key :size="11" :stroke-width="1.5" aria-hidden="true" />
@@ -210,11 +203,6 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-secondary);
-}
-
-.key-usage-chip.is-denied {
-  border-color: var(--danger);
-  color: var(--danger);
 }
 
 .key-usage-text {

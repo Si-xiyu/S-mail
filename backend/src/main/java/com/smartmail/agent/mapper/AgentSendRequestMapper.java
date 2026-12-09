@@ -195,22 +195,22 @@ public interface AgentSendRequestMapper extends BaseMapper<AgentSendRequest> {
                                               @Param("status") String status);
 
     /**
-     * 按归属（用户 + 邮箱）和提交结果中的 mailId 候选查找发信记录。LIKE 只用于缩小范围，
-     * 调用方仍会解析 result_json 并核对 mailId 完全相等，避免前缀命中不同邮件。
+     * 按归属（用户 + 邮箱）分页扫描已提交发信记录。JSON 不依赖方言函数，调用方在 Java
+     * 中解析 result_json 并核对 mailId 完全相等；稳定排序保证分批扫描不会跳过或重复。
      */
     @Select("""
             SELECT * FROM agent_send_request
             WHERE user_id = #{userId}
               AND mailbox_id = #{mailboxId}
               AND status = 'SUBMITTED'
-              AND result_json LIKE #{mailIdPattern}
-            ORDER BY submitted_at DESC, created_at DESC
-            LIMIT #{limit}
+              AND result_json IS NOT NULL
+            ORDER BY submitted_at DESC, created_at DESC, request_id DESC
+            LIMIT #{limit} OFFSET #{offset}
             """)
-    List<AgentSendRequest> listSubmittedForMail(@Param("userId") long userId,
+    List<AgentSendRequest> scanSubmittedForMail(@Param("userId") long userId,
                                                 @Param("mailboxId") long mailboxId,
-                                                @Param("mailIdPattern") String mailIdPattern,
-                                                @Param("limit") int limit);
+                                                @Param("limit") int limit,
+                                                @Param("offset") long offset);
 
     @Update("""
             UPDATE agent_send_request

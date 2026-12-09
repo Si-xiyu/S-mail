@@ -13,10 +13,7 @@ vi.mock('../api/client', () => ({
 
 const entry = (overrides: Partial<MailKeyAttributionEntry> = {}): MailKeyAttributionEntry => ({
   operation: 'READ_DETAIL',
-  decision: 'ALLOW',
   maskedKey: 'smk_abcd1...',
-  keyName: 'reader',
-  reason: null,
   occurredAt: '2026-12-09T10:00:00',
   ...overrides
 })
@@ -56,7 +53,7 @@ describe('AgentMailThread Key attribution', () => {
     expect(usage.text()).toContain('smk_abcd1...')
     expect(usage.text()).toContain('读取邮件详情')
     expect(usage.text()).not.toContain('无归因记录')
-    expect(wrapper.find('.key-usage-chip').attributes('title')).toContain('reader')
+    expect(wrapper.find('.key-usage-chip').attributes('title')).toContain('读取邮件详情')
     // 头部只显示真实事件，不出现 Bot 推断。
     expect(usage.text()).not.toContain('Bot')
   })
@@ -65,31 +62,13 @@ describe('AgentMailThread Key attribution', () => {
     mocks.getMailItemKeyAttribution.mockResolvedValue({
       itemId: 7,
       accountId: 10,
-      entries: [entry({ operation: 'SEND', keyName: 'sender' })]
+      entries: [entry({ operation: 'SEND' })]
     })
 
     const wrapper = mountThread()
     await flushPromises()
 
     expect(wrapper.find('.thread-key-usage').text()).toContain('发送邮件')
-    expect(wrapper.find('.key-usage-chip').attributes('title')).toContain('sender')
-  })
-
-  it('marks a denied read attempt instead of presenting it as a completed read', async () => {
-    mocks.getMailItemKeyAttribution.mockResolvedValue({
-      itemId: 7,
-      accountId: 10,
-      entries: [entry({ decision: 'DENY', reason: 'READ_FORBIDDEN' })]
-    })
-
-    const wrapper = mountThread()
-    await flushPromises()
-
-    const chip = wrapper.find('.key-usage-chip')
-    expect(chip.text()).toContain('读取邮件详情')
-    expect(chip.text()).toContain('（已拒绝）')
-    expect(chip.classes()).toContain('is-denied')
-    expect(chip.attributes('title')).toContain('READ_FORBIDDEN')
   })
 
   it('shows no-attribution state when there are no events', async () => {

@@ -22,20 +22,20 @@ import java.util.List;
 /**
  * 汇总一封具体邮件的真实外部 Key 使用记录，供工作台邮件头部展示。
  *
- * <p>读取归因来自 {@code agent_access_audit} 的 READ_DETAIL 行，resource 已由读取服务
- * 精确写成 {@code mailbox:<type>:<id>/item:<itemId>}；发信归因来自
- * {@code agent_send_request} 提交结果里的 mailId 完全匹配。两者都先按当前用户和
- * 邮箱归属过滤，再核对 item 或 mailId，因此不会跨账号，也不会因邮箱只有一把 Key
- * 就猜测归因。</p>
+ * <p>读取归因只取 {@code agent_access_audit} 的 READ_DETAIL/ALLOW 行，resource 已由
+ * 读取服务精确写成 {@code mailbox:<type>:<id>/item:<itemId>}；拒绝事件已在通知中展示，
+ * 不进入详情归因。发信归因只取 {@code agent_send_request} 中 SUBMITTED 且在 Java 侧
+ * 解析结果并核对 mailId 完全相等的记录。两者都先按当前用户和邮箱归属过滤，因此不会
+ * 跨账号，也不会因邮箱只有一把 Key 就猜测归因。</p>
  */
 @Service
 public class MailItemKeyAttributionService {
 
     private static final int MAX_ENTRIES = 20;
+    private static final int SEND_SCAN_BATCH = 50;
+    private static final int SEND_SCAN_MAX_ROWS = 1000;
     private static final String OPERATION_READ_DETAIL = "READ_DETAIL";
     private static final String OPERATION_SEND = "SEND";
-    private static final String DECISION_ALLOW = "ALLOW";
-    private static final int NAME_MAX = 80;
 
     private final MailboxItemMapper mailboxItems;
     private final AgentAccessAuditMapper audits;
@@ -75,13 +75,7 @@ public class MailItemKeyAttributionService {
             entries.add(readAttribution(audit));
         }
         if ("SENT".equalsIgnoreCase(item.getFolder()) && item.getMailId() != null) {
-            String pattern = "%\"mailId\":" + item.getMailId() + "%";
-            for (AgentSendRequest row : sends.listSubmittedForMail(
-                    userId, accountId, pattern, MAX_ENTRIES)) {
-                if (item.getMailId().equals(submittedMailId(row.getResultJson()))) {
-                    entries.add(sendAttribution(userId, row));
-                }
-            }
+            entries.addAll(scanSendAttributions(userId, accountId, item.getMailId()));
         }
 
         entries.sort((left, right) -> compareNewestFirst(left.occurredAt(), right.occurredAt()));
@@ -91,47 +85,62 @@ public class MailItemKeyAttributionService {
         return new MailItemKeyAttributionResponse(itemId, accountId, List.copyOf(entries));
     }
 
+    /**
+     * 有界分批扫描，直到收集够真实命中、记录用完或达到扫描上限。分批读取而不是先 LIKE
+     * 再 LIMIT，避免 11 与 110 这类同前缀 mailId 把真正的命中挤出首批结果。
+     */
+    private List<MailItemKeyAttributionResponse.Attribution> scanSendAttributions(
+            Long userId, Long accountId, Long mailId) {
+        List<MailItemKeyAttributionResponse.Attribution> found = new ArrayList<>();
+        long offset = 0;
+        int scanned = 0;
+        while (found.size() < MAX_ENTRIES && scanned < SEND_SCAN_MAX_ROWS) {
+            List<AgentSendRequest> batch = sends.scanSubmittedForMail(
+                    userId, accountId, SEND_SCAN_BATCH, offset);
+            if (batch.isEmpty()) {
+                break;
+            }
+            scanned += batch.size();
+            for (AgentSendRequest row : batch) {
+                if (mailId.equals(submittedMailId(row.getResultJson()))) {
+                    found.add(sendAttribution(userId, row));
+                    if (found.size() >= MAX_ENTRIES) {
+                        break;
+                    }
+                }
+            }
+            if (batch.size() < SEND_SCAN_BATCH) {
+                break;
+            }
+            offset += batch.size();
+        }
+        return found;
+    }
+
     private MailItemKeyAttributionResponse.Attribution readAttribution(AgentAccessAudit audit) {
         String prefix = null;
-        String name = null;
         String principal = audit.getPrincipal();
         if (principal != null && principal.startsWith("key:")) {
             String rest = principal.substring("key:".length());
             int slash = rest.indexOf('/');
-            if (slash >= 0) {
-                prefix = rest.substring(0, slash);
-                name = rest.substring(slash + 1);
-            } else {
-                prefix = rest;
-            }
+            prefix = slash >= 0 ? rest.substring(0, slash) : rest;
         }
         return new MailItemKeyAttributionResponse.Attribution(
                 OPERATION_READ_DETAIL,
-                audit.getDecision(),
                 maskKey(prefix),
-                cleanName(name),
-                audit.getReason(),
                 audit.getCreatedAt()
         );
     }
 
     private MailItemKeyAttributionResponse.Attribution sendAttribution(Long userId, AgentSendRequest row) {
         AgentApiKey key = findKey(row.getKeyId());
-        String prefix = null;
-        String name = null;
-        if (key != null && userId.equals(key.getUserId())) {
-            prefix = key.getKeyPrefix();
-            name = key.getName();
-        }
+        String prefix = key != null && userId.equals(key.getUserId()) ? key.getKeyPrefix() : null;
         LocalDateTime occurredAt = row.getSubmittedAt() != null
                 ? row.getSubmittedAt()
                 : (row.getCompletedAt() != null ? row.getCompletedAt() : row.getCreatedAt());
         return new MailItemKeyAttributionResponse.Attribution(
                 OPERATION_SEND,
-                DECISION_ALLOW,
                 maskKey(prefix),
-                cleanName(name),
-                null,
                 occurredAt
         );
     }
@@ -173,17 +182,6 @@ public class MailItemKeyAttributionService {
             return "...";
         }
         return value.substring(0, keep) + "...";
-    }
-
-    private String cleanName(String name) {
-        if (name == null) {
-            return null;
-        }
-        String value = name.replaceAll("[\\p{Cntrl}]", "").trim();
-        if (value.isEmpty()) {
-            return null;
-        }
-        return value.length() <= NAME_MAX ? value : value.substring(0, NAME_MAX);
     }
 
     private int compareNewestFirst(LocalDateTime left, LocalDateTime right) {
