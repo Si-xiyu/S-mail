@@ -26,6 +26,7 @@ import type {
   MailApiKey,
   MailDetail,
   MailboxItem,
+  MailboxTreeResponse,
   MailSendResponse,
   NativeMailbox,
   NativeMailboxDeleteResult,
@@ -439,6 +440,34 @@ export async function listMailbox(
   })
   if (data.code !== 0) {
     throw new Error(data.message)
+  }
+  return {
+    ...data.data,
+    records: data.data.records || []
+  }
+}
+
+/** Core 左栏树：账号、标准文件夹与各文件夹计数。 */
+export async function getMailboxTree(): Promise<MailboxTreeResponse> {
+  const { data } = await http.get<ApiResponse<MailboxTreeResponse>>('/mailbox/tree')
+  if (data.code !== 0) {
+    throw new ApiError(data.message || '无法读取邮箱树')
+  }
+  return data.data
+}
+
+/** 单个账号 + 文件夹的邮件列表，供 Agent Mail 审阅视图使用。 */
+export async function listAccountMailbox(
+  accountId: number,
+  folder: string = 'INBOX',
+  page: number = 1,
+  pageSize: number = 20
+): Promise<PageResponse<MailboxItem>> {
+  const { data } = await http.get<ApiResponse<PageResponse<MailboxItem>>>('/mailbox', {
+    params: { accountId, folder, page, pageSize }
+  })
+  if (data.code !== 0) {
+    throw new ApiError(data.message || '加载 Agent 邮箱失败')
   }
   return {
     ...data.data,
