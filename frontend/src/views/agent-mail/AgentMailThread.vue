@@ -111,6 +111,7 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
             v-for="(entry, index) in visibleEntries"
             :key="`${entry.operation}-${index}`"
             class="key-usage-chip"
+            :class="{ 'is-bot': Boolean(entry.bot) }"
             :title="entryTitle(entry)"
           >
             <Key :size="11" :stroke-width="1.5" aria-hidden="true" />
@@ -201,6 +202,11 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-secondary);
+}
+
+/* 带声明绑定的行仍按外部 Key 处理，用虚线边框仅作识别，不表示内置运行时。 */
+.key-usage-chip.is-bot {
+  border-style: dashed;
 }
 
 .key-usage-text {
