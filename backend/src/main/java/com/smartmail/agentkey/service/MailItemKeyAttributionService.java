@@ -4,11 +4,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartmail.agent.entity.AgentSendRequest;
 import com.smartmail.agent.mapper.AgentSendRequestMapper;
+import com.smartmail.agentkey.dto.AgentKeyBotView;
 import com.smartmail.agentkey.dto.MailItemKeyAttributionResponse;
 import com.smartmail.agentkey.entity.AgentAccessAudit;
 import com.smartmail.agentkey.entity.AgentApiKey;
+import com.smartmail.agentkey.entity.AgentKeyBotBinding;
 import com.smartmail.agentkey.mapper.AgentAccessAuditMapper;
 import com.smartmail.agentkey.mapper.AgentApiKeyMapper;
+import com.smartmail.agentkey.mapper.AgentKeyBotBindingMapper;
+import com.smartmail.bot.dto.BotSummary;
+import com.smartmail.bot.service.BotCatalog;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.security.UserContext;
 import com.smartmail.mailbox.entity.MailboxItem;
@@ -17,7 +22,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * 汇总一封具体邮件的真实外部 Key 使用记录，供工作台邮件头部展示。
@@ -27,6 +35,9 @@ import java.util.List;
  * 不进入详情归因。发信归因只取 {@code agent_send_request} 中 SUBMITTED 且在 Java 侧
  * 解析结果并核对 mailId 完全相等的记录。两者都先按当前用户和邮箱归属过滤，因此不会
  * 跨账号，也不会因邮箱只有一把 Key 就猜测归因。</p>
+ *
+ * <p>内置 Bot 只来自签发时显式写入的 {@code agent_key_bot_binding}，并且只附加在
+ * 该 Key 真实发生的读取/发信记录上；历史 Key 没有绑定就显示为外部使用，不做推断。</p>
  */
 @Service
 public class MailItemKeyAttributionService {
@@ -41,17 +52,23 @@ public class MailItemKeyAttributionService {
     private final AgentAccessAuditMapper audits;
     private final AgentSendRequestMapper sends;
     private final AgentApiKeyMapper keys;
+    private final AgentKeyBotBindingMapper bindings;
+    private final BotCatalog botCatalog;
     private final ObjectMapper json;
 
     public MailItemKeyAttributionService(MailboxItemMapper mailboxItems,
                                          AgentAccessAuditMapper audits,
                                          AgentSendRequestMapper sends,
                                          AgentApiKeyMapper keys,
+                                         AgentKeyBotBindingMapper bindings,
+                                         BotCatalog botCatalog,
                                          ObjectMapper json) {
         this.mailboxItems = mailboxItems;
         this.audits = audits;
         this.sends = sends;
         this.keys = keys;
+        this.bindings = bindings;
+        this.botCatalog = botCatalog;
         this.json = json;
     }
 
@@ -69,15 +86,27 @@ public class MailItemKeyAttributionService {
         String accountResource = "mailbox:" + MailboxRef.ACCOUNT + ":" + accountId + "/item:" + itemId;
         String nativeResource = "mailbox:" + MailboxRef.NATIVE + ":" + accountId + "/item:" + itemId;
 
-        List<MailItemKeyAttributionResponse.Attribution> entries = new ArrayList<>();
+        List<RawAttribution> rawEntries = new ArrayList<>();
         for (AgentAccessAudit audit : audits.listItemDetailAudits(
                 userId, accountId, accountResource, nativeResource, MAX_ENTRIES)) {
-            entries.add(readAttribution(audit));
+            rawEntries.add(readRaw(audit));
         }
         if ("SENT".equalsIgnoreCase(item.getFolder()) && item.getMailId() != null) {
-            entries.addAll(scanSendAttributions(userId, accountId, item.getMailId()));
+            rawEntries.addAll(scanSendRaws(userId, accountId, item.getMailId()));
         }
 
+        List<Long> keyIds = rawEntries.stream()
+                .map(RawAttribution::keyId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, AgentKeyBotView> bots = botViewsFor(keyIds);
+
+        List<MailItemKeyAttributionResponse.Attribution> entries = new ArrayList<>();
+        for (RawAttribution raw : rawEntries) {
+            entries.add(new MailItemKeyAttributionResponse.Attribution(
+                    raw.operation(), raw.maskedKey(), raw.occurredAt(), bots.get(raw.keyId())));
+        }
         entries.sort((left, right) -> compareNewestFirst(left.occurredAt(), right.occurredAt()));
         if (entries.size() > MAX_ENTRIES) {
             entries = new ArrayList<>(entries.subList(0, MAX_ENTRIES));
@@ -89,9 +118,8 @@ public class MailItemKeyAttributionService {
      * 有界分批扫描，直到收集够真实命中、记录用完或达到扫描上限。分批读取而不是先 LIKE
      * 再 LIMIT，避免 11 与 110 这类同前缀 mailId 把真正的命中挤出首批结果。
      */
-    private List<MailItemKeyAttributionResponse.Attribution> scanSendAttributions(
-            Long userId, Long accountId, Long mailId) {
-        List<MailItemKeyAttributionResponse.Attribution> found = new ArrayList<>();
+    private List<RawAttribution> scanSendRaws(Long userId, Long accountId, Long mailId) {
+        List<RawAttribution> found = new ArrayList<>();
         long offset = 0;
         int scanned = 0;
         while (found.size() < MAX_ENTRIES && scanned < SEND_SCAN_MAX_ROWS) {
@@ -103,7 +131,7 @@ public class MailItemKeyAttributionService {
             scanned += batch.size();
             for (AgentSendRequest row : batch) {
                 if (mailId.equals(submittedMailId(row.getResultJson()))) {
-                    found.add(sendAttribution(userId, row));
+                    found.add(sendRaw(userId, row));
                     if (found.size() >= MAX_ENTRIES) {
                         break;
                     }
@@ -117,32 +145,50 @@ public class MailItemKeyAttributionService {
         return found;
     }
 
-    private MailItemKeyAttributionResponse.Attribution readAttribution(AgentAccessAudit audit) {
-        String prefix = null;
-        String principal = audit.getPrincipal();
-        if (principal != null && principal.startsWith("key:")) {
-            String rest = principal.substring("key:".length());
-            int slash = rest.indexOf('/');
-            prefix = slash >= 0 ? rest.substring(0, slash) : rest;
-        }
-        return new MailItemKeyAttributionResponse.Attribution(
+    private RawAttribution readRaw(AgentAccessAudit audit) {
+        return new RawAttribution(
                 OPERATION_READ_DETAIL,
-                maskKey(prefix),
+                audit.getKeyId(),
+                maskKey(principalPrefix(audit.getPrincipal())),
                 audit.getCreatedAt()
         );
     }
 
-    private MailItemKeyAttributionResponse.Attribution sendAttribution(Long userId, AgentSendRequest row) {
+    private RawAttribution sendRaw(Long userId, AgentSendRequest row) {
         AgentApiKey key = findKey(row.getKeyId());
         String prefix = key != null && userId.equals(key.getUserId()) ? key.getKeyPrefix() : null;
         LocalDateTime occurredAt = row.getSubmittedAt() != null
                 ? row.getSubmittedAt()
                 : (row.getCompletedAt() != null ? row.getCompletedAt() : row.getCreatedAt());
-        return new MailItemKeyAttributionResponse.Attribution(
+        return new RawAttribution(
                 OPERATION_SEND,
+                key == null ? null : key.getId(),
                 maskKey(prefix),
                 occurredAt
         );
+    }
+
+    private Map<Long, AgentKeyBotView> botViewsFor(List<Long> keyIds) {
+        if (keyIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, AgentKeyBotView> views = new HashMap<>();
+        for (AgentKeyBotBinding binding : bindings.listByKeyIds(keyIds)) {
+            BotSummary bot = botCatalog.find(binding.getBotId()).orElse(null);
+            if (bot != null) {
+                views.put(binding.getKeyId(), new AgentKeyBotView(bot.id(), bot.name()));
+            }
+        }
+        return views;
+    }
+
+    private String principalPrefix(String principal) {
+        if (principal == null || !principal.startsWith("key:")) {
+            return null;
+        }
+        String rest = principal.substring("key:".length());
+        int slash = rest.indexOf('/');
+        return slash >= 0 ? rest.substring(0, slash) : rest;
     }
 
     private AgentApiKey findKey(String rawKeyId) {
@@ -195,5 +241,13 @@ public class MailItemKeyAttributionService {
             return -1;
         }
         return right.compareTo(left);
+    }
+
+    private record RawAttribution(
+            String operation,
+            Long keyId,
+            String maskedKey,
+            LocalDateTime occurredAt
+    ) {
     }
 }

@@ -5,6 +5,7 @@ import com.smartmail.common.exception.BusinessException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 内置 Bot 目录。V1 只有一个稳定标识的内置 Bot，列表结构预留以后增加更多 Bot。
@@ -24,10 +25,14 @@ public class BotCatalog {
         return List.of(BUILTIN_BOT);
     }
 
-    public BotSummary require(String botId) {
-        if (!BUILTIN_BOT_ID.equals(botId)) {
-            throw new BusinessException(404, "Bot 不存在");
+    public Optional<BotSummary> find(String botId) {
+        if (botId == null || botId.isBlank()) {
+            return Optional.empty();
         }
-        return BUILTIN_BOT;
+        return BUILTIN_BOT_ID.equals(botId.trim()) ? Optional.of(BUILTIN_BOT) : Optional.empty();
+    }
+
+    public BotSummary require(String botId) {
+        return find(botId).orElseThrow(() -> new BusinessException(404, "Bot 不存在"));
     }
 }

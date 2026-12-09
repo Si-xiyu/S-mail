@@ -121,7 +121,7 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /mailboxes/{mailboxType}/{mailboxId}/agent-keys` | 列出该邮箱的 Key、状态、读取权限、发信规则和最近使用时间 |
-| `POST /mailboxes/{mailboxType}/{mailboxId}/agent-keys` | 签发 Key，提交 `name`、`readAllowed` 和 `sendPolicy` |
+| `POST /mailboxes/{mailboxType}/{mailboxId}/agent-keys` | 签发 Key，提交 `name`、`readAllowed`、`sendPolicy` 和可选的 `botId`；省略 `botId` 表示外部使用 |
 | `DELETE /mailboxes/{mailboxType}/{mailboxId}/agent-keys/{keyId}` | 独立撤销一把 Key |
 | `POST /mailboxes/{mailboxType}/{mailboxId}/agent-keys/revoke-all` | 撤销该邮箱全部 Key，供删除邮箱等运维流程使用 |
 
@@ -172,13 +172,14 @@ JSON 业务响应以 `{ "code": 0, "message": "success", "data": ... }` 包装�
     {
       "operation": "READ_DETAIL",
       "maskedKey": "smk_ab12...",
-      "occurredAt": "2026-12-09T10:00:00"
+      "occurredAt": "2026-12-09T10:00:00",
+      "bot": { "botId": "builtin-assistant", "name": "SMail 助手" }
     }
   ]
 }
 ```
 
-`operation=READ_DETAIL` 只来自 `agent_access_audit` 中 `decision=ALLOW` 的详情读取记录，resource 必须精确等于 `mailbox:<type>:<accountId>/item:<itemId>`；拒绝事件已在通知中展示，不进入详情归因。`operation=SEND` 只在邮件位于 `SENT` 文件夹且 `agent_send_request` 的提交结果 `mailId` 完全相等时出现；服务端按当前用户和邮箱分页扫描已提交记录并逐条解析 JSON，不依赖数据库方言的 JSON 函数，也不会因同前缀 `mailId` 的排序把真实命中挤出首批。数据按当前用户和邮箱归属过滤，其他账号的条目返回 `404`。响应只含操作、掩码 Key 和时间，不返回原因、Key 名称或其他非必要字段；`maskedKey` 已由服务端截断，不会返回完整 Key。当前没有持久的 Bot→Key 关系，因此接口不返回也不推断 Bot 身份；没有真实事件时 `entries` 为空。
+`operation=READ_DETAIL` 只来自 `agent_access_audit` 中 `decision=ALLOW` 的详情读取记录，resource 必须精确等于 `mailbox:<type>:<accountId>/item:<itemId>`；拒绝事件已在通知中展示，不进入详情归因。`operation=SEND` 只在邮件位于 `SENT` 文件夹且 `agent_send_request` 的提交结果 `mailId` 完全相等时出现；服务端按当前用户和邮箱分页扫描已提交记录并逐条解析 JSON，不依赖数据库方言的 JSON 函数，也不会因同前缀 `mailId` 的排序把真实命中挤出首批。数据按当前用户和邮箱归属过滤，其他账号的条目返回 `404`。`bot` 只在 Key 签发时显式绑定合法内置 Bot、且该 Key 确有这条真实读取/发信记录时出现；历史无绑定或未选择 Bot 的 Key 返回 `null`，不按唯一 Key 推断。响应只含操作、掩码 Key、时间和可选 Bot，不返回原因、Key 名称或其他非必要字段；`maskedKey` 已由服务端截断，不会返回完整 Key。
 
 ## 发信审批
 

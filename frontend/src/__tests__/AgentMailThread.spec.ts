@@ -15,6 +15,7 @@ const entry = (overrides: Partial<MailKeyAttributionEntry> = {}): MailKeyAttribu
   operation: 'READ_DETAIL',
   maskedKey: 'smk_abcd1...',
   occurredAt: '2026-12-09T10:00:00',
+  bot: null,
   ...overrides
 })
 
@@ -69,6 +70,26 @@ describe('AgentMailThread Key attribution', () => {
     await flushPromises()
 
     expect(wrapper.find('.thread-key-usage').text()).toContain('发送邮件')
+  })
+
+  it('shows the declared built-in Bot only when the entry carries it', async () => {
+    mocks.getMailItemKeyAttribution.mockResolvedValue({
+      itemId: 7,
+      accountId: 10,
+      entries: [
+        entry({ bot: { botId: 'builtin-assistant', name: 'SMail 助手' } }),
+        entry({ maskedKey: 'smk_efgh2...' })
+      ]
+    })
+
+    const wrapper = mountThread()
+    await flushPromises()
+
+    const usage = wrapper.find('.thread-key-usage')
+    expect(usage.text()).toContain('SMail 助手')
+    expect(usage.text()).toContain('外部 Key')
+    expect(wrapper.findAll('.key-usage-chip')[0].classes()).toContain('is-bot')
+    expect(wrapper.findAll('.key-usage-chip')[1].classes()).not.toContain('is-bot')
   })
 
   it('shows no-attribution state when there are no events', async () => {

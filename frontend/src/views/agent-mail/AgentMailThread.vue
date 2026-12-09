@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AtSign, Key } from 'lucide-vue-next'
+import { AtSign, Bot, Key } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import * as apiClient from '../../api/client'
 import MailDetailDrawer from '../../components/MailDetailDrawer.vue'
@@ -40,14 +40,17 @@ const formatTime = (value: string | null | undefined) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
+const entryLabel = (entry: MailKeyAttributionEntry) => entry.bot?.name || '外部 Key'
+
 const entryTitle = (entry: MailKeyAttributionEntry) => {
   const time = formatTime(entry.occurredAt)
-  return time ? `${operationLabel(entry)} · ${time}` : operationLabel(entry)
+  const base = `${entryLabel(entry)} · ${operationLabel(entry)}`
+  return time ? `${base} · ${time}` : base
 }
 
 const entryText = (entry: MailKeyAttributionEntry) => {
-  const key = entry.maskedKey || '外部 Key'
-  return `${key} ${operationLabel(entry)}`
+  const key = entry.maskedKey || 'Key'
+  return `${entryLabel(entry)} · ${key} ${operationLabel(entry)}`
 }
 
 const loadAttribution = async () => {
@@ -103,14 +106,15 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
         <template v-else-if="attributionError">{{ attributionError }}</template>
         <template v-else-if="!visibleEntries.length">无归因记录</template>
         <template v-else>
-          <span class="key-usage-lead">外部 Key</span>
           <span
             v-for="(entry, index) in visibleEntries"
             :key="`${entry.operation}-${index}`"
             class="key-usage-chip"
+            :class="{ 'is-bot': Boolean(entry.bot) }"
             :title="entryTitle(entry)"
           >
-            <Key :size="11" :stroke-width="1.5" aria-hidden="true" />
+            <Bot v-if="entry.bot" :size="11" :stroke-width="1.5" aria-hidden="true" />
+            <Key v-else :size="11" :stroke-width="1.5" aria-hidden="true" />
             <span class="key-usage-text">{{ entryText(entry) }}</span>
           </span>
           <span v-if="hiddenEntryCount" class="key-usage-more">+{{ hiddenEntryCount }}</span>
@@ -185,11 +189,6 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
   min-height: 18px;
   color: var(--text-tertiary);
   font-size: 10px;
-}
-
-.key-usage-lead {
-  flex-shrink: 0;
-  color: var(--text-tertiary);
 }
 
 .key-usage-chip {

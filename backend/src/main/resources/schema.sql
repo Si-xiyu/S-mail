@@ -5,6 +5,7 @@ DROP TABLE IF EXISTS bot_session;
 DROP TABLE IF EXISTS agent_send_attachment;
 DROP TABLE IF EXISTS agent_send_request;
 DROP TABLE IF EXISTS agent_access_audit;
+DROP TABLE IF EXISTS agent_key_bot_binding;
 DROP TABLE IF EXISTS agent_api_key;
 DROP TABLE IF EXISTS native_submission;
 DROP TABLE IF EXISTS native_mailbox;
@@ -276,6 +277,15 @@ CREATE TABLE agent_api_key (
 CREATE INDEX idx_agent_key_mailbox ON agent_api_key(user_id, mailbox_type, mailbox_id, status);
 CREATE INDEX idx_agent_key_mailbox_id ON agent_api_key(mailbox_type, mailbox_id, status);
 CREATE INDEX idx_agent_key_status ON agent_api_key(status);
+
+-- 可选的 Key → 内置 Bot 绑定。仅用于归因展示，不改变权限；没有行即外部使用。
+CREATE TABLE agent_key_bot_binding (
+    key_id BIGINT PRIMARY KEY,
+    bot_id VARCHAR(64) NOT NULL,
+    bound_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (key_id) REFERENCES agent_api_key(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_agent_key_bot ON agent_key_bot_binding(bot_id);
 
 CREATE TABLE agent_access_audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

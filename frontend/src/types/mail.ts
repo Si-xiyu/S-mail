@@ -185,12 +185,16 @@ export interface MailApiKey {
   lastUsedAt?: string | null
   revokedAt?: string | null
   revokedReason?: string | null
+  /** 签发时显式声明的内置 Bot；null/缺省表示外部使用，仅用于归因显示。 */
+  bot?: { botId: string; name: string } | null
 }
 
 export interface IssueMailApiKeyPayload {
   name: string
   readEnabled: boolean
   sendPolicy: SendPolicy
+  /** 可选的内置 Bot 绑定；不传表示外部使用。 */
+  botId?: string
 }
 
 export interface IssueMailApiKeyResponse {
@@ -220,6 +224,7 @@ export interface AgentKeyDto {
   lastUsedAt?: string | null
   revokedAt?: string | null
   revokedReason?: string | null
+  bot?: { botId: string; name: string } | null
 }
 
 export interface IssuedAgentKeyDto {
@@ -418,12 +423,13 @@ export interface MailboxItem extends MailAccountSource {
 
 /**
  * 单封邮件的外部 Key 使用归因。归因只来自允许的读取审计与精确匹配的已提交发信，
- * 不携带 Bot 身份、拒绝原因或完整 Key。
+ * 不携带 Bot 身份推断或完整 Key；bot 仅在该 Key 签发时显式绑定且确有真实记录时出现。
  */
 export interface MailKeyAttributionEntry {
   operation: 'READ_DETAIL' | 'SEND' | string
   maskedKey: string | null
   occurredAt: string
+  bot?: { botId: string; name: string } | null
 }
 
 export interface MailItemKeyAttribution {
