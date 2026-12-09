@@ -370,6 +370,31 @@ interface MailAccountSource {
   accountEmail?: string | null
 }
 
+// ============ Mailbox Tree ============
+/** GET /api/v1/mailbox/tree 的账号节点。provider 已被 Core 归一为 NATIVE / GMAIL / IMAP。 */
+export interface MailboxTreeAccount {
+  accountId: number
+  email: string
+  provider: string
+  displayName: string
+  connected: boolean
+  status: string
+  unreadCount: number
+  folders: MailboxTreeFolder[]
+}
+
+export interface MailboxTreeFolder {
+  key: string
+  label: string
+  kind: 'standard' | 'other' | string
+  count: number
+  unreadCount: number
+}
+
+export interface MailboxTreeResponse {
+  accounts: MailboxTreeAccount[]
+}
+
 // ============ Mailbox Items ============
 export interface MailboxItem extends MailAccountSource {
   itemId: number
