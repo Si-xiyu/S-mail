@@ -138,6 +138,7 @@ class UserLlmSettingsTest {
                 mock(MailboxItemMapper.class),
                 mock(MailCategoryMapper.class),
                 mock(InternalToolService.class),
+                mock(com.smartmail.bot.service.BotSessionService.class),
                 true
         );
 

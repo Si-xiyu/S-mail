@@ -1,5 +1,7 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS bot_message;
+DROP TABLE IF EXISTS bot_session;
 DROP TABLE IF EXISTS agent_send_attachment;
 DROP TABLE IF EXISTS agent_send_request;
 DROP TABLE IF EXISTS agent_access_audit;
@@ -344,3 +346,28 @@ CREATE TABLE IF NOT EXISTS agent_send_attachment (
     FOREIGN KEY (request_id) REFERENCES agent_send_request(request_id) ON DELETE CASCADE
 );
 CREATE INDEX idx_agent_send_attachment_request ON agent_send_attachment(request_id);
+
+-- 内置 Bot 的会话与消息记录。kind=run 本轮只保留字段，不产生数据。
+CREATE TABLE IF NOT EXISTS bot_session (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    bot_id VARCHAR(64) NOT NULL,
+    title VARCHAR(200),
+    kind VARCHAR(16) NOT NULL DEFAULT 'chat',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_message_at TIMESTAMP NULL,
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_bot_session_user_bot ON bot_session(user_id, bot_id, last_message_at);
+
+CREATE TABLE IF NOT EXISTS bot_message (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id BIGINT NOT NULL,
+    role VARCHAR(16) NOT NULL,
+    content TEXT,
+    tool_calls TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_bot_message_session ON bot_message(session_id, created_at);

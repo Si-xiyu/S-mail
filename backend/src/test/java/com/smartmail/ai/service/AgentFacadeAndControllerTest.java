@@ -2,6 +2,8 @@ package com.smartmail.ai.service;
 
 import com.smartmail.ai.dto.AgentActionExecuteRequest;
 import com.smartmail.ai.dto.AgentChatRequest;
+import com.smartmail.bot.entity.BotSession;
+import com.smartmail.bot.service.BotSessionService;
 import com.smartmail.category.entity.MailCategory;
 import com.smartmail.category.mapper.MailCategoryMapper;
 import com.smartmail.common.security.CurrentUser;
@@ -33,6 +35,7 @@ class AgentFacadeAndControllerTest {
     private MailboxItemMapper mailboxMapper;
     private MailCategoryMapper categoryMapper;
     private InternalToolService internalToolService;
+    private BotSessionService botSessionService;
     private AgentFacadeService facade;
 
     @BeforeEach
@@ -42,7 +45,12 @@ class AgentFacadeAndControllerTest {
         mailboxMapper = mock(MailboxItemMapper.class);
         categoryMapper = mock(MailCategoryMapper.class);
         internalToolService = mock(InternalToolService.class);
-        facade = new AgentFacadeService(aiService, settingService, mailboxMapper, categoryMapper, internalToolService, true);
+        botSessionService = mock(BotSessionService.class);
+        BotSession session = new BotSession();
+        session.setId(100L);
+        when(botSessionService.openChatSession(any(), any())).thenReturn(session);
+        facade = new AgentFacadeService(aiService, settingService, mailboxMapper, categoryMapper,
+                internalToolService, botSessionService, true);
         UserContext.set(new CurrentUser(1L, "demo@smartmail.local", "Demo"));
     }
 

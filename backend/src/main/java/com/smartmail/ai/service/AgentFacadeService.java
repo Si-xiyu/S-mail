@@ -5,6 +5,8 @@ import com.smartmail.ai.dto.AgentActionExecuteResponse;
 import com.smartmail.ai.dto.AgentChatRequest;
 import com.smartmail.ai.dto.AgentChatResponse;
 import com.smartmail.ai.dto.AgentHealthResponse;
+import com.smartmail.bot.entity.BotSession;
+import com.smartmail.bot.service.BotSessionService;
 import com.smartmail.category.mapper.MailCategoryMapper;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.security.UserContext;
@@ -31,6 +33,7 @@ public class AgentFacadeService {
     private final MailboxItemMapper mailboxItemMapper;
     private final MailCategoryMapper categoryMapper;
     private final InternalToolService internalToolService;
+    private final BotSessionService botSessionService;
     private final boolean llmEnabled;
 
     public AgentFacadeService(
@@ -39,6 +42,7 @@ public class AgentFacadeService {
             MailboxItemMapper mailboxItemMapper,
             MailCategoryMapper categoryMapper,
             InternalToolService internalToolService,
+            BotSessionService botSessionService,
             @Value("${smartmail.ai.llm-enabled:true}") boolean llmEnabled
     ) {
         this.aiService = aiService;
@@ -46,6 +50,7 @@ public class AgentFacadeService {
         this.mailboxItemMapper = mailboxItemMapper;
         this.categoryMapper = categoryMapper;
         this.internalToolService = internalToolService;
+        this.botSessionService = botSessionService;
         this.llmEnabled = llmEnabled;
     }
 
@@ -91,13 +96,19 @@ public class AgentFacadeService {
                 ? request.sessionId()
                 : "as_" + UUID.randomUUID().toString().substring(0, 8);
         UserSetting setting = userSettingService.ensure(userId);
+        Long botSessionId = resolveBotSessionId(userId, request);
         if (!aiService.isGloballyEnabled() || !Boolean.TRUE.equals(setting.getAiEnabled())) {
+            String disabledAnswer = "AI 插件当前已关闭，基础邮件模式仍可正常使用。";
+            BotSession botSession = botSessionService.openChatSession(userId, botSessionId);
+            botSessionService.appendMessage(botSession, "user", request.message(), null);
+            botSessionService.appendMessage(botSession, "assistant", disabledAnswer, null);
             return new AgentChatResponse(
                     sessionId,
                     "DISABLED",
-                    "AI 插件当前已关闭，基础邮件模式仍可正常使用。",
-                    List.of(),
-                    List.of()
+                    disabledAnswer,
+                    List.<Map<String, Object>>of(),
+                    List.<Map<String, Object>>of(),
+                    botSession.getId()
             );
         }
 
@@ -150,6 +161,9 @@ public class AgentFacadeService {
         }
         payload.put("pluginConfig", pluginConfig);
 
+        BotSession botSession = botSessionService.openChatSession(userId, botSessionId);
+        botSessionService.appendMessage(botSession, "user", request.message(), null);
+
         Map<String, Object> raw = aiService.chat(payload);
         String status = stringValue(raw.get("status"), "FAILED");
         String answer = stringValue(raw.get("answer"), "");
@@ -186,7 +200,8 @@ public class AgentFacadeService {
             answer = answer + "（已根据“自动执行写操作”设置自动完成操作）";
         }
 
-        return new AgentChatResponse(sessionId, status, answer, mode, provider, model, fallbackReason, toolCalls, pendingActions);
+        botSessionService.appendMessage(botSession, "assistant", answer, toolCalls);
+        return new AgentChatResponse(sessionId, status, answer, mode, provider, model, fallbackReason, toolCalls, pendingActions, botSession.getId());
     }
 
     @SuppressWarnings("unchecked")
@@ -237,6 +252,23 @@ public class AgentFacadeService {
                 "已执行邮件操作",
                 opPayload
         );
+    }
+
+    /**
+     * 解析聊天要写入的 Bot 会话。显式 botSessionId 优先；为兼容任务说明里的
+     * sessionId 写法，纯数字 sessionId 且确实属于当前用户时也按 Bot 会话处理，
+     * 其他 sessionId 继续作为 Python 动作会话字符串使用。
+     */
+    private Long resolveBotSessionId(Long userId, AgentChatRequest request) {
+        if (request.botSessionId() != null) {
+            return request.botSessionId();
+        }
+        String legacySessionId = request.sessionId();
+        if (legacySessionId == null || !legacySessionId.matches("\\d{1,18}")) {
+            return null;
+        }
+        Long candidate = Long.valueOf(legacySessionId);
+        return botSessionService.findOwned(userId, candidate) == null ? null : candidate;
     }
 
     private void executeBackendAction(Long userId, String type, Map<String, Object> payload) {
