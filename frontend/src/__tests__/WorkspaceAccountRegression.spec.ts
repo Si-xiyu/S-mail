@@ -19,6 +19,7 @@ vi.mock('../api/client', () => ({
     unreadByLabel: {},
     cursor: 'cursor'
   }),
+  markMailRead: vi.fn().mockResolvedValue(undefined),
   aiPreSendCheck: vi.fn()
 }))
 
@@ -242,5 +243,65 @@ describe('workspace cross-account regression', () => {
     expect(store.error).toBe('列表请求错误')
     expect(store.isLoading).toBe(false)
     expect(store.mailboxItems).toHaveLength(1)
+  })
+
+  it('keeps embedded detail header and actions bounded within the embedded panel', async () => {
+    const store = useMailStore()
+    vi.spyOn(store, 'getMailDetailByItem').mockResolvedValue(detailFor(21, '嵌入式布局测试'))
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+
+    const wrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
+    await flushPromises()
+
+    const panel = wrapper.find('.detail-embed > aside.drawer-panel.embed-panel')
+    expect(panel.exists()).toBe(true)
+    expect(panel.find('.drawer-header .header-actions').exists()).toBe(true)
+    const deleteButton = panel.find('.drawer-header .header-actions .danger-btn')
+    expect(deleteButton.exists()).toBe(true)
+    expect(deleteButton.text()).toBe('删除')
+
+    const fsModule: string = 'node:fs'
+    const { existsSync, readFileSync } = (await import(/* @vite-ignore */ fsModule)) as {
+      existsSync: (file: string) => boolean
+      readFileSync: (file: string, encoding: string) => string
+    }
+    const drawerPath = existsSync('src/components/MailDetailDrawer.vue')
+      ? 'src/components/MailDetailDrawer.vue'
+      : 'frontend/src/components/MailDetailDrawer.vue'
+    const drawerSource = readFileSync(drawerPath, 'utf8')
+    const baseRuleIndex = drawerSource.indexOf('.drawer-panel {')
+    const embedRuleIndex = drawerSource.indexOf('.drawer-panel.embed-panel {')
+    expect(baseRuleIndex).toBeGreaterThan(-1)
+    expect(embedRuleIndex).toBeGreaterThan(baseRuleIndex)
+    expect(drawerSource.slice(embedRuleIndex, embedRuleIndex + 160)).toContain('width: 100%;')
+  })
+
+  it('emits selectMail without duplicate markRead from MailList and preserves list state when drawer markRead fails', async () => {
+    const store = useMailStore()
+    store.mailboxItems = [item({ itemId: 21, read: false })]
+    store.error = null
+
+    const listWrapper = mount(MailList)
+    await flushPromises()
+    await listWrapper.find('.mail-row').trigger('click')
+    await flushPromises()
+
+    expect(listWrapper.emitted('selectMail')).toEqual([[21, 7]])
+    expect(apiClient.markMailRead).not.toHaveBeenCalled()
+
+    vi.mocked(apiClient.markMailRead).mockRejectedValueOnce(new Error('邮箱账号已断开'))
+    vi.spyOn(store, 'getMailDetailByItem').mockResolvedValue({ ...detailFor(21, '未读邮件'), read: false })
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+
+    const drawerWrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
+    await flushPromises()
+
+    expect(apiClient.markMailRead).toHaveBeenCalledTimes(1)
+    expect(drawerWrapper.find('h1').text()).toBe('未读邮件')
+    expect(store.error).toBeNull()
+    expect(listWrapper.find('.error-state').exists()).toBe(false)
+    expect(listWrapper.find('.mail-row').exists()).toBe(true)
   })
 })

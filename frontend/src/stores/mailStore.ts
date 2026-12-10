@@ -779,59 +779,39 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   const markMailRead = async (itemId: number, read: boolean): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.markMailRead(itemId, read)
-      const item = mailboxItems.value.find(m => m.itemId === itemId)
-      if (item) item.read = read
-      void refreshUnreadCounts()
-      void refreshWorkspaceViews()
-      if (mailboxTreeLoaded.value) void refreshMailboxTree()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '更新邮件状态失败'
-      throw err
-    }
+    await apiClient.markMailRead(itemId, read)
+    const item = mailboxItems.value.find(m => m.itemId === itemId)
+    if (item) item.read = read
+    const cached = mailDetailCache.value.get(itemId)
+    if (cached) cached.read = read
+    void refreshUnreadCounts()
+    void refreshWorkspaceViews()
+    if (mailboxTreeLoaded.value) void refreshMailboxTree()
   }
 
   const starMail = async (itemId: number, starred: boolean): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.starMail(itemId, starred)
-      const item = mailboxItems.value.find(m => m.itemId === itemId)
-      if (item) item.starred = starred
-      void refreshUnreadCounts()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '更新星标状态失败'
-      throw err
-    }
+    await apiClient.starMail(itemId, starred)
+    const item = mailboxItems.value.find(m => m.itemId === itemId)
+    if (item) item.starred = starred
+    const cached = mailDetailCache.value.get(itemId)
+    if (cached) cached.starred = starred
+    void refreshUnreadCounts()
   }
 
   const deleteItem = async (itemId: number): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.deleteMail(itemId)
-      mailDetailCache.value.delete(itemId)
-      workspaceDetailCache.value.delete(itemId)
-      await refreshCurrent()
-      void refreshUnreadCounts()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '删除邮件失败'
-      throw err
-    }
+    await apiClient.deleteMail(itemId)
+    mailDetailCache.value.delete(itemId)
+    workspaceDetailCache.value.delete(itemId)
+    await refreshCurrent()
+    void refreshUnreadCounts()
   }
 
   const moveMail = async (itemId: number, folder: string): Promise<void> => {
-    error.value = null
-    try {
-      await apiClient.moveMail(itemId, folder)
-      mailDetailCache.value.delete(itemId)
-      workspaceDetailCache.value.delete(itemId)
-      await refreshCurrent()
-      void refreshUnreadCounts()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : '移动邮件失败'
-      throw err
-    }
+    await apiClient.moveMail(itemId, folder)
+    mailDetailCache.value.delete(itemId)
+    workspaceDetailCache.value.delete(itemId)
+    await refreshCurrent()
+    void refreshUnreadCounts()
   }
 
   // ============ 批量操作 ============

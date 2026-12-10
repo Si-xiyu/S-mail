@@ -136,13 +136,15 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
 
 <style scoped>
 .agent-thread {
-  flex: 0 0 var(--detail-width);
-  min-width: 360px;
+  flex: 0 1 var(--detail-width);
+  min-width: 320px;
+  max-width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--border);
   background: var(--bg-surface);
+  overflow: hidden;
 }
 
 .thread-header {
@@ -221,12 +223,19 @@ watch(() => props.itemId, () => void loadAttribution(), { immediate: true })
 
 .thread-body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
 @media (max-width: 1100px) {
   .agent-thread {
     flex-basis: min(520px, 46vw);
+  }
+}
+
+@media (max-width: 920px) {
+  .agent-thread {
+    min-width: 220px;
   }
 }
 </style>

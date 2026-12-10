@@ -73,14 +73,7 @@ const clearSearch = async () => {
   }
 }
 
-const handleSelectMail = async (item: MailboxItem) => {
-  if (!item.read && item.folder !== 'DRAFTS') {
-    try {
-      await mailStore.markMailRead(item.itemId, true)
-    } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : '更新已读状态失败')
-    }
-  }
+const handleSelectMail = (item: MailboxItem) => {
   emit('selectMail', item.itemId, item.accountId ?? undefined)
 }
 

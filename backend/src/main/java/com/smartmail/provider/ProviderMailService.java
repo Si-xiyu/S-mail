@@ -402,14 +402,15 @@ public class ProviderMailService {
                 nativeGuard.requireActiveIfNative(account.id());
             } else {
                 var link = links.byMail(account.id(), item.getMailId());
-                if (account.secret() == null) throw new BusinessException(400, "邮箱账号已断开");
-                if (link.isEmpty() || link.get().remoteKey().startsWith("local:")) {
-                    throw new BusinessException(400, "邮件尚未同步到外部邮箱");
-                }
-                try {
-                    provider(account).updateFlags(account, link.get().remoteKey(), read, starred);
-                } catch (Exception ex) {
-                    throw new BusinessException(400, "远端邮件状态更新失败，请同步后重试");
+                if (account.secret() != null && link.isPresent()) {
+                    if (link.get().remoteKey().startsWith("local:")) {
+                        throw new BusinessException(400, "邮件尚未同步到外部邮箱");
+                    }
+                    try {
+                        provider(account).updateFlags(account, link.get().remoteKey(), read, starred);
+                    } catch (Exception ex) {
+                        throw new BusinessException(400, "远端邮件状态更新失败，请同步后重试");
+                    }
                 }
             }
             var changes = new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<MailboxItem>()

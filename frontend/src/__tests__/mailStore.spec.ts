@@ -419,4 +419,20 @@ describe('useMailStore', () => {
     expect(apiClient.batchMarkRead).toHaveBeenCalledWith([11, 12], true)
     expect(store.selectedItemIds).toEqual([])
   })
+
+  it('does not pollute list error state when markMailRead or starMail fails', async () => {
+    const store = useMailStore()
+    store.mailboxItems = [sampleItem(21, 101, false)]
+    store.error = null
+    vi.mocked(apiClient.markMailRead).mockRejectedValue(new Error('邮箱账号已断开'))
+    vi.mocked(apiClient.starMail).mockRejectedValue(new Error('邮箱账号已断开'))
+
+    await expect(store.markMailRead(21, true)).rejects.toThrow('邮箱账号已断开')
+    expect(store.error).toBeNull()
+    expect(store.mailboxItems[0].read).toBe(false)
+
+    await expect(store.starMail(21, true)).rejects.toThrow('邮箱账号已断开')
+    expect(store.error).toBeNull()
+    expect(store.mailboxItems[0].starred).toBe(false)
+  })
 })

@@ -152,12 +152,13 @@ const formatTime = (value: string) => {
 
 <style scoped>
 .agent-list {
-  flex: 1;
-  min-width: 340px;
+  flex: 1 1 320px;
+  min-width: 280px;
   height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
+  overflow: hidden;
 }
 
 .list-header {
@@ -404,5 +405,11 @@ const formatTime = (value: string) => {
 .icon-button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+@media (max-width: 920px) {
+  .agent-list {
+    min-width: 220px;
+  }
 }
 </style>
