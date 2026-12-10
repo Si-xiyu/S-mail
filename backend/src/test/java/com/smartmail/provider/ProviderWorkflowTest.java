@@ -153,6 +153,16 @@ class ProviderWorkflowTest {
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isBadRequest());
         http.perform(get("/api/v1/mails/" + mail).header("Authorization", owner)).andExpect(status().isOk());
+
+        long cachedItemId = jdbc.queryForObject("SELECT id FROM mailbox_item WHERE mail_id=?", Long.class, mail);
+        http.perform(patch("/api/v1/mailbox/items/" + cachedItemId + "/read")
+                        .header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"read\":false}"))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT read_flag FROM mailbox_item WHERE id=?", Boolean.class, cachedItemId))
+                .isFalse();
+        verify(gmail, times(1)).updateFlags(any(), anyString(), any(), any());
     }
 
     @Test

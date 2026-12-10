@@ -15,6 +15,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -59,6 +60,68 @@ class DemoMailboxTreeSeedTest {
                 .isEqualTo(folder(demo, "INBOX").path("unreadCount").asLong()
                         + folder(demo, "JUNK").path("unreadCount").asLong())
                 .isPositive();
+    }
+
+    @Test
+    void demoAccountAllowsLocalReadAndStarUpdatesOnSeededMail() throws Exception {
+        String auth = authorization();
+        JsonNode initialDemo = demoAccount(auth);
+        long accountId = initialDemo.path("accountId").asLong();
+        long initialAccountUnread = initialDemo.path("unreadCount").asLong();
+        long initialInboxUnread = folder(initialDemo, "INBOX").path("unreadCount").asLong();
+        assertThat(initialInboxUnread).isPositive();
+
+        var listResponse = http.perform(get("/api/v1/workspace/mail-items")
+                        .header("Authorization", auth)
+                        .param("view", "inbox")
+                        .param("accountId", String.valueOf(accountId)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode records = json.readTree(listResponse.getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("records");
+        JsonNode unreadItem = null;
+        for (JsonNode record : records) {
+            if (!record.path("read").asBoolean()) {
+                unreadItem = record;
+                break;
+            }
+        }
+        assertThat(unreadItem).as("seeded unread inbox item").isNotNull();
+        long itemId = unreadItem.path("itemId").asLong();
+        boolean initialStarred = unreadItem.path("starred").asBoolean();
+
+        http.perform(patch("/api/v1/mailbox/items/" + itemId + "/read")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"read\":true}"))
+                .andExpect(status().isOk());
+        http.perform(patch("/api/v1/mailbox/items/" + itemId + "/star")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"starred\":" + (!initialStarred) + "}"))
+                .andExpect(status().isOk());
+
+        JsonNode updatedDemo = demoAccount(auth);
+        assertThat(folder(updatedDemo, "INBOX").path("unreadCount").asLong()).isEqualTo(initialInboxUnread - 1);
+        assertThat(updatedDemo.path("unreadCount").asLong()).isEqualTo(initialAccountUnread - 1);
+
+        // Restore seed read/star state so shared H2 test ordering remains deterministic.
+        http.perform(patch("/api/v1/mailbox/items/" + itemId + "/read")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"read\":false}"))
+                .andExpect(status().isOk());
+        http.perform(patch("/api/v1/mailbox/items/" + itemId + "/star")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"starred\":" + initialStarred + "}"))
+                .andExpect(status().isOk());
+    }
+
+    private JsonNode demoAccount(String authorization) throws Exception {
+        for (JsonNode account : tree(authorization).path("accounts")) {
+            if ("demo-qq@qq.com".equals(account.path("email").asText())) return account;
+        }
+        throw new AssertionError("Missing seeded demo account");
     }
 
     private JsonNode tree(String authorization) throws Exception {
