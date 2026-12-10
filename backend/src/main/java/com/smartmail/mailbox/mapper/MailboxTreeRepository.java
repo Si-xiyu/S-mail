@@ -1,5 +1,6 @@
 package com.smartmail.mailbox.mapper;
 
+import com.smartmail.common.storage.StorageDialect;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -13,12 +14,19 @@ import java.util.List;
 @Repository
 public class MailboxTreeRepository {
     private final JdbcTemplate jdbc;
+    private final StorageDialect dialect;
 
-    public MailboxTreeRepository(JdbcTemplate jdbc) {
+    public MailboxTreeRepository(JdbcTemplate jdbc, StorageDialect dialect) {
         this.jdbc = jdbc;
+        this.dialect = dialect;
     }
 
+    /**
+     * SQLite 配置档不保存上游凭证，历史 credential 行也不能显示为已连接。
+     * 这里与 {@code AccountRepository} 使用同一判定口径，避免账号列表与邮箱树不一致。
+     */
     public List<AccountRow> listAccounts(long userId) {
+        boolean credentialStorageAllowed = dialect.allowsUpstreamCredentialStorage();
         return jdbc.query("""
                 SELECT a.id AS account_id, a.provider, a.email, a.preset,
                        n.display_name, n.status AS native_status,
@@ -34,7 +42,7 @@ public class MailboxTreeRepository {
                 rs.getString("email"),
                 rs.getString("preset"),
                 rs.getString("display_name"),
-                rs.getBoolean("has_credential"),
+                credentialStorageAllowed && rs.getBoolean("has_credential"),
                 rs.getString("native_status")), userId);
     }
 
