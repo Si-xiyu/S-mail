@@ -80,7 +80,8 @@ public class WebhookDispatcher {
             return TriggerFireResult.failed("Webhook 返回 HTTP " + response.statusCode()
                     + "（" + deliveryId + "）");
         } catch (Exception ex) {
-            log.warn("Webhook 投递失败, triggerId={}, url={}", trigger.getId(), url, ex);
+            // URL 可能包含 userinfo/query token，日志只保留触发器 ID。
+            log.warn("Webhook 投递失败, triggerId={}, error={}", trigger.getId(), ex.getClass().getSimpleName());
             return TriggerFireResult.failed("Webhook 投递失败：" + ex.getClass().getSimpleName()
                     + " " + ex.getMessage());
         }

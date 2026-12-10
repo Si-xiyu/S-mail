@@ -51,8 +51,8 @@
 
 | 范围 | 结果 |
 | --- | --- |
-| 后端全量 | **274 tests / 0 failures / 0 errors**（`mvn -B test`，BUILD SUCCESS） |
-| 新增定向 | `McpEndpointTest` 3 项、`AgentTriggerApiTest` 4 项、`SqliteSchemaInitializerTest` 4 项，共 11 项通过 |
+| 后端全量 | **277 tests / 0 failures / 0 errors**（`mvn -B test`，BUILD SUCCESS） |
+| 新增定向 | `McpEndpointTest` 4 项、`AgentTriggerApiTest` 6 项、`SqliteSchemaInitializerTest` 4 项，共 14 项通过 |
 | 覆盖点 | 无 Key 401、握手/批量/通知 202、5 个工具、读取权限、越权参数被忽略、发信 `FORBIDDEN` 403 / `APPROVAL_REQUIRED` PENDING、撤销后 401、触发 CRUD、跨用户 404、Bot run 会话、定时 tick、事务提交后收信 hook、Webhook 204 + HMAC 验签、SQLite v4 迁移 |
 
 ## 4. 真实进程演示
@@ -85,16 +85,41 @@
 - `...\evidence-triggers-final.json`
 - `...\local-agent.out.log`
 
+## 4.1 独立复审与修复
+
+dsh 独立复审结论为「修后合入」，指出 3 个 P1 与 11 个 P2。已在本分支修复：
+
+| 级别 | 问题 | 修复 |
+| --- | --- | --- |
+| P1 | AFTER_COMMIT 回调中线程池拒绝会把已提交的同步改判失败 | 线程池改 `CallerRunsPolicy`，`submit` 捕获拒绝并降级为当前线程执行 |
+| P1 | 首次同步/重建缓存把历史邮件当新收信批量唤醒 | 增加 `mail-max-age-minutes`（默认 60）新鲜度窗口，超窗只入库不触发 |
+| P1 | Webhook 盲 SSRF / 测试接口可探测内网 | 默认只允许回环主机，其他主机必须配置 `webhook-allowed-hosts` |
+| P2 | Bot 返回 DISABLED/PARTIAL/FAILED 仍记 OK | 只有 `SUCCEEDED` 记 `OK`，其余按真实状态落库 |
+| P2 | 定时 claim 非原子 | `last_fired_at` 条件更新原子抢占，抢占成功才执行 |
+| P2 | 触发器可绑定他人邮箱 | `mailboxId` 创建/更新时校验归属，越权返回 404 |
+| P2 | 触发器无审计；MCP `whoami` 绕过审计 | 每次触发写 `TRIGGER_FIRE`；`smail_whoami` 改走 read service，保留 `KEY_SELF` |
+| P2 | 定时事件 `CurrentUser.email=null` 存在 NPE 隐患 | `MailService.isProjectAddress` 加 null/blank 防护 |
+| P2 | Webhook 失败日志打印完整 URL | 日志只保留 triggerId 与异常类型 |
+| P2 | 空批量/非对象 arguments/解析错误语义不符 | 空批量 -32600、arguments -32602，解析/请求错误改 2xx + JSON-RPC error |
+| P2 | MCP 发信 FAILED/UNKNOWN 仍返回成功 | 状态为 FAILED/UNKNOWN 时转成 `isError=true` |
+| P2 | MCP 宣称 STARRED、pageSize 100 与服务上限不符 | 移除 STARRED 误导，pageSize 上限统一为 50 |
+| P2 | MySQL 13 / SQLite v4 未进升级文档 | `RUNNING_GUIDE`、`sqlite-profile.md` 已补 |
+
+新增回归：`AgentTriggerApiTest` 覆盖 DISABLED 状态、历史邮件去噪、内网 Webhook 拒绝、跨用户邮箱绑定拒绝；`McpEndpointTest` 增加空批量/坏参数/解析错误与 `KEY_SELF` 审计断言。
+
+仍未处理（P2/后续）：Bot run 会话没有自动清理/保留策略；定时唤醒会反复摘要同一封未读邮件，且未读查询缺 `(user_id, folder, read_flag, deleted_flag, received_at)` 复合索引；触发审计只有数据、未做管理界面展示；多实例定时调度仍建议分布式锁；Webhook 密钥仍明文存库、投递为 at-most-once。
+
 ## 5. 发现与限制
 
 1. **dev profile 的 Key stub 会掩盖真实发信校验**：`SMARTMAIL_AGENT_KEY_STUB_ENABLED` 默认 true 时，读取走 A03 正常，但 A04 发信使用 stub，真实 Key 返回 401。演示与联调必须显式设为 false；生产本来就应关闭。已在 `RUNNING_GUIDE` 和演示 README 标注。
 2. **内置 Bot 只有一个**：`builtin-assistant`，没有独立运行时身份；触发唤醒的是用户账户下的 run 会话。没有配置 LLM 时回答来自确定性规则，质量有限；本轮已让定时触发带上具体未读邮件，但完整的“未读汇总”仍需 LLM 或后续 Bot 工具扩展。
 3. **收信 hook 的时机是 Core 入库提交后**，不是 SMTP `RCPT TO` 瞬间；客户端不同步就不会触发。原生邮箱可用手动同步，Gmail/IMAP 默认 90 秒定时同步。
-4. **定时 claim 仅适用于单实例**：多实例部署需要条件更新或分布式锁。
-5. **Webhook 未限制私网 URL**：本地联调需要 `127.0.0.1`；生产应加 allowlist/出口策略。
+4. **定时触发已做单实例内原子抢占**；多实例部署仍建议数据库锁或分布式调度。
+5. **Webhook 默认只允许回环主机**，局域网/公网目标需显式 allowlist；生产仍建议配合出口防火墙。
 6. **Webhook 密钥明文存库**：用于 HMAC 验签；生产应依赖数据库加密与访问控制。
 7. **MCP 发信暂不支持附件**；需要附件时走 REST `POST /api/v1/agent/mail/send`。
 8. 触发管理界面尚未做进工作台，当前仅 REST + 演示脚本；MCP 的 `resources`/`prompts` 只返回空列表。
+9. **Bot run 会话没有自动清理**：高频定时触发器会持续累积会话，需要后续加保留策略。
 
 ## 6. 复现
 

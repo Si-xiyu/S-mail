@@ -32,8 +32,8 @@
 | 工具 | 作用 | 权限 |
 | --- | --- | --- |
 | `smail_whoami` | 查看当前 Key 身份、绑定邮箱和权限 | 无需读取权限 |
-| `smail_list_messages` | 按 `folder` 分页列邮件 | Key 必须有读取权限 |
-| `smail_search_messages` | 关键词、发件人、已读、星标、分类、日期过滤 | 同上 |
+| `smail_list_messages` | 按 `folder`（INBOX/SENT/TRASH/JUNK）分页列邮件，`pageSize` 最大 50 | Key 必须有读取权限 |
+| `smail_search_messages` | 关键词、发件人、已读、星标、分类、日期过滤，`pageSize` 最大 50 | 同上 |
 | `smail_get_message` | 按 `itemId` 读正文、收件人和附件元数据 | 同上 |
 | `smail_send_email` | 以 Key 绑定邮箱发信，遵守 `FORBIDDEN` / `APPROVAL_REQUIRED` / `ALLOWED` | Key 发信规则 |
 
@@ -81,6 +81,8 @@ curl -sS http://127.0.0.1:8080/mcp \
 
 `ProviderMailService.apply` 在**新** INBOX 邮件入库后、事务内发布 `AgentTriggerEvent`；监听器使用 `@TransactionalEventListener(AFTER_COMMIT)`，只有提交成功才投递，回滚或重复同步不会触发。Gmail、通用 IMAP/SMTP 和原生邮箱都走同一条 `apply` 路径，因此三类邮箱共用同一个 hook。
 
+首次同步、授权变更重建缓存或长时间离线追平会把历史邮件当作新邮件批量入库。默认只对**最近 60 分钟**内收到的邮件触发，窗口由 `smartmail.agent-triggers.mail-max-age-minutes` 控制；超过窗口的邮件只入库、不唤醒 Agent。
+
 ### 定时 Hook
 
 `AgentTriggerService.tick` 每 15 秒运行一次（`smartmail.agent-triggers.tick-ms` 可调），对启用中的 SCHEDULE 触发器用 Spring `CronExpression` 计算 `next(lastFiredAt/createdAt)`；到期先写 `last_fired_at` 再异步执行，避免同一 cron 周期重复唤醒。
@@ -121,6 +123,8 @@ Core 向 `webhook_url` POST 一个稳定事件 JSON：
 | `X-SMail-Signature` | `sha256=<HMAC-SHA256(secret, 原始请求体) 的十六进制>` |
 
 外部 Agent 验签后用自己持有的 Key 调 REST 或 MCP 读信/回信。Webhook 请求**不携带** Agent Key，也不携带上游邮箱凭证。2xx 视为送达，其他状态和网络错误会记录为 `FAILED` 并保留错误摘要。
+
+Webhook 默认只允许回环地址（`localhost`、`127.0.0.1`、`::1`）。局域网或公网目标必须显式配置 `smartmail.agent-triggers.webhook-allowed-hosts`（逗号分隔），避免普通账户把 Core 当作内网探测/SSRF 跳板。
 
 ## 3. 管理接口（登录会话）
 
@@ -164,7 +168,8 @@ Core 向 `webhook_url` POST 一个稳定事件 JSON：
 ## 4. 安全与限制
 
 - 触发器和 MCP 都按账户/Key 收敛，跨用户访问返回 404/401。
-- Webhook URL 只允许 `http`/`https`，暂未做私网地址黑名单；生产部署应配合出口防火墙或后续加入 allowlist。
+- Webhook URL 默认只允许回环主机；其他主机必须显式加入 `smartmail.agent-triggers.webhook-allowed-hosts`，避免 SSRF 与内网探测。
+- 每次触发（成功/失败）写入 `agent_access_audit`，动作 `TRIGGER_FIRE`，资源为 `trigger:<id>/<eventType>`。
 - Webhook 密钥在数据库中明文保存以支持 HMAC 验签；生产应使用 Core 的加密配置保护数据库。
 - 内置 Bot 自动运行依赖 Python Agent 插件；插件不可用时 run 会话会记录失败原因，但不会重试。
 - 收信 hook 的触发点是 Core 完成入库时（同步或手动同步），不是 SMTP `RCPT TO` 瞬间。

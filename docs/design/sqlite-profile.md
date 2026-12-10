@@ -52,6 +52,9 @@ SQLite 档不持久化令牌正文，也不保存上游凭证；签名密钥必�
   - v3：`db/mysql/12_agent_key_bot_binding.sql`（可选 Key → 内置 Bot 绑定）。集成树已提供
     跨方言版本，本分支不修改该文件；独立存储分支上资源缺失时停在 v2，集成树中资源存在时
     升到 v3。
+  - v4：`db/sqlite/04_agent_trigger.sql`（收信/定时触发器的 `agent_trigger` 表）。使用
+    SQLite 方言（`INTEGER PRIMARY KEY AUTOINCREMENT`），不再复用 MySQL 自增语法；全新库由
+    `01_schema.sql` 直接建表，旧库由本迁移补齐，二者均为 `IF NOT EXISTS`，可安全重跑。
 
 ## 3. 运行时 SQL 适配
 
@@ -156,8 +159,8 @@ Hikari 单连接、`busy_timeout` 与写事务模型都建立在这一前提上�
   过期 CLAIMED 只由上传者本人触发回收，他人 claim/删除不回收。SMail Server 由进程内替身提供。
 - `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支、
   旧 credential 残留读取时被屏蔽。
-- `SqliteSchemaInitializerTest` 覆盖：通知迁移 v2 与可选 Bot 绑定 v3 资源存在时执行且可
-  幂等重跑；资源缺失时停在上一版本；迁移语句失败时整版回滚。
+- `SqliteSchemaInitializerTest` 覆盖：通知迁移 v2、可选 Bot 绑定 v3 与触发引擎 v4 资源存在时
+  执行且可幂等重跑；资源缺失时停在上一版本；迁移语句失败时整版回滚。
 - `SqliteSecurityGuardTest` 覆盖：空值、过短或已知默认签名密钥被拒绝。
 
 真启动（`mvn clean package` 后的 jar，端口 8280，独立数据库文件）已实际执行：
@@ -180,6 +183,7 @@ Hikari 单连接、`busy_timeout` 与写事务模型都建立在这一前提上�
    写本地时间，两种来源混用。本档只保证默认值路径为 UTC，并在原生邮箱/发信意图路径显式
    使用本地时间以保持同一路径一致；全局统一 UTC 需要单独改造时间策略。
 2. **缓存容量/失效与整库加密**：仍按存储架构文档列为未确定项。
-3. **增量迁移**：当前登记 v1（核心表）、v2（通知状态表）与 v3（可选 Bot 绑定），后续版本按
-   `SqliteSchemaInitializer` 的版本列表追加；每版原子提交。v3 使用集成树已提供的跨方言脚本。
+3. **增量迁移**：当前登记 v1（核心表）、v2（通知状态表）、v3（可选 Bot 绑定）与 v4（触发引擎），
+   后续版本按 `SqliteSchemaInitializer` 的版本列表追加；每版原子提交。v3 使用集成树已提供的
+   跨方言脚本，v4 使用 SQLite 专用脚本。
 4. **服务端委托与钥匙串**：如第 5 节所述，尚无契约与实现。

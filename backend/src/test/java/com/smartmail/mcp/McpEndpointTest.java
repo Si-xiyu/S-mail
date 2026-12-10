@@ -101,6 +101,10 @@ class McpEndpointTest {
         assertThat(whoami.path("isError").asBoolean()).isFalse();
         assertThat(whoami.path("structuredContent").path("key").path("mailbox").path("address").asText())
                 .isEqualTo("mcp-read@example.test");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE user_id=? AND action='KEY_SELF' AND decision='ALLOW'
+                """, Integer.class, userId)).isGreaterThanOrEqualTo(1);
 
         ObjectNode listArgs = json.createObjectNode();
         listArgs.put("folder", "INBOX");
@@ -174,6 +178,42 @@ class McpEndpointTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(request(9, "tools/list", json.createObjectNode()))))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void reportsProtocolErrorsWithoutTransportFailures() throws Exception {
+        String token = login("demo@smartmail.local");
+        long userId = userId("demo@smartmail.local");
+        long account = account(userId, "mcp-errors@example.test");
+        String key = issueKey(token, account, "mcp-errors", true, "FORBIDDEN");
+
+        // 解析失败与空批量都返回 2xx + JSON-RPC error，避免客户端把它当传输错误。
+        MvcResult malformed = http.perform(post("/mcp").header("X-SMail-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(json.readTree(malformed.getResponse().getContentAsString())
+                .path("error").path("code").asInt()).isEqualTo(-32700);
+
+        MvcResult emptyBatch = http.perform(post("/mcp").header("X-SMail-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[]"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(json.readTree(emptyBatch.getResponse().getContentAsString())
+                .path("error").path("code").asInt()).isEqualTo(-32600);
+
+        ObjectNode badArguments = request(21, "tools/call", json.createObjectNode()
+                .put("name", "smail_list_messages"));
+        ((ObjectNode) badArguments.get("params")).set("arguments", json.createArrayNode());
+        MvcResult invalid = http.perform(post("/mcp").header("X-SMail-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(badArguments)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(json.readTree(invalid.getResponse().getContentAsString())
+                .path("error").path("code").asInt()).isEqualTo(-32602);
     }
 
     private JsonNode call(String key, String tool, JsonNode arguments) throws Exception {

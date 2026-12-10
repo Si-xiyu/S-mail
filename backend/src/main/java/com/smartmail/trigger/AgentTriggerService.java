@@ -2,6 +2,9 @@ package com.smartmail.trigger;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.smartmail.agentkey.service.AgentAccessAuditService;
+import com.smartmail.agentkey.service.MailboxDirectory;
+import com.smartmail.agentkey.service.MailboxRef;
 import com.smartmail.bot.service.BotCatalog;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.trigger.dto.AgentTriggerRequest;
@@ -12,6 +15,7 @@ import com.smartmail.trigger.mapper.AgentTriggerMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
@@ -21,9 +25,12 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 /**
@@ -49,18 +56,32 @@ public class AgentTriggerService {
     private final BotTriggerRunner botRunner;
     private final WebhookDispatcher webhooks;
     private final Executor executor;
+    private final MailboxDirectory mailboxes;
+    private final AgentAccessAuditService audit;
+    private final long mailMaxAgeMinutes;
+    private final Set<String> webhookAllowedHosts;
     private final SecureRandom random = new SecureRandom();
 
     public AgentTriggerService(AgentTriggerMapper mapper,
                                BotCatalog catalog,
                                BotTriggerRunner botRunner,
                                WebhookDispatcher webhooks,
-                               @Qualifier("agentTriggerExecutor") Executor executor) {
+                               @Qualifier("agentTriggerExecutor") Executor executor,
+                               MailboxDirectory mailboxes,
+                               AgentAccessAuditService audit,
+                               @Value("${smartmail.agent-triggers.mail-max-age-minutes:60}")
+                               long mailMaxAgeMinutes,
+                               @Value("${smartmail.agent-triggers.webhook-allowed-hosts:}")
+                               String webhookAllowedHosts) {
         this.mapper = mapper;
         this.catalog = catalog;
         this.botRunner = botRunner;
         this.webhooks = webhooks;
         this.executor = executor;
+        this.mailboxes = mailboxes;
+        this.audit = audit;
+        this.mailMaxAgeMinutes = Math.max(0, mailMaxAgeMinutes);
+        this.webhookAllowedHosts = parseHosts(webhookAllowedHosts);
     }
 
     public List<AgentTriggerView> list(Long userId) {
@@ -174,6 +195,14 @@ public class AgentTriggerService {
         if (event == null || !AgentTriggerEventType.MAIL_RECEIVED.equals(event.type())) {
             return;
         }
+        // 首次同步、授权变更重建缓存或长时间离线后的追平会把历史邮件当作“新邮件”
+        // 批量入库。只对足够新的邮件触发，避免一次性唤醒成百上千个 run/Webhook。
+        if (mailMaxAgeMinutes > 0 && event.receivedAt() != null
+                && event.receivedAt().isBefore(LocalDateTime.now().minusMinutes(mailMaxAgeMinutes))) {
+            log.debug("跳过历史邮件触发, userId={}, itemId={}, receivedAt={}",
+                    event.userId(), event.itemId(), event.receivedAt());
+            return;
+        }
         List<AgentTrigger> triggers = mapper.selectList(new QueryWrapper<AgentTrigger>()
                 .eq("user_id", event.userId())
                 .eq("trigger_type", AgentTrigger.TYPE_MAIL_RECEIVED)
@@ -187,8 +216,8 @@ public class AgentTriggerService {
     }
 
     /**
-     * 定时 hook：每 15 秒检查一次到期触发器。先写 last_fired_at 再异步执行，
-     * 避免同一个 cron 周期被重复唤醒；执行失败会覆盖为 FAILED 并保留错误摘要。
+     * 定时 hook：每 15 秒检查一次到期触发器。先用条件更新原子抢占 last_fired_at，
+     * 抢占成功才异步执行，避免多实例或 tick 重叠时同一 cron 周期重复唤醒。
      */
     @Scheduled(fixedDelayString = "${smartmail.agent-triggers.tick-ms:15000}")
     public void tick() {
@@ -206,14 +235,29 @@ public class AgentTriggerService {
                 LocalDateTime base = trigger.getLastFiredAt() != null
                         ? trigger.getLastFiredAt() : trigger.getCreatedAt();
                 LocalDateTime next = cron.next(base);
-                if (next != null && !next.isAfter(now)) {
-                    markStatus(trigger.getId(), "RUNNING", "定时触发中", null);
+                if (next != null && !next.isAfter(now) && claimScheduled(trigger, now)) {
                     submit(trigger, AgentTriggerEvent.schedule(trigger.getUserId(), trigger.getCronExpression()));
                 }
             } catch (Exception ex) {
                 markStatus(trigger.getId(), "ERROR", "cron 表达式无效：" + ex.getMessage(), null);
             }
         }
+    }
+
+    private boolean claimScheduled(AgentTrigger trigger, LocalDateTime now) {
+        UpdateWrapper<AgentTrigger> update = new UpdateWrapper<AgentTrigger>()
+                .eq("id", trigger.getId())
+                .eq("enabled", true);
+        if (trigger.getLastFiredAt() == null) {
+            update.isNull("last_fired_at");
+        } else {
+            update.eq("last_fired_at", trigger.getLastFiredAt());
+        }
+        update.set("last_fired_at", now)
+                .set("last_status", "RUNNING")
+                .set("last_detail", "定时触发中")
+                .set("updated_at", now);
+        return mapper.update(null, update) > 0;
     }
 
     public TriggerFireResult fireNow(AgentTrigger trigger, AgentTriggerEvent event) {
@@ -225,6 +269,13 @@ public class AgentTriggerService {
             result = TriggerFireResult.failed("触发器执行失败：" + ex.getMessage());
         }
         markStatus(trigger.getId(), result.status(), result.detail(), result.sessionId());
+        audit.record(null, trigger.getUserId(),
+                trigger.getMailboxId() == null ? null : "ACCOUNT",
+                trigger.getMailboxId(),
+                "trigger:" + trigger.getId(),
+                "TRIGGER_FIRE",
+                "trigger:" + trigger.getId() + "/" + event.type(),
+                result.ok(), result.detail(), null);
         return result;
     }
 
@@ -239,13 +290,20 @@ public class AgentTriggerService {
     }
 
     private void submit(AgentTrigger trigger, AgentTriggerEvent event) {
-        executor.execute(() -> {
-            try {
-                fireNow(trigger, event);
-            } catch (Exception ex) {
-                log.warn("异步触发器执行异常, triggerId={}", trigger.getId(), ex);
-            }
-        });
+        try {
+            executor.execute(() -> {
+                try {
+                    fireNow(trigger, event);
+                } catch (Exception ex) {
+                    log.warn("异步触发器执行异常, triggerId={}", trigger.getId(), ex);
+                }
+            });
+        } catch (RuntimeException ex) {
+            // 线程池已关闭或拒绝任务时，不能把异常抛回 AFTER_COMMIT 回调，
+            // 否则已提交的邮件同步会被误判为失败。改为当前线程执行一次。
+            log.warn("触发器线程池拒绝任务，改为同步执行, triggerId={}", trigger.getId(), ex);
+            fireNow(trigger, event);
+        }
     }
 
     private AgentTrigger requireOwned(Long userId, Long triggerId) {
@@ -271,6 +329,10 @@ public class AgentTriggerService {
         if (!AgentTrigger.TARGET_BOT.equals(trigger.getTargetType())
                 && !AgentTrigger.TARGET_WEBHOOK.equals(trigger.getTargetType())) {
             throw new BusinessException(400, "targetType 只能是 BOT 或 WEBHOOK");
+        }
+        if (trigger.getMailboxId() != null) {
+            mailboxes.findOwned(trigger.getUserId(), MailboxRef.account(trigger.getMailboxId()))
+                    .orElseThrow(() -> new BusinessException(404, "触发器绑定的邮箱不存在或无权访问"));
         }
         if (AgentTrigger.TYPE_SCHEDULE.equals(trigger.getTriggerType())) {
             if (trigger.getCronExpression() == null || trigger.getCronExpression().isBlank()) {
@@ -308,7 +370,43 @@ public class AgentTriggerService {
             if (uri.getHost() == null || uri.getHost().isBlank()) {
                 throw new BusinessException(400, "webhookUrl 缺少主机名");
             }
+            String host = normalizeHost(uri.getHost());
+            if (!isAllowedWebhookHost(host)) {
+                throw new BusinessException(400,
+                        "webhookUrl 主机不在允许列表；默认只允许回环地址，其他主机需配置 "
+                                + "smartmail.agent-triggers.webhook-allowed-hosts");
+            }
         }
+    }
+
+    private boolean isAllowedWebhookHost(String host) {
+        if ("localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host)
+                || "0:0:0:0:0:0:0:1".equals(host)) {
+            return true;
+        }
+        return webhookAllowedHosts.contains(host);
+    }
+
+    private static String normalizeHost(String host) {
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        if (value.startsWith("[") && value.endsWith("]")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        return value;
+    }
+
+    private static Set<String> parseHosts(String raw) {
+        Set<String> hosts = new LinkedHashSet<>();
+        if (raw == null || raw.isBlank()) {
+            return hosts;
+        }
+        for (String part : Arrays.asList(raw.split(","))) {
+            String host = normalizeHost(part);
+            if (!host.isEmpty()) {
+                hosts.add(host);
+            }
+        }
+        return hosts;
     }
 
     private void markStatus(Long triggerId, String status, String detail, Long sessionId) {

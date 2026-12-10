@@ -36,6 +36,9 @@ public class McpServer {
 
     public JsonNode handle(JsonNode root, AgentKeyContext key, String rawKey, HttpServletRequest request) {
         if (root.isArray()) {
+            if (root.isEmpty()) {
+                return error(null, -32600, "批量请求不能为空");
+            }
             ArrayNode responses = json.createArrayNode();
             for (JsonNode item : root) {
                 JsonNode response = handleOne(item, key, rawKey, request);
@@ -43,7 +46,7 @@ public class McpServer {
                     responses.add(response);
                 }
             }
-            return responses.isEmpty() ? null : responses;
+            return responses;
         }
         return handleOne(root, key, rawKey, request);
     }
@@ -126,6 +129,9 @@ public class McpServer {
             return error(id, -32602, "未知工具: " + name);
         }
         JsonNode arguments = params.get("arguments");
+        if (arguments != null && !arguments.isNull() && !arguments.isObject()) {
+            return error(id, -32602, "arguments 必须是对象");
+        }
         ObjectNode result = json.createObjectNode();
         ArrayNode content = result.putArray("content");
         try {
@@ -167,10 +173,10 @@ public class McpServer {
                 "List mailbox items in a folder. Requires the Key's read permission.",
                 Map.of(
                         "folder", Map.of("type", "string",
-                                "description", "INBOX, SENT, TRASH, JUNK or STARRED",
+                                "description", "INBOX, SENT, TRASH or JUNK",
                                 "default", "INBOX"),
                         "page", Map.of("type", "integer", "minimum", 1, "default", 1),
-                        "pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 100, "default", 20)
+                        "pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 50, "default", 20)
                 )));
         tools.add(tool("smail_search_messages",
                 "Search mailbox items with keyword and filters. Requires read permission.",
@@ -184,7 +190,7 @@ public class McpServer {
                         "dateFrom", Map.of("type", "string", "description", "ISO date, e.g. 2026-01-31"),
                         "dateTo", Map.of("type", "string", "description", "ISO date, inclusive"),
                         "page", Map.of("type", "integer", "minimum", 1, "default", 1),
-                        "pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 100, "default", 20)
+                        "pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 50, "default", 20)
                 )));
         tools.add(tool("smail_get_message",
                 "Read one mailbox item, including body and attachment metadata. Requires read permission.",

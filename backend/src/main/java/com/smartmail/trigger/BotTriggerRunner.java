@@ -86,7 +86,10 @@ public class BotTriggerRunner {
                     context,
                     session.getId()
             ));
-            return TriggerFireResult.ok(session.getId(), summary(response));
+            String status = response.status() == null ? "SUCCEEDED" : response.status();
+            boolean ok = "SUCCEEDED".equalsIgnoreCase(status);
+            return new TriggerFireResult(ok, ok ? "OK" : status.toUpperCase(java.util.Locale.ROOT),
+                    session.getId(), summary(response));
         } catch (Exception ex) {
             log.warn("内置 Bot 自动运行失败, triggerId={}, sessionId={}", trigger.getId(), session.getId(), ex);
             try {

@@ -198,7 +198,7 @@ class AgentTriggerApiTest {
         assertThat(body.get()).contains("trigger.test").contains("本地 Agent");
         assertThat(signature.get()).isEqualTo("sha256=" + WebhookDispatcher.sign(secret, body.get()));
 
-        // URL 校验与跨用户保护。
+        // URL 校验、SSRF 主机限制与跨用户保护。
         http.perform(post("/api/v1/agent-triggers")
                         .header("Authorization", token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -208,11 +208,64 @@ class AgentTriggerApiTest {
                                 "targetType", "WEBHOOK",
                                 "webhookUrl", "file:///etc/passwd"))))
                 .andExpect(status().isBadRequest());
+        http.perform(post("/api/v1/agent-triggers")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "name", "内网 SSRF",
+                                "triggerType", "MAIL_RECEIVED",
+                                "targetType", "WEBHOOK",
+                                "webhookUrl", "http://10.0.0.1/hook"))))
+                .andExpect(status().isBadRequest());
+        long demoAccount = account(userId("demo@smartmail.local"), "trigger-owner-check@example.test");
+        http.perform(post("/api/v1/agent-triggers")
+                        .header("Authorization", login("teacher@smartmail.local"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "name", "越权邮箱",
+                                "triggerType", "MAIL_RECEIVED",
+                                "targetType", "BOT",
+                                "mailboxId", demoAccount))))
+                .andExpect(status().isNotFound());
         http.perform(patch("/api/v1/agent-triggers/" + triggerId)
                         .header("Authorization", login("teacher@smartmail.local"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(Map.of("name", "hijack"))))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void botDisabledIsNotReportedAsOk() throws Exception {
+        String token = login("demo@smartmail.local");
+        JsonNode created = create(token, Map.of(
+                "name", "AI 关闭", "triggerType", "MAIL_RECEIVED", "targetType", "BOT"));
+        when(aiService.chat(any())).thenReturn(Map.of(
+                "status", "DISABLED",
+                "answer", "AI 插件当前已关闭，基础邮件模式仍可正常使用。"
+        ));
+        http.perform(post("/api/v1/agent-triggers/" + created.path("id").asLong() + "/test")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ok").value(false))
+                .andExpect(jsonPath("$.data.status").value("DISABLED"));
+    }
+
+    @Test
+    void staleMailFromBackfillDoesNotWakeTriggers() throws Exception {
+        String token = login("demo@smartmail.local");
+        long userId = userId("demo@smartmail.local");
+        create(token, Map.of(
+                "name", "历史邮件去噪", "triggerType", "MAIL_RECEIVED", "targetType", "BOT"));
+
+        // 首次同步/重建缓存会把旧邮件当新邮件入库；超过窗口的事件必须被忽略。
+        tx.executeWithoutResult(status -> events.publishEvent(AgentTriggerEvent.mail(
+                userId, 1L, "old@example.test", null, null,
+                "Two hours old", "sender@example.test", "INBOX",
+                LocalDateTime.now().minusHours(2))));
+        Thread.sleep(1200);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM bot_session WHERE user_id=? AND kind='run'",
+                Integer.class, userId)).isZero();
     }
 
     @Test

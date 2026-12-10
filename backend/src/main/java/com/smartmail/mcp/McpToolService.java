@@ -1,10 +1,10 @@
 package com.smartmail.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.smartmail.agent.dto.AgentSendAcceptResponse;
 import com.smartmail.agent.dto.AgentSendMailRequest;
 import com.smartmail.agent.send.AgentSendService;
 import com.smartmail.agentkey.service.AgentKeyContext;
-import com.smartmail.agentkey.service.AgentKeyService;
 import com.smartmail.agentkey.service.AgentMailReadService;
 import com.smartmail.common.exception.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,7 +15,6 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -28,12 +27,10 @@ public class McpToolService {
 
     private final AgentMailReadService read;
     private final AgentSendService sends;
-    private final AgentKeyService keys;
 
-    public McpToolService(AgentMailReadService read, AgentSendService sends, AgentKeyService keys) {
+    public McpToolService(AgentMailReadService read, AgentSendService sends) {
         this.read = read;
         this.sends = sends;
-        this.keys = keys;
     }
 
     public Map<String, Object> invoke(String name, JsonNode args, AgentKeyContext key,
@@ -41,11 +38,12 @@ public class McpToolService {
         JsonNode arguments = args == null || args.isNull() ? null : args;
         switch (name) {
             case "smail_whoami":
-                return Map.of("key", keys.describe(key));
+                // 走 read service 的 self 入口，保留 KEY_SELF 审计，而不是绕开审计直读 Key。
+                return Map.of("key", read.describe(key, request));
             case "smail_list_messages": {
                 String folder = stringArg(arguments, "folder", "INBOX");
                 long page = longArg(arguments, "page", 1, 1, Long.MAX_VALUE);
-                long pageSize = longArg(arguments, "pageSize", 20, 1, 100);
+                long pageSize = longArg(arguments, "pageSize", 20, 1, 50);
                 Map<String, Object> output = new LinkedHashMap<>();
                 output.put("mailbox", mailbox(key));
                 output.put("page", read.list(key, key.mailbox(), folder, page, pageSize, request));
@@ -61,7 +59,7 @@ public class McpToolService {
                 LocalDate dateFrom = dateArg(arguments, "dateFrom");
                 LocalDate dateTo = dateArg(arguments, "dateTo");
                 long page = longArg(arguments, "page", 1, 1, Long.MAX_VALUE);
-                long pageSize = longArg(arguments, "pageSize", 20, 1, 100);
+                long pageSize = longArg(arguments, "pageSize", 20, 1, 50);
                 Map<String, Object> output = new LinkedHashMap<>();
                 output.put("mailbox", mailbox(key));
                 output.put("page", read.search(key, key.mailbox(), keyword, folder, categoryId,
@@ -87,7 +85,12 @@ public class McpToolService {
                         stringArg(arguments, "clientRequestId", null)
                 );
                 Map<String, Object> output = new LinkedHashMap<>();
-                output.put("sendRequest", sends.send(rawKey, sendRequest));
+                AgentSendAcceptResponse response = sends.send(rawKey, sendRequest);
+                if ("FAILED".equalsIgnoreCase(response.status()) || "UNKNOWN".equalsIgnoreCase(response.status())) {
+                    throw new BusinessException(502, "发信未成功，状态: " + response.status()
+                            + (response.message() == null ? "" : "，" + response.message()));
+                }
+                output.put("sendRequest", response);
                 return output;
             }
             default:

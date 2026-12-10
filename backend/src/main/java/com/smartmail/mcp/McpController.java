@@ -61,10 +61,10 @@ public class McpController {
         try {
             root = body == null || body.isBlank() ? null : json.readTree(body);
         } catch (Exception ex) {
-            return error(HttpStatus.BAD_REQUEST, null, -32700, "JSON-RPC 解析失败");
+            return error(HttpStatus.OK, null, -32700, "JSON-RPC 解析失败");
         }
         if (root == null || (!root.isObject() && !root.isArray())) {
-            return error(HttpStatus.BAD_REQUEST, null, -32600, "请求必须是 JSON-RPC 2.0 对象或批量数组");
+            return error(HttpStatus.OK, null, -32600, "请求必须是 JSON-RPC 2.0 对象或批量数组");
         }
 
         String rawKey = extractRawKey(headerKey, authorization);

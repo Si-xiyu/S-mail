@@ -48,8 +48,9 @@
 
 - 事件用 `@TransactionalEventListener(AFTER_COMMIT)` 接收；
 - 回滚、重复同步（`apply` 命中已有缓存直接返回 0）不会触发；
+- 首次同步/重建缓存会把历史邮件当新邮件入库，因此只对 `mail-max-age-minutes`（默认 60 分钟）内的邮件触发；
 - 事件里带 `itemId`，内置 Bot 用 `CURRENT_MAIL` 精确读取该邮件，而不是靠关键词猜；
-- Webhook 在独立线程池执行，慢的外部 Agent 不会拖住邮件同步。
+- Webhook 在独立线程池执行，慢的外部 Agent 不会拖住邮件同步；队列满时用 `CallerRunsPolicy` 在提交线程执行，避免拒绝异常从 AFTER_COMMIT 冒泡把已提交的同步改判失败。
 
 已知取舍：触发点是 Core **入库时**，不是 SMTP `RCPT TO` 瞬间；如果客户端从不触发同步，收信 hook 也不会运行。定时同步默认 90 秒一次，原生邮箱可通过 `POST /api/v1/native-mailboxes/{id}/sync` 手动拉取。
 
@@ -57,10 +58,10 @@
 
 - 只支持 Spring 6 段 cron，避免再引入 cron 解析库；
 - 每 15 秒轮询一次，`next(lastFiredAt)` 到期才执行；
-- 先写 `last_fired_at` 再异步跑，确保同一周期不重复；
+- 用 `last_fired_at` 条件更新原子抢占，抢占成功才异步跑，确保同一周期不重复；
 - 失败写 `last_status=FAILED` 与 `last_detail`，管理接口可见。
 
-没有做分布式租约：V1 Core 是单实例；多实例部署需要把 `tick` 的 claim 改成条件更新或数据库锁。
+没有做分布式租约：V1 Core 是单实例；条件抢占已经能防止同一实例的 tick 重叠，但多实例下仍建议使用数据库行锁或分布式调度。
 
 ## 内置 Bot 唤醒语义
 
@@ -75,7 +76,7 @@
 - HMAC 签名覆盖原始请求体，外部 Agent 应先验签再解析；
 - `X-SMail-Delivery` 提供幂等键；
 - 2xx 为送达；4xx/5xx、超时、连接失败都记 `FAILED`；
-- 当前未限制私网 URL，本地联调需要 `127.0.0.1`；生产应加 allowlist 或出口策略。
+- 当前默认只允许回环 URL；其他主机必须显式配置 `webhook-allowed-hosts`，避免账户被当作内网探测跳板。
 
 ## 后续可扩展
 
