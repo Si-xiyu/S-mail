@@ -1,6 +1,6 @@
 # 工作台改版验收记录
 
-基线 `dev/workspace-redesign`（`c43b826`）已合并壳层、邮箱树、设置窗口、Agent Mail、通知空间、Bot 会话后端与 QQ 主机策略。后续在 `dev/workspace-redesign-2` 验收两条待合分支及原生邮箱流程。
+基线 `dev/workspace-redesign`（`c43b826`）已合并壳层、邮箱树、设置窗口、Agent Mail、通知空间、Bot 会话后端与 QQ 主机策略。后续在 `dev/workspace-redesign-2` 验收两条待合分支及原生邮箱流程。当前集成点为 `522b7ee`，SQLite 客户端存储与通知抽屉已合入；`main` 仍在 `0ed312e`。
 
 ## 1. 已验证
 
@@ -17,7 +17,7 @@
 - `/api/v1/mailbox` 列表返回条目，分页与文件夹筛选正常。
 - 浏览器（Edge）走完 Core 路径：邮箱树 → 收件箱 → 列表 → 详情，无脚本错误。
 - 设置独立窗口 `/settings` 六个标签页渲染，亮暗主题切换并持久化。
-- 通知空间渲染分类与待审批列表。
+- 通知空间渲染分类与待审批列表（当时为三栏空间；2026-12-10 已改为右侧抽屉，见第 8 节）。
 - Agent Mail 在演示数据下显示空状态（演示账号是 QQ IMAP，没有原生 Agent 地址），无脚本错误。
 
 截图与脚本：`C:\Users\16832\AppData\Local\Temp\smail-accept\`（core、detail、settings、settings-dark、agent-mail、notifications）。
@@ -89,7 +89,7 @@ cd integration/frontend && npm run dev -- --port 5184
 
 | 项 | 当前证据 | 判定 |
 | --- | --- | --- |
-| 1 | Edge 登录后通过 rail 访问 Core、Agent Mail、Bots、通知、设置，账户按钮可见。 | 通过 |
+| 1 | Edge 登录后通过 rail 访问 Core、Agent Mail、Bots、设置，账户按钮可见；通知是 rail 底部铃铛打开的抽屉。 | 通过 |
 | 2 | Edge 打开各空间列表与详情，截图见本报告的 artifacts 目录。 | 通过 |
 | 3 | Core 邮件详情和 Bots 会话在刷新后恢复原路由与选中项。 | 通过 |
 | 4 | Edge 前进后退恢复 Core 和 Agent Mail 空间，以及两个 Bots 会话。 | 通过 |
@@ -103,9 +103,9 @@ cd integration/frontend && npm run dev -- --port 5184
 | 12 | Edge 显示内置助手、聊天会话和只读筛选；`BotsPage.spec.ts` 与 `BotSessionList.spec.ts` 覆盖列表和筛选。 | 通过 |
 | 13 | Edge 向实际 Python Agent 发消息并收到规则模式回复，刷新后原始消息与回复仍可读。 | 通过 |
 | 14 | Edge 核对自动运行空列表、无创建入口和无输入框。 | 通过 |
-| 15 | Edge 验证批准、驳回及环回 SMTP 送达，并在安全与访问页核对真实拒绝记录和刷新后的处理状态。MySQL Core 确认连接失败按账号和日期去重及用户隔离。 | 通过 |
-| 16 | Edge 确认旧 Key 审批对话框只显示状态和详情并跳转通知，窗口中没有批准、驳回或重试动作。 | 通过 |
-| 17 | Edge 验证 Key 到期分类显示明确的空占位，待审批角标按处理状态刷新。Key 尚无到期字段，自动运行失败暂无来源。 | 通过 |
+| 15 | 在通知抽屉内展开条目完成批准/驳回，经环回 SMTP 真实送达；安全与访问条目展开即自动已读、可标为已处理，刷新后状态保留。MySQL Core 确认连接失败按账号和日期去重及用户隔离。 | 通过 |
+| 16 | 旧 Key 审批对话框只显示状态和详情，「在通知抽屉中处理审批」按钮打开抽屉；对话框内没有批准、驳回或重试动作。 | 通过 |
+| 17 | 抽屉内「Key 即将过期」显示明确的空占位，待审批角标按处理状态刷新。Key 尚无到期字段，自动运行失败暂无来源。 | 通过 |
 | 18 | Edge 打开独立设置窗口并逐一核对通用、外观、邮箱账户、Agent、Mail Key、通知。 | 通过 |
 | 19 | Edge 验证原生邮箱创建、删除与同地址重建，以及测试 Key 签发、撤销。Gmail、QQ 和通用 IMAP/SMTP 的真实连接需 Owner 操作。 | 外部授权待验 |
 | 20 | Edge 实际输入错误地址被拦截，输入完整正确地址才删除。 | 通过 |
@@ -113,8 +113,8 @@ cd integration/frontend && npm run dev -- --port 5184
 | 22 | 源码检查通过，Edge 核对实际渲染控件的计算样式、图标与按钮外观。 | 通过 |
 | 23 | 已修正信息提示与状态的强调色，源码检查的渲染路径中无剩余项，Edge 验证 rail、Core 和 Bots。 | 通过 |
 | 24 | Edge 通过本地原生邮箱验证同步、搜索、附件下载和发信送达。真实 Gmail/QQ 收发仍需外部账号和指定收件地址。 | 外部授权待验 |
-| 25 | 已合入代码通过前端 121 项、Core 239 项、Server 29 项和 Agent 45 项测试。SQLite 候选合入后需重新运行。 | 当前集成通过 |
-| 26 | Lead 已在 Edge 连接实际 H2 Core、Python Agent 和原生 Server，完整脚本包含通知和 Bot 绑定验证并以退出码 0 结束。 | 当前集成通过 |
+| 25 | 合入 SQLite 与通知抽屉后，Core 267 项、前端 125 项、Server 29 项、Agent 45 项测试全部通过，前端生产构建通过。 | 通过 |
+| 26 | Edge 连接实际 H2 Core、Python Agent 和原生 Server，完整脚本 2/2 退出码 0、20 个检查点全过（含通知抽屉、审批送达、深链与视觉审计），无页面 JS 错误。 | 通过 |
 | 27 | 本记录保留命令、产物和遗留。各波次记录见文档索引。 | 通过 |
 | 28 | 本地合并提交串联各波次，日志、缓存、截图和构建产物在忽略目录。 | 通过 |
 
@@ -153,19 +153,31 @@ Core 以 `--spring.profiles.active=mysql` 运行于 `127.0.0.1:8281`。新注册
 | 通知与审批入口 | `bba19bf`、`a68d0b7` | MySQL Core 确认真实同步失败、账号和日期去重及状态持久化。Edge 确认 Key 拒绝通知、处理状态和唯一审批操作入口。 |
 | 逐封 Key 与声明的 Bot 绑定 | `0824e2b`、`42f73ba`、`321e8ae` | Edge 使用签发的只读 Key 真实读取原生邮件并核对掩码，MySQL 确认绑定持久化与权限不变。 |
 | 视觉规范及本地回归 | `61828f0`、`5a48f83` | 源码和 Edge 计算样式检查通过。Core、Agent Mail、Bots、通知、设置、主题、原生邮箱和环回 SMTP 已运行。 |
+| SQLite 客户端存储 | `36d82ef`（修复 `7c35f96`） | `fd1e17b` 复审有条件通过，修复后合入；合并树 Core 267 项通过；真实 SQLite 与 MySQL 8 全流程通过。详见下文。 |
+| 通知抽屉 | `21b7054`、`475a434`、`522b7ee` | 通知从三栏页面改为 rail 铃铛打开的右侧抽屉；Edge 验收 2/2 通过（20 个检查点）。详见下文。 |
 
-以上代码集成点为 `321e8ae`。Git 交付范围为本地 `dev/workspace-redesign-2`，`main` 位于 `0ed312e`。
+以上代码集成点为 `522b7ee`。Git 交付范围为本地 `dev/workspace-redesign-2`，`main` 位于 `0ed312e`，尚未推送 origin。
 
-### SQLite 预览与剩余阻断
+### SQLite 合入与复验
 
-- 从 `Si-xiyu/final-sqlite` 的 `9f02c5b` 和当前集成代码构建只读合并预览 `37b12ad`，在 `127.0.0.1:8282` 实际启动。注册登录、原生发信、环回 SMTP 送达、原生同步、聚合列表、详情与通知查询通过。SQLite 的 `user_version=3`、WAL 已启用、外键检查为 0、没有非空的上游邮箱凭证列。输出保存在 `backend/target/final-sqlite-preview-workflow.log`，启动日志在 `backend/target/final-sqlite-preview.log`。
-- 收尾时 dsh 已在独立工作树提交新候选 `fd1e17b`，报告 241 项 Core 测试通过。提交处理 Codex 复审发现的独立同内容发送误复用、附件删除与占用竞争、进程中断后的占用回收，以及账号断开、重连和删除的生命周期校验。新候选仍待独立复审、合入及真实服务复跑。上一版预览只验证顺序收发。
-- SQLite 上游邮箱由服务端委托、系统钥匙串与登录令牌引用、既有时间字段的全局 UTC 归一化仍待实现。当前防护要求本机监听和运行时签名密钥，并阻止上游凭证写入或被本地流程取用。
-- 真 Gmail OAuth、QQ 与通用 IMAP/SMTP、外部互投、搜索和附件联调仍需 Owner 准备测试配置并授权。复跑步骤见第 6 节。Key 到期与自动运行失败按现有数据边界继续保持空占位。
+- 复审：`fd1e17b` 的独立复审结论为「有条件合入」，无阻塞项。唯一实质风险是 `findReusable` 只复用 `QUEUED/UNKNOWN` 的未绑定意图，若 Server 在提交响应里返回终态而本地落地失败，重试会新建意图并重复投递。修复提交 `7c35f96` 改为排除 `FAILED/CANCELLED`，并加上附件过期回收的 `uploader_id` 过滤、邮箱树与 SQLite 凭证屏蔽口径统一、单 Core/单写者部署约束与已知限制文档；复审条件全部满足后合入 `36d82ef`。
+- 测试：合并树 `mvn test` 共 60 个测试类、267 项，0 失败 0 错误；前端 125 项通过，生产构建通过。
+- 真实 SQLite（全新库）：迁移严格 v1→v2→v3，`user_version=3`、WAL、`integrity_check=ok`、外键检查 0 行、`credential` 非空 0 条、23 张表；注册、登录、创建原生邮箱、原生发信、环回 SMTP 送达（`DELIVERED`）、同步、列表、详情全部通过；同一数据库重启后不再重复迁移、历史邮件保留、同主题再发成功。证据：`C:\Users\16832\AppData\Local\Temp\smail-verify-merged\report.md`。
+- 真实 MySQL 8（临时实例 `127.0.0.1:8336`，未触碰系统 3306）：新装 23 张表，`notification_state` 与 `agent_key_bot_binding` 存在；`11`、`12` 迁移各重放两次共 4 次退出码 0，表数与主键列不变、外键保留；MySQL Core（`8283`）同样跑通注册→发信→环回送达→同步→列表与详情。
+- 未落地：SQLite 的上游凭证服务端委托、系统钥匙串与登录令牌引用、历史时间字段的全局 UTC 归一化；「邮件已落地但响应丢失后带原附件重试返回 400」按复审结论保留为已知限制。`01_schema.sql` 硬编码 `USE smartmail`，对其它测试库执行需派生副本，属既有行为。
+
+### 通知抽屉改造
+
+- 按 `docs/design/workspace-ia.md` 第 7 节实现：rail 底部铃铛（可访问的开关按钮、99+ 角标）打开约 400px 的右侧抽屉；遮罩只覆盖内容区、不覆盖 rail，铃铛在打开时仍可再次点击收起；Esc、遮罩、再次点铃铛均可关闭。
+- 单列三段：头部标题/关闭/横向滚动分类 chips；紧凑列表（图标、标题、摘要、相对时间、未读点）与条目原地展开的详情和审批操作；滚动到底按需加载下一页。审批只在抽屉内完成，Agent Mail 与 Bots 不再提供第二处审批。
+- 深链 `/mail/notifications` 打开抽屉但不切换空间，URL 落回最近工作台路径，关闭后仍在原空间；`AccessControlDialog` 的入口改为直接打开抽屉。
+- 视觉：加载骨架使用纯色 `var(--bg-hover)` 加 opacity 脉冲，不使用渐变；源码与运行时视觉审计（无写死色值、无渐变、强调色只用于主操作/焦点/未读点）通过。
+- 真实 Edge 验收：在 `522b7ee` 上完整脚本 2/2 退出码 0（36.8 s / 34.2 s），20 个检查点全部 PASS，覆盖抽屉开关与可访问性、抽屉内驳回/批准并经环回 SMTP 真实送达、安全与访问自动已读/标为已处理/刷新保留、Key 过期占位、旧审批对话框只读入口、深链与视觉审计；无页面 JS 错误。证据：`C:\Users\16832\AppData\Local\Temp\smail-accept-merged\run2\report.md`，截图在 `...\run2\screenshots\`。
+- 过程中发现并修复：首轮 `475a434` 的遮罩 `inset:0` 盖住 rail，导致抽屉打开后铃铛不可点（单元测试用 jsdom 直接触发点击，绕过了命中测试）；`ffe7ca5` 修复后复跑通过。
 
 ### 下一步
 
-1. 从 `Si-xiyu/final-sqlite` 的 `fd1e17b` 续接。Codex 定向复核独立发送、并发删除、断开重连及响应丢失重试。确有回归时交 dsh 修复。
-2. 在改版集成工作树合入 SQLite。复跑 Core 全量、真实 SQLite v3 迁移、原生 SMTP 收发、登录、同步、列表与详情，并检查 MySQL 既有发信和 H2 Edge 回归。
-3. Owner 按第 6 节准备测试账号、OAuth 配置与指定收件地址。完成真实授权后，记录外部同步、查询、附件、发送及收件端的脱敏证据，更新清单第 19、24 项。
-4. 为 SQLite 服务端委托、钥匙串和历史时间归一化分别补齐契约及验收用例。以上工作完成后再给出整体验收结论。
+1. Owner 按第 6 节准备 Gmail OAuth 配置、QQ IMAP/SMTP 授权码和第二个 IMAP/SMTP 服务器，完成清单第 19、24 项及 V1 场景 1、2。
+2. 公网互投（V1 场景 3、5）：需要公网 IP、25 端口、域名/DNS/PTR/TLS 与 SPF/DKIM/DMARC；本机环回 SMTP 与本地 `550` 不能替代公网结果。
+3. 经 Owner 授权后把 `dev/workspace-redesign-2` 与 `Si-xiyu/final-sqlite` 推送到 origin 备份，再决定合并 `main`。
+4. 可选排期：MCP 网关（复用现有 Key REST）、SQLite 服务端委托/钥匙串/UTC 契约；多设备同步与 Electron 包装按 CONTEXT 不在 V1 范围。
