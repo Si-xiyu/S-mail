@@ -467,14 +467,13 @@ onBeforeUnmount(() => {
   height: 54px;
   margin-bottom: 6px;
   border-radius: var(--radius-md);
-  background: linear-gradient(90deg, var(--bg-hover) 25%, var(--bg-subtle) 37%, var(--bg-hover) 63%);
-  background-size: 400% 100%;
-  animation: notif-shimmer 1.4s ease infinite;
+  background: var(--bg-hover);
+  animation: notif-pulse 1.4s ease-in-out infinite;
 }
 
-@keyframes notif-shimmer {
-  from { background-position: 100% 50%; }
-  to { background-position: 0 50%; }
+@keyframes notif-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 
 .drawer-state {

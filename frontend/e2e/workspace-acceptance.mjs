@@ -115,8 +115,8 @@ const ACCENT_SCOPE = {
   'views/agent-mail/AgentMailList.vue': ['.unread-dot', ':focus-visible'],
   'views/agent-mail/AgentMailSidebar.vue': [],
   'views/notifications/NotificationDetail.vue': ['.primary-btn'],
-  'views/notifications/NotificationList.vue': [],
-  'views/notifications/NotificationsSidebar.vue': []
+  'components/NotificationsDrawer.vue': ['.unread-dot', '.drawer-item.highlighted'],
+  'stores/notificationCenter.ts': []
 }
 // 已无引用的旧全局助手抽屉，不参与实际渲染面的强调色统计。
 const DEAD_SOURCE = new Set(['components/GlobalAgentDrawer.vue'])
@@ -237,6 +237,27 @@ try {
     ['收件箱', '草稿', '已发送', '已删除', '垃圾邮件', '存档'].sort())
   assert.equal(await page.getByText('合并收件箱', { exact: true }).count(), 0)
   assert.equal(await page.getByRole('button', { name: '全局助手', exact: true }).count(), 0)
+  const notificationsBell = rail.getByRole('button', { name: '通知', exact: true })
+  const notificationsDrawer = page.locator('.notifications-drawer')
+
+  // 通知抽屉：rail 铃铛是开关按钮；打开后是模态对话框，Esc 与再次点铃铛都能收起。
+  await notificationsBell.click()
+  await notificationsDrawer.waitFor()
+  assert.equal(await notificationsDrawer.getAttribute('role'), 'dialog')
+  assert.equal(await notificationsDrawer.getAttribute('aria-modal'), 'true')
+  assert.ok(await notificationsDrawer.getAttribute('aria-labelledby'))
+  assert.deepEqual(
+    (await notificationsDrawer.locator('.category-chip span:not(.chip-count)').allTextContents())
+      .map(label => label.trim()),
+    ['全部', '待审批发信', 'Key 即将过期', '连接或 API 失败', '自动运行失败', '安全与访问'])
+  await page.keyboard.press('Escape')
+  await notificationsDrawer.waitFor({ state: 'detached' })
+  await notificationsBell.click()
+  await notificationsDrawer.waitFor()
+  await notificationsBell.click()
+  await notificationsDrawer.waitFor({ state: 'detached' })
+  console.log('Notifications: rail bell opens an accessible drawer; Esc and a second bell click close it')
+
   await demoAccount.getByRole('button', { name: /收件箱/ }).click()
   await page.waitForURL(/\/mail\/core\/\d+\/INBOX$/)
   await page.locator('.mail-list .mail-row').first().waitFor()
@@ -637,14 +658,28 @@ try {
   }
   console.log('Visual: rail pending-approval count badge appeared and uses a neutral background ' +
     (runtimeVisual ? '(runtime and source audit)' : '(source audit; runtime check skipped)'))
-  await rail.getByRole('link', { name: '通知', exact: true }).click()
-  await page.getByText(rejectedSubject, { exact: true }).first().click()
-  await page.getByRole('button', { name: '驳回', exact: true }).click()
-  await page.getByText('已拒绝', { exact: true }).first().waitFor()
-  await page.getByText(approvedSubject, { exact: true }).first().click()
-  await page.getByRole('button', { name: '批准并发送', exact: true }).click()
-  await page.getByText('已发送', { exact: true }).first().waitFor()
-  await snap(page, 'notification-approved')
+  await notificationsBell.click()
+  await notificationsDrawer.waitFor()
+  await notificationsDrawer.locator('.category-chip', { hasText: '待审批发信' }).click()
+  const rejectedRow = notificationsDrawer.locator('.drawer-row', { hasText: rejectedSubject })
+  await rejectedRow.waitFor()
+  await rejectedRow.click()
+  const rejectDetail = notificationsDrawer.locator('.row-detail')
+  const rejectResponse = page.waitForResponse(response =>
+    response.request().method() === 'POST' && /\/agent\/approvals\/[^/]+\/reject$/.test(response.url()))
+  await rejectDetail.getByRole('button', { name: '驳回', exact: true }).click()
+  assert.ok((await rejectResponse).ok(), 'Rejecting the approval from the drawer failed')
+  await rejectDetail.getByText('已拒绝', { exact: true }).first().waitFor()
+
+  const approvedRow = notificationsDrawer.locator('.drawer-row', { hasText: approvedSubject })
+  await approvedRow.click()
+  const approveDetail = notificationsDrawer.locator('.row-detail')
+  const approveResponse = page.waitForResponse(response =>
+    response.request().method() === 'POST' && /\/agent\/approvals\/[^/]+\/approve$/.test(response.url()))
+  await approveDetail.getByRole('button', { name: '批准并发送', exact: true }).click()
+  assert.ok((await approveResponse).ok(), 'Approving the request from the drawer failed')
+  await approveDetail.getByText('已发送', { exact: true }).first().waitFor()
+  await snap(page, 'notification-drawer-approved')
   let delivered = false
   for (let attempt = 0; attempt < 12 && !delivered; attempt += 1) {
     await setTimeout(500)
@@ -715,28 +750,41 @@ try {
     assert.equal(securityEvent.category, 'security-access')
     assert.equal(securityEvent.state, 'UNREAD')
 
+    const openNotificationsDrawer = async () => {
+      if (await notificationsDrawer.count() === 0) await notificationsBell.click()
+      await notificationsDrawer.waitFor()
+    }
+    const closeNotificationsDrawer = async () => {
+      if (await notificationsDrawer.count() === 0) return
+      await page.keyboard.press('Escape')
+      await notificationsDrawer.waitFor({ state: 'detached' })
+    }
+    const categoryChip = name => notificationsDrawer.locator('.category-chip', { hasText: name })
+
     await page.reload()
-    const notificationNav = page.getByRole('navigation', { name: '通知分类' })
-    await notificationNav.getByRole('button', { name: '安全与访问' }).click()
-    const securityList = page.getByRole('region', { name: '安全与访问列表' })
-    const securityRow = securityList.locator('.notification-row', {
+    await openNotificationsDrawer()
+    assert.equal(await notificationsDrawer.getByRole('navigation', { name: '通知分类' }).count(), 0)
+    assert.equal(await notificationsDrawer.getByRole('region', { name: /列表$/ }).count(), 0)
+    await categoryChip('安全与访问').click()
+    const securityRow = notificationsDrawer.locator('.drawer-row', {
       hasText: new RegExp('Key …' + denyKeyShort + '\\s*·\\s*读取列表')
     })
     await securityRow.waitFor()
     assert.match((await securityRow.textContent()) || '', /读取列表/)
+
+    // 抽屉展开未读事件会自动标记为已读：先挂 PATCH waiter，再点击行。
+    const autoReadPatch = page.waitForResponse(response =>
+      response.request().method() === 'PATCH' && /\/notifications\/events\//.test(response.url()))
     await securityRow.click()
-    const securityDetail = page.getByRole('region', { name: '安全与访问详情' })
+    const autoReadPatchResponse = await autoReadPatch
+    assert.ok(autoReadPatchResponse.ok(), 'Auto mark-read on expand failed: ' + autoReadPatchResponse.status())
+    assert.equal((await autoReadPatchResponse.json()).data.state, 'READ')
+    const securityDetail = notificationsDrawer.locator('.row-detail')
     await securityDetail.getByRole('heading', { name: 'Key 访问被拒绝' }).waitFor()
     const securityState = securityDetail.getByRole('region', { name: '通知状态' })
-    await securityState.getByText('未读', { exact: true }).waitFor()
-
-    const readPatch = page.waitForResponse(response =>
-      response.request().method() === 'PATCH' && /\/notifications\/events\//.test(response.url()))
-    await securityDetail.getByRole('button', { name: '标为已读', exact: true }).click()
-    const readPatchResponse = await readPatch
-    assert.ok(readPatchResponse.ok(), 'Mark security event read failed: ' + readPatchResponse.status())
-    assert.equal((await readPatchResponse.json()).data.state, 'READ')
     await securityState.getByText('已读', { exact: true }).waitFor()
+    assert.equal(await securityDetail.getByRole('button', { name: '标为已读', exact: true }).count(), 0,
+      'Expanding an unread event must retire the manual mark-read action')
 
     const handledPatch = page.waitForResponse(response =>
       response.request().method() === 'PATCH' && /\/notifications\/events\//.test(response.url()))
@@ -749,32 +797,50 @@ try {
     await snap(page, 'notifications-security-access')
 
     await page.reload()
-    await notificationNav.getByRole('button', { name: '安全与访问' }).click()
+    await openNotificationsDrawer()
+    await categoryChip('安全与访问').click()
     await securityRow.waitFor()
     await securityRow.click()
     await securityDetail.getByRole('heading', { name: 'Key 访问被拒绝' }).waitFor()
     await securityState.getByText('已处理', { exact: true }).waitFor()
     assert.equal(await securityState.getByText('未读', { exact: true }).count(), 0)
-    console.log('Notifications: security-access denial entry, read/handled state, and reload persistence passed')
+    assert.equal(await securityDetail.getByRole('button', { name: /标为/ }).count(), 0)
+    console.log('Notifications: security-access entry, automatic read, handled state, and reload persistence passed')
 
-    await notificationNav.getByRole('button', { name: 'Key 即将过期' }).click()
-    const expiryList = page.getByRole('region', { name: 'Key 即将过期列表' })
-    await expiryList.getByText('数据源尚未接入', { exact: true }).waitFor()
-    const expiryDetail = page.getByRole('region', { name: 'Key 即将过期详情' })
-    await expiryDetail.getByRole('heading', { name: '数据源尚未接入' }).waitFor()
+    await categoryChip('Key 即将过期').click()
+    const expiryEmpty = notificationsDrawer.locator('.drawer-empty')
+    await expiryEmpty.getByText('数据源尚未接入', { exact: true }).waitFor()
+    assert.equal(await notificationsDrawer.locator('.drawer-row').count(), 0)
     await snap(page, 'notifications-key-expiry')
-    console.log('Notifications: Key-expiry category keeps the explicit unavailable placeholder')
+    console.log('Notifications: Key-expiry category keeps the explicit unavailable placeholder inside the drawer')
 
+    await closeNotificationsDrawer()
     await rail.getByRole('link', { name: 'Core' }).click()
     await page.locator('.mail-list .mail-row').first().waitFor()
     await page.getByRole('button', { name: 'Key 与发信审批', exact: true }).click()
     const accessDialog = page.locator('.el-dialog', { hasText: 'Key 与发信审批' })
     await accessDialog.waitFor()
     await accessDialog.getByRole('tab', { name: '发信审批' }).click()
-    await accessDialog.getByRole('link', { name: '前往通知空间处理审批' }).waitFor()
+    const drawerEntry = accessDialog.getByRole('button', { name: '在通知抽屉中处理审批' })
+    await drawerEntry.waitFor()
     assert.equal(await accessDialog.getByRole('button', { name: /批准|驳回/ }).count(), 0,
       'The old Key approval dialog must not offer approve or reject actions')
-    console.log('Notifications: old Key approval dialog is read-only and links to the notifications space')
+    await drawerEntry.click()
+    await notificationsDrawer.waitFor()
+    await accessDialog.waitFor({ state: 'hidden' })
+    console.log('Notifications: old Key approval dialog is read-only and opens the notification drawer')
+
+    await closeNotificationsDrawer()
+    await page.goto(new URL('/mail/notifications', base).href)
+    await notificationsDrawer.waitFor()
+    await page.waitForFunction(() => !location.pathname.endsWith('/mail/notifications'))
+    const restoredPath = new URL(page.url()).pathname
+    assert.match(restoredPath, /^\/mail\/(?:core|agent-mail|bots)(?:\/|$)/,
+      'The notifications deep link must fall back to the last workspace, got ' + restoredPath)
+    await closeNotificationsDrawer()
+    assert.ok(new URL(page.url()).pathname.startsWith(restoredPath),
+      'Closing the drawer must keep the restored workspace path')
+    console.log('Notifications: /mail/notifications opens the drawer over the last workspace and closes in place')
   }
 
   if (process.env.SMAIL_ACCEPTANCE_CONNECTION_FAILURE === '1') {
