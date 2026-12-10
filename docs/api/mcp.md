@@ -1,0 +1,171 @@
+# Core MCP 网关与触发 Hook
+
+本文描述 SMail Core 面向外部 Agent 的 **MCP（Model Context Protocol）** 入口，以及把「收到新邮件」「定时到期」转成内置 Bot 自动运行或本地外部 Agent Webhook 的触发引擎。产品边界与 Key 权限规则见 [CONTEXT.md](../../CONTEXT.md) 和 [Agent API](./agent-api.md)。
+
+## 1. MCP 端点
+
+| 项 | 值 |
+| --- | --- |
+| 端点 | `POST /mcp` |
+| 传输 | Streamable HTTP，请求与响应均为 `application/json`；无状态，不依赖 `Mcp-Session-Id` |
+| 协议 | JSON-RPC 2.0，支持单请求与批量数组 |
+| 鉴权 | `X-SMail-Key: smk_...` 或 `Authorization: Bearer smk_...` |
+| 权限 | 与 REST Agent API 同一把 Key、同一套邮箱范围、读取权限和发信规则 |
+
+未带 Key、Key 无效或已撤销时返回 HTTP 401，响应体是 JSON-RPC 错误（`code=-32001`）。MCP 不会把原始 Key 写进响应或日志；审计仍落在 `agent_access_audit`。
+
+### 支持的 JSON-RPC 方法
+
+| 方法 | 说明 |
+| --- | --- |
+| `initialize` | 返回 `protocolVersion`、`capabilities.tools`、`serverInfo` |
+| `notifications/initialized` | 通知，无 `id`，返回 HTTP 202 |
+| `ping` | 返回空结果 |
+| `tools/list` | 返回 5 个工具及 JSON Schema |
+| `tools/call` | 执行工具；业务错误放在 `result.isError=true` 的文本里 |
+| `resources/list`、`prompts/list` | 返回空列表，便于通用客户端探测 |
+
+协议版本接受 `2025-06-18`、`2025-03-26`、`2024-11-05`；客户端请求其他版本时返回服务端最新版本 `2025-06-18`。
+
+### 工具
+
+| 工具 | 作用 | 权限 |
+| --- | --- | --- |
+| `smail_whoami` | 查看当前 Key 身份、绑定邮箱和权限 | 无需读取权限 |
+| `smail_list_messages` | 按 `folder` 分页列邮件 | Key 必须有读取权限 |
+| `smail_search_messages` | 关键词、发件人、已读、星标、分类、日期过滤 | 同上 |
+| `smail_get_message` | 按 `itemId` 读正文、收件人和附件元数据 | 同上 |
+| `smail_send_email` | 以 Key 绑定邮箱发信，遵守 `FORBIDDEN` / `APPROVAL_REQUIRED` / `ALLOWED` | Key 发信规则 |
+
+工具参数里**没有** `mailboxId` 或 `from`：邮箱范围只能来自 Key，不能由外部 Agent 指定。`smail_send_email` 暂不支持附件；需要附件时走 REST `POST /api/v1/agent/mail/send`。
+
+### 最小调用示例
+
+```bash
+# 1. 握手
+curl -sS http://127.0.0.1:8080/mcp \
+  -H "X-SMail-Key: smk_xxx" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"1.0"}}}'
+
+# 2. 发现工具
+curl -sS http://127.0.0.1:8080/mcp \
+  -H "X-SMail-Key: smk_xxx" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+
+# 3. 调用工具
+curl -sS http://127.0.0.1:8080/mcp \
+  -H "X-SMail-Key: smk_xxx" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"smail_list_messages","arguments":{"folder":"INBOX","page":1,"pageSize":10}}}'
+```
+
+完整可执行客户端见 `scripts/demo/mcp-client.mjs`。
+
+## 2. 触发 Hook
+
+### 数据模型
+
+`agent_trigger` 一行描述一个触发器：
+
+| 字段 | 说明 |
+| --- | --- |
+| `trigger_type` | `MAIL_RECEIVED`（收到新邮件）或 `SCHEDULE`（cron 定时） |
+| `target_type` | `BOT`（唤醒内置 Bot）或 `WEBHOOK`（唤醒本地外部 Agent） |
+| `bot_id` | BOT 目标的内置 Bot；V1 只有 `builtin-assistant` |
+| `webhook_url` / `webhook_secret` | WEBHOOK 目标地址与 HMAC 密钥；密钥只在创建时返回一次 |
+| `cron_expression` | SCHEDULE 必填，Spring 6 段 cron（秒 分 时 日 月 周） |
+| `mailbox_id` | 可选，只对该 Core 邮箱触发；为空表示账户内全部邮箱 |
+| `enabled` | 是否启用 |
+| `last_fired_at` / `last_status` / `last_detail` / `last_session_id` | 最近一次触发结果，便于排障和界面展示 |
+
+### 收信 Hook
+
+`ProviderMailService.apply` 在**新** INBOX 邮件入库后、事务内发布 `AgentTriggerEvent`；监听器使用 `@TransactionalEventListener(AFTER_COMMIT)`，只有提交成功才投递，回滚或重复同步不会触发。Gmail、通用 IMAP/SMTP 和原生邮箱都走同一条 `apply` 路径，因此三类邮箱共用同一个 hook。
+
+### 定时 Hook
+
+`AgentTriggerService.tick` 每 15 秒运行一次（`smartmail.agent-triggers.tick-ms` 可调），对启用中的 SCHEDULE 触发器用 Spring `CronExpression` 计算 `next(lastFiredAt/createdAt)`；到期先写 `last_fired_at` 再异步执行，避免同一 cron 周期重复唤醒。
+
+### 唤醒内置 Bot
+
+`BotTriggerRunner` 创建 `kind=run` 的 Bot 会话，把触发原因写成用户消息，再调用现有 Bot 对话链路（Core → Python Agent 插件 → 规则回退）。结果写入同一 run 会话，`last_session_id` 指回该会话。Bots 空间可按 `kind=run` 查看；失败也会在会话里留下错误文本，不会静默丢失。
+
+### 唤醒本地外部 Agent（Webhook）
+
+Core 向 `webhook_url` POST 一个稳定事件 JSON：
+
+```json
+{
+  "event": "mail.received",
+  "deliveryId": "6f0c...",
+  "occurredAt": "2026-12-10T20:00:00",
+  "trigger": { "id": 3, "name": "本地 Agent", "type": "MAIL_RECEIVED" },
+  "mailbox": { "id": 7, "address": "agent@smail.local" },
+  "message": {
+    "itemId": 42,
+    "mailId": 41,
+    "subject": "预算确认",
+    "sender": "alice@example.net",
+    "folder": "INBOX",
+    "receivedAt": "2026-12-10T19:59:58"
+  }
+}
+```
+
+请求头：
+
+| 头 | 值 |
+| --- | --- |
+| `X-SMail-Event` | `mail.received` / `schedule.tick` / `trigger.test` |
+| `X-SMail-Delivery` | 本次投递 UUID，可用于幂等 |
+| `X-SMail-Trigger` | 触发器 ID |
+| `X-SMail-Signature` | `sha256=<HMAC-SHA256(secret, 原始请求体) 的十六进制>` |
+
+外部 Agent 验签后用自己持有的 Key 调 REST 或 MCP 读信/回信。Webhook 请求**不携带** Agent Key，也不携带上游邮箱凭证。2xx 视为送达，其他状态和网络错误会记录为 `FAILED` 并保留错误摘要。
+
+## 3. 管理接口（登录会话）
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /api/v1/agent-triggers` | 列出当前账户的触发器 |
+| `POST /api/v1/agent-triggers` | 创建；WEBHOOK 响应含一次性 `webhookSecret` |
+| `PATCH /api/v1/agent-triggers/{id}` | 局部更新（名称、启用、cron、URL、密钥等） |
+| `DELETE /api/v1/agent-triggers/{id}` | 删除 |
+| `POST /api/v1/agent-triggers/{id}/test` | 同步执行一次测试触发，返回真实结果 |
+
+创建示例：
+
+```json
+{
+  "name": "来信即唤醒",
+  "triggerType": "MAIL_RECEIVED",
+  "targetType": "BOT",
+  "botId": "builtin-assistant"
+}
+```
+
+```json
+{
+  "name": "每分钟摘要",
+  "triggerType": "SCHEDULE",
+  "targetType": "BOT",
+  "cronExpression": "0 * * * * *"
+}
+```
+
+```json
+{
+  "name": "本地 Agent",
+  "triggerType": "MAIL_RECEIVED",
+  "targetType": "WEBHOOK",
+  "webhookUrl": "http://127.0.0.1:8799/hook"
+}
+```
+
+## 4. 安全与限制
+
+- 触发器和 MCP 都按账户/Key 收敛，跨用户访问返回 404/401。
+- Webhook URL 只允许 `http`/`https`，暂未做私网地址黑名单；生产部署应配合出口防火墙或后续加入 allowlist。
+- Webhook 密钥在数据库中明文保存以支持 HMAC 验签；生产应使用 Core 的加密配置保护数据库。
+- 内置 Bot 自动运行依赖 Python Agent 插件；插件不可用时 run 会话会记录失败原因，但不会重试。
+- 收信 hook 的触发点是 Core 完成入库时（同步或手动同步），不是 SMTP `RCPT TO` 瞬间。
+- 同一事件可以配置多个触发器；每个触发器独立异步执行，互不阻塞。

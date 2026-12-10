@@ -27,6 +27,9 @@
 | [A05 原生邮箱集成交付记录](report/a05-native-integration-delivery.md) | 查原生邮箱 Core 接口、删除/重建、MySQL 迁移、真实联调和缺口 |
 | [Agent Plugin API](api/agent-plugin-api.md) | 查 Java 与 Python Agent 之间的内部接口 |
 | [Agent Key 与外部读取 API](api/agent-api.md) | 查邮箱级 Key、外部 Agent 读取、审批校验和按邮箱撤销入口 |
+| [Core MCP 网关与触发 Hook](api/mcp.md) | 查 MCP 端点、工具、触发器的管理接口、Webhook 签名和限制 |
+| [Agent Hook 与 MCP 网关设计](design/agent-hooks.md) | 查触发引擎边界、收信/定时事件一致性与后续扩展 |
+| [Agent MCP 与触发 Hook 交付记录](report/agent-mcp-hooks.md) | 查真实进程演示、测试数字、官方 Inspector 证据和已知限制 |
 | [Agent 开发说明](../agent/README.md) | 启动和验证 FastAPI 服务 |
 
 [阶段报告](report/)、[后端合并记录](../backend/log/)和 [Agent 合并记录](../agent/log/)记录当时的实现、测试和已知问题。新增验收证据时记录具体版本、环境和验证步骤。

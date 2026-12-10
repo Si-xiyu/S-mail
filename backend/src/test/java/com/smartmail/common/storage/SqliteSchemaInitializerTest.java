@@ -24,6 +24,7 @@ class SqliteSchemaInitializerTest {
 
     private static final String NOTIFICATION_RESOURCE = "classpath:db/mysql/11_notification_state.sql";
     private static final String BOT_BINDING_RESOURCE = "classpath:db/mysql/12_agent_key_bot_binding.sql";
+    private static final String AGENT_TRIGGER_RESOURCE = "classpath:db/sqlite/04_agent_trigger.sql";
 
     // 与通知分支的跨方言脚本保持一致；测试用内存资源替代尚未合入的文件。
     private static final String NOTIFICATION_DDL = """
@@ -49,6 +50,20 @@ class SqliteSchemaInitializerTest {
             CREATE INDEX IF NOT EXISTS idx_agent_key_bot ON agent_key_bot_binding(bot_id);
             """;
 
+    // v4 触发引擎表；缺失时停在 v3。
+    private static final String AGENT_TRIGGER_DDL = """
+            CREATE TABLE IF NOT EXISTS agent_trigger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id BIGINT NOT NULL,
+                name VARCHAR(80) NOT NULL,
+                trigger_type VARCHAR(24) NOT NULL,
+                target_type VARCHAR(16) NOT NULL,
+                enabled BOOLEAN NOT NULL DEFAULT 1,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+            );
+            """;
+
     @TempDir
     Path temp;
 
@@ -72,15 +87,18 @@ class SqliteSchemaInitializerTest {
     @Test
     void appliesOptionalBotBindingMigrationWhenResourceExists() throws Exception {
         DriverManagerDataSource dataSource = dataSource("bot.db");
-        new SqliteSchemaInitializer(dataSource, loader(NOTIFICATION_DDL, BOT_BINDING_DDL)).afterPropertiesSet();
+        new SqliteSchemaInitializer(dataSource,
+                loader(NOTIFICATION_DDL, BOT_BINDING_DDL, AGENT_TRIGGER_DDL)).afterPropertiesSet();
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
-        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(4);
         assertThat(tableExists(jdbc, "notification_state")).isEqualTo(1);
         assertThat(tableExists(jdbc, "agent_key_bot_binding")).isEqualTo(1);
+        assertThat(tableExists(jdbc, "agent_trigger")).isEqualTo(1);
 
-        new SqliteSchemaInitializer(dataSource, loader(NOTIFICATION_DDL, BOT_BINDING_DDL)).afterPropertiesSet();
-        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+        new SqliteSchemaInitializer(dataSource,
+                loader(NOTIFICATION_DDL, BOT_BINDING_DDL, AGENT_TRIGGER_DDL)).afterPropertiesSet();
+        assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(4);
     }
 
     @Test
@@ -140,6 +158,10 @@ class SqliteSchemaInitializerTest {
     }
 
     private static ResourceLoader loader(String notificationSql, String botBindingSql) {
+        return loader(notificationSql, botBindingSql, null);
+    }
+
+    private static ResourceLoader loader(String notificationSql, String botBindingSql, String agentTriggerSql) {
         return new DefaultResourceLoader() {
             @Override
             public Resource getResource(String location) {
@@ -148,6 +170,9 @@ class SqliteSchemaInitializerTest {
                 }
                 if (BOT_BINDING_RESOURCE.equals(location)) {
                     return resourceOrMissing(botBindingSql, "db/mysql/__missing_bot_binding_for_test__.sql");
+                }
+                if (AGENT_TRIGGER_RESOURCE.equals(location)) {
+                    return resourceOrMissing(agentTriggerSql, "db/sqlite/__missing_agent_trigger_for_test__.sql");
                 }
                 return super.getResource(location);
             }

@@ -223,3 +223,9 @@ Content-Type: application/json
 - `decision` 为 `ALLOW`/`DENY`；拒绝原因使用稳定代码：`MISSING_KEY`、`INVALID_KEY_FORMAT`、`KEY_NOT_FOUND`、`KEY_REVOKED`、`MAILBOX_NOT_FOUND`、`MAILBOX_OWNER_MISMATCH`、`MAILBOX_MISMATCH`、`READ_FORBIDDEN`、`RESOURCE_NOT_FOUND`、`ACCESS_DENIED`、`INVALID_INTERNAL_TOKEN`、`INVALID_MAILBOX_REF`、`REVOKE_ALL_FAILED`、`UNEXPECTED_ERROR`。
 - 审计只保存 Key 前缀和名称，不保存原始 Key 或哈希；短小或格式错误的候选值只记录 `invalid`。
 - 审计写入失败不会让已成功的读取失败；服务端记录告警日志。
+
+## 7. MCP 与触发 Hook
+
+同一把 Agent Key 也可以通过 Core 的 MCP 端点 `POST /mcp` 调用邮件工具（`smail_whoami`、`smail_list_messages`、`smail_search_messages`、`smail_get_message`、`smail_send_email`）。MCP 复用本文的 Key 鉴权、邮箱范围和发信规则。
+
+收信与定时事件可以通过 `agent_trigger` 唤醒内置 Bot 或 POST 到本地外部 Agent 的 Webhook。协议、签名和接口见 [Core MCP 网关与触发 Hook](mcp.md)。

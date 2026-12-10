@@ -19,12 +19,14 @@ import com.smartmail.mailbox.entity.MailboxItem;
 import com.smartmail.nativemail.NativeMailboxGuard;
 import com.smartmail.nativemail.NativeMailboxRepository;
 import com.smartmail.mailbox.mapper.MailboxItemMapper;
+import com.smartmail.trigger.AgentTriggerEvent;
 import com.smartmail.user.service.UserSettingService;
 import jakarta.mail.Address;
 import jakarta.mail.Message;
 import jakarta.mail.Session;
 import jakarta.mail.internet.*;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -63,6 +65,7 @@ public class ProviderMailService {
     private final TransactionTemplate tx;
     private final boolean ai;
     private final NativeSendMutex sendMutex;
+    private final ApplicationEventPublisher events;
     private final Set<Long> syncing = ConcurrentHashMap.newKeySet();
 
     ProviderMailService(AccountRepository accounts, ProviderMessageRepository links, GmailProvider gmail,
@@ -71,7 +74,8 @@ public class ProviderMailService {
                         MailMessageMapper messages, MailboxItemMapper items, MailRecipientMapper recipients,
                         MailAttachmentMapper attachments, AttachmentStorageConfig storage, AttachmentService attachmentService,
                         AnalysisService analysis, UserSettingService settings, TransactionTemplate tx,
-                        @Value("${smartmail.ai.enabled:true}") boolean ai, NativeSendMutex sendMutex) {
+                        @Value("${smartmail.ai.enabled:true}") boolean ai, NativeSendMutex sendMutex,
+                        ApplicationEventPublisher events) {
         this.accounts = accounts;
         this.links = links;
         this.gmail = gmail;
@@ -90,6 +94,7 @@ public class ProviderMailService {
         this.tx = tx;
         this.ai = ai;
         this.sendMutex = sendMutex;
+        this.events = events;
     }
 
     public List<Map<String, Object>> accounts() {
@@ -321,6 +326,13 @@ public class ProviderMailService {
         var entry = entry(account, message.getId(), change.folder(), change.read(), change.starred(), when);
         if (ai && "INBOX".equals(change.folder()) && Boolean.TRUE.equals(settings.ensure(account.userId()).getAiEnabled())) {
             analysis.createTask(entry.getId(), message.getId(), account.userId());
+        }
+        if ("INBOX".equals(change.folder())) {
+            // 事务提交后才通知触发引擎；回滚或重复同步不会唤醒 Bot 或外部 Agent。
+            events.publishEvent(AgentTriggerEvent.mail(
+                    account.userId(), account.id(), account.email(),
+                    entry.getId(), message.getId(), message.getSubject(), message.getSenderEmail(),
+                    change.folder(), when));
         }
         return 1;
     }

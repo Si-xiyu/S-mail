@@ -154,6 +154,20 @@ curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/$MAILBOX_ID \
 | `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES`、`SMARTMAIL_NATIVE_MAX_ATTACHMENTS` | 邮件大小和附件数量上限 |
 | `SMARTMAIL_NATIVE_DELIVERY_RETRY_DELAY_MS`、`SMARTMAIL_NATIVE_CLEANUP_ORPHANS` | 临时失败退避间隔与启动孤儿目录清理开关（默认关闭） |
 
+## MCP 与触发 Hook
+
+Core 在 `POST /mcp` 暴露 MCP Streamable HTTP（JSON-RPC 2.0），鉴权与 REST Agent API 相同：`X-SMail-Key: smk_...` 或 `Authorization: Bearer smk_...`。工具为 `smail_whoami`、`smail_list_messages`、`smail_search_messages`、`smail_get_message`、`smail_send_email`，邮箱范围由 Key 决定。协议与示例见 [Core MCP 网关与触发 Hook](./docs/api/mcp.md)。
+
+触发器通过登录会话管理：`GET/POST /api/v1/agent-triggers`、`PATCH/DELETE /api/v1/agent-triggers/{id}`、`POST /api/v1/agent-triggers/{id}/test`。`MAIL_RECEIVED` 在 Core 把新 INBOX 邮件写入库并提交后触发；`SCHEDULE` 用 6 段 cron，由 `smartmail.agent-triggers.tick-ms` 控制轮询间隔（默认 15 秒）。目标可以是内置 Bot（生成 `kind=run` 会话）或 Webhook（带 `X-SMail-Signature` 的 HMAC 投递）。
+
+本机一键演示（需要 Core、Server、Python Agent 已启动；Core 必须设置 `SMARTMAIL_AGENT_KEY_STUB_ENABLED=false`，否则发信校验走 stub 不认真实 Key）：
+
+```powershell
+powershell -NoProfile -File scripts/demo/run-demo.ps1
+```
+
+演示脚本与独立 MCP 客户端的说明见 [scripts/demo/README.md](./scripts/demo/README.md)。
+
 ## 真实邮箱联调
 
 先准备一个可用于授权的 Gmail 测试账号和一个可开通 IMAP/SMTP 的 QQ 测试账号。Google Cloud 项目中启用 Gmail API，设置 OAuth 同意屏幕并加入测试用户，创建 Web OAuth 客户端。回调地址须与应用配置相同，本地联调可先登记回环地址。本地回调可登记为 `http://127.0.0.1:5173/api/v1/mail-accounts/gmail/callback`，并作为 `SMARTMAIL_GMAIL_CALLBACK` 配置到后端，同时设置 `SMARTMAIL_GMAIL_CLIENT_ID` 和 `SMARTMAIL_GMAIL_CLIENT_SECRET`。从与回调相同的地址打开工作台，以便浏览器保留授权会话。QQ 通过邮箱设置开通 IMAP/SMTP 并生成邮箱授权码。通用连接可填写另一套 IMAP/SMTP 服务器的主机、端口和 TLS 方式，先调用连接测试再绑定。QQ 与通用连接会校验 SMTP 是否提供 `AUTH`，项目邮箱按部署配置处理。用户自填主机默认只能访问公网地址；内网邮件服务需要加入 `SMARTMAIL_PROVIDER_ALLOWED_HOSTS`，或在受控开发环境显式开启私网访问。凭据只通过本机或服务器的受限配置提供。

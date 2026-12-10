@@ -48,5 +48,8 @@ frontend/e2e/.artifacts/
 frontend/.tmp/
 frontend/.npm-cache/
 
+# Demo runtime logs
+scripts/demo/*.log
+
 # Local code-review notes
 .review/

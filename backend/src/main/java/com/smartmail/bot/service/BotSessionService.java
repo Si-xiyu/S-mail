@@ -49,7 +49,15 @@ public class BotSessionService {
     }
 
     public BotSession createChatSession(Long userId, String botId, String title) {
-        return insertChatSession(userId, botId, title, nowMicros());
+        return insertSession(userId, botId, title, KIND_CHAT, nowMicros());
+    }
+
+    /**
+     * 触发引擎唤醒内置 Bot 时使用：先建一个 kind=run 的会话，再把自动运行的一轮
+     * 对话追加进去。run 会话在 Bots 空间可按 kind 过滤查看，与人工 chat 分开。
+     */
+    public BotSession createRunSession(Long userId, String botId, String title) {
+        return insertSession(userId, botId, title, KIND_RUN, nowMicros());
     }
 
     public BotSession requireOwned(Long userId, Long sessionId) {
@@ -91,7 +99,7 @@ public class BotSessionService {
         LocalDateTime userNow;
         if (sessionId == null) {
             userNow = nowMicros();
-            session = insertChatSession(userId, BotCatalog.BUILTIN_BOT_ID, null, userNow);
+            session = insertSession(userId, BotCatalog.BUILTIN_BOT_ID, null, KIND_CHAT, userNow);
             firstUserMessage = true;
         } else {
             session = lockOwned(userId, sessionId);
@@ -194,14 +202,14 @@ public class BotSessionService {
         );
     }
 
-    private BotSession insertChatSession(Long userId, String botId, String title, LocalDateTime now) {
+    private BotSession insertSession(Long userId, String botId, String title, String kind, LocalDateTime now) {
         BotSession session = new BotSession();
         session.setUserId(userId);
         session.setBotId(botId);
         session.setTitle(title == null || title.isBlank()
                 ? DEFAULT_TITLE
                 : truncate(title.trim(), TITLE_COLUMN_MAX_CHARS));
-        session.setKind(KIND_CHAT);
+        session.setKind(kind);
         session.setCreatedAt(now);
         session.setUpdatedAt(now);
         // 新会话还没有消息，但以创建时间作为活动时间，保证列表排序稳定且可用索引。
