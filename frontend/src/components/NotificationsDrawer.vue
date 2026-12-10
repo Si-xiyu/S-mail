@@ -300,9 +300,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 遮罩只盖住内容区，不盖 rail：铃铛要能在抽屉打开时再次点击收起。 */
 .notifications-overlay {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--rail-width);
   z-index: 320;
   display: flex;
   justify-content: flex-end;
@@ -310,7 +314,7 @@ onBeforeUnmount(() => {
 }
 
 .notifications-drawer {
-  width: min(400px, 100vw);
+  width: min(400px, calc(100vw - var(--rail-width)));
   height: 100%;
   min-width: 0;
   display: flex;
