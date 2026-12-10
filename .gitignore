@@ -40,6 +40,9 @@ storage/attachments/*
 # Native mail server runtime
 server/storage/
 
+# Local Core runtime (client-side Core data, keys, logs)
+.local-core/
+
 # Browser regression artifacts and local temp
 frontend/e2e/.artifacts/
 frontend/.tmp/
