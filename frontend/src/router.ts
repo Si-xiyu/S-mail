@@ -54,6 +54,12 @@ const routes: RouteRecordRaw[] = [
     meta: { space: 'notifications' }
   },
   {
+    path: '/mail/approvals',
+    name: 'mail-approvals',
+    component: MailApp,
+    meta: { space: 'approvals' }
+  },
+  {
     path: '/mail/:pathMatch(.*)*',
     redirect: to => ({ path: '/mail/core', query: to.query })
   },

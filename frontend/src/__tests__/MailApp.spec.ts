@@ -117,7 +117,8 @@ const makeRouter = async (path: string) => {
       },
       { path: '/mail/agent-mail', component: { template: '<div />' }, meta: { space: 'agent-mail' } },
       { path: '/mail/bots', component: { template: '<div />' }, meta: { space: 'bots' } },
-      { path: '/mail/notifications', component: { template: '<div />' }, meta: { space: 'notifications' } }
+      { path: '/mail/notifications', component: { template: '<div />' }, meta: { space: 'notifications' } },
+      { path: '/mail/approvals', component: MailApp, meta: { space: 'approvals' } }
     ]
   })
   await router.push(path)
@@ -329,5 +330,18 @@ describe('MailApp route-level entry points', () => {
 
     expect(router.currentRoute.value.path.startsWith('/mail/core')).toBe(true)
     expect(useNotificationCenterStore().isOpen).toBe(true)
+  })
+
+  it('opens the approvals page from its own rail entry', async () => {
+    vi.mocked(apiClient.listSendApprovals).mockResolvedValue({
+      records: [], total: 0, page: 1, pageSize: 20
+    })
+    const { wrapper, router } = await mountApp('/mail/approvals', { withUser: true })
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/mail/approvals')
+    expect(wrapper.text()).toContain('发信审批')
+    expect(wrapper.find('.rail-item.active[aria-label="发信审批"]').exists()).toBe(true)
+    expect(wrapper.find('.approvals-page').exists()).toBe(true)
   })
 })

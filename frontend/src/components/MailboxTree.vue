@@ -305,7 +305,7 @@ const selectFolder = (accountId: number, folderId: string) => {
       </button>
       <button type="button" class="footer-action" @click="emit('accessClick')">
         <KeyRound :size="14" :stroke-width="1.5" />
-        Key 与发信审批
+        API Key
       </button>
     </footer>
   </aside>

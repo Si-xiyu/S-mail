@@ -8,6 +8,7 @@ import {
   Monitor,
   Moon,
   Settings,
+  ShieldCheck,
   Sun,
   UserRound,
   X,
@@ -23,6 +24,7 @@ export type WorkspaceSpace = 'core' | 'agent-mail' | 'bots'
 
 const props = defineProps<{
   activeSpace: WorkspaceSpace
+  approvalsActive?: boolean
   pendingCount?: number
 }>()
 
@@ -154,6 +156,23 @@ onUnmounted(() => {
     </div>
 
     <div class="rail-bottom">
+      <RouterLink
+        to="/mail/approvals"
+        class="rail-item rail-utility"
+        :class="{ active: props.approvalsActive }"
+        :aria-current="props.approvalsActive ? 'page' : undefined"
+        aria-label="发信审批"
+        title="发信审批"
+      >
+        <ShieldCheck :size="19" :stroke-width="1.5" />
+        <span class="utility-label">发信审批</span>
+        <span
+          v-if="(props.pendingCount ?? 0) > 0"
+          class="count-badge"
+          :aria-label="`${props.pendingCount} 项待审批`"
+        >{{ pendingCountText }}</span>
+      </RouterLink>
+
       <button
         ref="bellRef"
         type="button"
@@ -167,11 +186,6 @@ onUnmounted(() => {
       >
         <Bell :size="19" :stroke-width="1.5" />
         <span class="utility-label">通知</span>
-        <span
-          v-if="(props.pendingCount ?? 0) > 0"
-          class="count-badge"
-          :aria-label="`${props.pendingCount} 项待审批`"
-        >{{ pendingCountText }}</span>
       </button>
 
       <button type="button" class="rail-item rail-utility" aria-label="设置" title="设置" @click="openSettings">

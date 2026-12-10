@@ -5,7 +5,6 @@ import * as apiClient from '../api/client'
 import AccessControlDialog from '../components/AccessControlDialog.vue'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
-import { useNotificationCenterStore } from '../stores/notificationCenter'
 import type { MailApiKey, SendApproval } from '../types/mail'
 
 vi.mock('../api/client', () => ({
@@ -251,54 +250,10 @@ describe('AccessControlDialog', () => {
     expect(wrapper.text()).toContain('admin-agent')
   })
 
-  it('shows read-only approval details and links to Notifications', async () => {
-
-    const wrapper = mountDialog({ initialTab: 'approvals' })
-    await flushPromises()
-    await useMailboxAdminStore().loadApprovals('ALL')
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('季度复盘')
-    expect(wrapper.text()).toContain('alice@example.com')
-    expect(wrapper.text()).toContain('待审批')
-
-    await buttonByText(wrapper, '查看详情').trigger('click')
-    await flushPromises()
-    expect(apiClient.getSendApproval).toHaveBeenCalledWith('req-5')
-    expect(wrapper.text()).toContain('请查收本季度复盘。')
-    expect(wrapper.text()).toContain('report.pdf')
-
-    expect(wrapper.text()).not.toContain('批准并发送')
-    expect(wrapper.find('input[placeholder="拒绝原因（可选）"]').exists()).toBe(false)
-    const notificationsButton = buttonByText(wrapper, '在通知抽屉中处理审批')
-    expect(notificationsButton).toBeTruthy()
-    await notificationsButton.trigger('click')
-    expect(wrapper.emitted('update:modelValue')).toContainEqual([false])
-    expect(useNotificationCenterStore().isOpen).toBe(true)
-  })
-
-  it('uses the selected mailbox when opening from the account entry', async () => {
-    const store = useMailStore()
-    store.mailAccounts.push({
-      id: 2,
-      provider: 'GMAIL',
-      email: 'owner@gmail.com',
-      connected: true,
-      lastSyncedAt: null,
-      syncError: null
-    })
-
-    mountDialog({ initialAccountId: 2 })
-    await flushPromises()
-
-    expect(apiClient.listMailboxApiKeys).toHaveBeenCalledWith(2)
-  })
-
   it('keeps pending approval count available for sidebar and top bar', async () => {
-    mountDialog()
-    await flushPromises()
-
     const adminStore = useMailboxAdminStore()
+    await adminStore.loadApprovals('PENDING')
+
     expect(adminStore.pendingApprovalCount).toBe(1)
   })
 
@@ -308,9 +263,8 @@ describe('AccessControlDialog', () => {
       return approvalPage()
     })
 
-    mountDialog()
-    await flushPromises()
     const adminStore = useMailboxAdminStore()
+    await adminStore.loadApprovals('PENDING')
     expect(adminStore.pendingApprovalCount).toBe(1)
 
     await adminStore.loadApprovals('SUBMITTED')
@@ -384,26 +338,21 @@ describe('AccessControlDialog', () => {
     expect(adminStore.lastIssuedKey).toBeNull()
   })
 
-  it('shows a failed approval without a resubmit action', async () => {
-    vi.mocked(apiClient.listSendApprovals).mockResolvedValue(approvalPage([approval({ status: 'FAILED' })]))
-    const wrapper = mountDialog({ initialTab: 'approvals' })
-    await flushPromises()
-    expect(wrapper.text()).toContain('发送失败')
-    expect(wrapper.text()).not.toContain('确认重新提交')
-    expect(wrapper.text()).toContain('在通知抽屉中处理审批')
-  })
+  it('uses the selected mailbox when opening from the account entry', async () => {
+    const store = useMailStore()
+    store.mailAccounts.push({
+      id: 2,
+      provider: 'GMAIL',
+      email: 'owner@gmail.com',
+      connected: true,
+      lastSyncedAt: null,
+      syncError: null
+    })
 
-  it('downloads an approval attachment from the detail view', async () => {
-    vi.mocked(apiClient.downloadApprovalAttachment).mockResolvedValue(undefined)
-
-    const wrapper = mountDialog({ initialTab: 'approvals' })
-    await flushPromises()
-    await buttonByText(wrapper, '查看详情').trigger('click')
-    await flushPromises()
-    await wrapper.find('.attachment-link').trigger('click')
+    mountDialog({ initialAccountId: 2 })
     await flushPromises()
 
-    expect(apiClient.downloadApprovalAttachment).toHaveBeenCalledWith('req-5', 3, 'report.pdf')
+    expect(apiClient.listMailboxApiKeys).toHaveBeenCalledWith(2)
   })
 
   it('discards a stale native list after a create finishes', async () => {

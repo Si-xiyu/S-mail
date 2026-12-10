@@ -4,12 +4,9 @@ import { computed, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
-import { useNotificationCenterStore } from '../stores/notificationCenter'
 import type {
   BotSummary,
   MailApiKey,
-  SendApproval,
-  SendApprovalStatus,
   SendPolicy
 } from '../types/mail'
 
@@ -17,28 +14,19 @@ const props = withDefaults(defineProps<{
   modelValue: boolean
   embedded?: boolean
   initialAccountId?: number
-  initialTab?: 'keys' | 'approvals'
 }>(), {
-  initialAccountId: undefined,
-  initialTab: 'keys'
+  initialAccountId: undefined
 })
 
 const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const mailStore = useMailStore()
 const adminStore = useMailboxAdminStore()
-const notificationsStore = useNotificationCenterStore()
-
-const openNotifications = () => {
-  emit('update:modelValue', false)
-  notificationsStore.open()
-}
 
 onBeforeUnmount(() => {
   if (props.embedded) adminStore.clearLastIssuedKey()
 })
 
-const activeTab = ref<'keys' | 'approvals'>('keys')
 const selectedAccountId = ref<number | undefined>(undefined)
 const keyName = ref('')
 const readEnabled = ref(true)
@@ -47,9 +35,6 @@ const bots = ref<BotSummary[]>([])
 const selectedBotId = ref('')
 const issuing = ref(false)
 const revokingKeyId = ref<number | null>(null)
-const expandedApprovalId = ref<string | null>(null)
-const detailLoadingId = ref<string | null>(null)
-const approvalMailboxSelection = ref<number>(0)
 
 const accounts = computed(() => mailStore.mailAccounts)
 const selectedAccount = computed(() =>
@@ -57,9 +42,7 @@ const selectedAccount = computed(() =>
 const selectedKeys = computed(() =>
   selectedAccountId.value === undefined ? [] : adminStore.keysForAccount(selectedAccountId.value))
 const activeKeys = computed(() => selectedKeys.value.filter(key => key.status === 'ACTIVE'))
-const approvalTotalPages = computed(() => Math.max(1, Math.ceil(adminStore.approvalTotal / adminStore.approvalPageSize)))
 const revokedKeys = computed(() => selectedKeys.value.filter(key => key.status !== 'ACTIVE'))
-const pendingCount = computed(() => adminStore.pendingApprovalCount)
 const initialAccountMissing = computed(() =>
   props.initialAccountId !== undefined
   && accounts.value.length > 0
@@ -71,17 +54,6 @@ const issuedKeyForSelection = computed(() => {
 })
 const canIssue = computed(() =>
   Boolean(selectedAccount.value && keyName.value.trim() && !issuing.value))
-
-const statusLabels: Record<SendApprovalStatus, string> = {
-  PENDING: '待审批',
-  APPROVED: '已批准',
-  SUBMITTING: '正在提交',
-  SUBMITTED: '已发送',
-  FAILED: '发送失败',
-  UNKNOWN: '结果未知',
-  REJECTED: '已拒绝',
-  CANCELLED: '已取消'
-}
 
 const sendPolicyLabels: Record<SendPolicy, string> = {
   FORBIDDEN: '禁止发信',
@@ -125,37 +97,21 @@ const loadBots = async () => {
   }
 }
 
-const loadApprovals = async (
-  status: SendApprovalStatus | 'ALL' = adminStore.approvalStatusFilter,
-  page: number = 1
-) => {
-  try {
-    await adminStore.loadApprovals(status, page, adminStore.approvalPageSize)
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '无法读取发信审批')
-  }
-}
-
 watch(() => props.modelValue, open => {
   if (!open) return
-  activeTab.value = props.initialTab
   const preferred = props.initialAccountId
   selectedAccountId.value = preferred !== undefined
     ? (accounts.value.some(account => account.id === preferred) ? preferred : undefined)
     : accounts.value[0]?.id
-  approvalMailboxSelection.value = adminStore.approvalMailboxFilter || 0
   revokingKeyId.value = null
-  expandedApprovalId.value = null
   adminStore.clearLastIssuedKey()
   void loadBots()
-  if (activeTab.value === 'keys') void loadKeys()
-  void loadApprovals('PENDING')
+  void loadKeys()
 }, { immediate: true })
 
 watch(() => props.modelValue, open => {
   if (!open) {
     adminStore.clearLastIssuedKey()
-    expandedApprovalId.value = null
     revokingKeyId.value = null
     selectedBotId.value = ''
   }
@@ -175,17 +131,8 @@ watch(accounts, list => {
 watch(selectedAccountId, () => {
   selectedBotId.value = ''
   adminStore.clearLastIssuedKey()
-  if (activeTab.value === 'keys') void loadKeys()
+  void loadKeys()
 })
-
-watch(activeTab, tab => {
-  if (tab === 'keys') void loadKeys()
-  else void loadApprovals()
-})
-
-const switchToApprovals = () => {
-  activeTab.value = 'approvals'
-}
 
 const issueKey = async () => {
   if (selectedAccountId.value === undefined) {
@@ -251,98 +198,23 @@ const revokeKey = async (key: MailApiKey) => {
     revokingKeyId.value = null
   }
 }
-
-const approvalStatusLabel = (status: SendApprovalStatus) => statusLabels[status] || status
-
-const detailFor = (approval: SendApproval): SendApproval =>
-  adminStore.approvalDetails[approval.id] || approval
-
-const approvalBody = (approval: SendApproval): string => detailFor(approval).contentText || ''
-const approvalCc = (approval: SendApproval): string[] => detailFor(approval).cc || []
-const approvalBcc = (approval: SendApproval): string[] => detailFor(approval).bcc || []
-const approvalAttachments = (approval: SendApproval) => detailFor(approval).attachments || []
-const approvalRejectReason = (approval: SendApproval): string | null =>
-  detailFor(approval).rejectionReason || null
-const approvalCancelReason = (approval: SendApproval): string | null =>
-  detailFor(approval).cancelReason || null
-
-const toggleApprovalDetail = async (approval: SendApproval) => {
-  if (expandedApprovalId.value === approval.id) {
-    expandedApprovalId.value = null
-    return
-  }
-  expandedApprovalId.value = approval.id
-  if (adminStore.approvalDetails[approval.id]) return
-  detailLoadingId.value = approval.id
-  try {
-    await adminStore.loadApprovalDetail(approval.id)
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '无法读取审批详情')
-  } finally {
-    detailLoadingId.value = null
-  }
-}
-
-const downloadAttachment = async (approval: SendApproval, attachment: { id: number; fileName: string }) => {
-  try {
-    await apiClient.downloadApprovalAttachment(approval.id, attachment.id, attachment.fileName)
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '附件下载失败')
-  }
-}
-
-const refreshApprovals = () => {
-  void loadApprovals(adminStore.approvalStatusFilter, adminStore.approvalPage)
-}
-
-const changeApprovalStatus = () => {
-  void loadApprovals(adminStore.approvalStatusFilter, 1)
-}
-
-const changeApprovalPage = (page: number) => {
-  void loadApprovals(adminStore.approvalStatusFilter, page)
-}
-
-const changeApprovalMailbox = () => {
-  adminStore.approvalMailboxFilter = approvalMailboxSelection.value || undefined
-  void loadApprovals(adminStore.approvalStatusFilter, 1)
-}
 </script>
 
 <template>
   <component
     :is="embedded ? 'section' : dialog"
-    v-bind="embedded ? {} : { modelValue, title: 'Key 与发信审批', width: 'min(820px, 96vw)' }"
+    v-bind="embedded ? {} : { modelValue, title: 'API Key', width: 'min(820px, 96vw)' }"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <div v-if="!embedded" class="tab-bar" role="tablist" aria-label="权限页面">
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeTab === 'keys'"
-        :class="{ active: activeTab === 'keys' }"
-        @click="activeTab = 'keys'"
-      >API Key</button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeTab === 'approvals'"
-        :class="{ active: activeTab === 'approvals' }"
-        @click="switchToApprovals"
-      >
-        发信审批
-        <span v-if="pendingCount > 0" class="count-badge">{{ pendingCount }}</span>
-      </button>
-    </div>
 
-    <p v-if="activeTab === 'keys' && accounts.length === 0" class="empty-hint">
+    <p v-if="accounts.length === 0" class="empty-hint">
       还没有可用邮箱。请先在「邮箱账号」连接外部邮箱或创建一个原生邮箱。
     </p>
-    <p v-else-if="activeTab === 'keys' && initialAccountMissing" class="error-text">
+    <p v-else-if="initialAccountMissing" class="error-text">
       目标邮箱还没有出现在账号列表中。请刷新邮箱账号后再签发 Key，避免误操作其他邮箱。
     </p>
 
-    <template v-else-if="activeTab === 'keys'">
+    <template v-else>
       <section class="key-section">
         <label class="account-picker">
           <span>选择邮箱</span>
@@ -458,126 +330,16 @@ const changeApprovalMailbox = () => {
       </section>
     </template>
 
-    <template v-else>
-      <section class="approval-section">
-        <button type="button" class="link-btn" @click="openNotifications">
-          在通知抽屉中处理审批
-        </button>
-        <div class="approval-toolbar">
-          <label>
-            <span>状态</span>
-            <select v-model="adminStore.approvalStatusFilter" @change="changeApprovalStatus">
-              <option value="PENDING">待审批</option>
-              <option value="APPROVED">已批准</option>
-              <option value="SUBMITTING">正在提交</option>
-              <option value="SUBMITTED">已发送</option>
-              <option value="FAILED">发送失败</option>
-              <option value="UNKNOWN">结果未知</option>
-              <option value="REJECTED">已拒绝</option>
-              <option value="CANCELLED">已取消</option>
-              <option value="ALL">全部</option>
-            </select>
-          </label>
-          <label>
-            <span>邮箱</span>
-            <select v-model.number="approvalMailboxSelection" @change="changeApprovalMailbox">
-              <option :value="0">全部邮箱</option>
-              <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.email }}</option>
-            </select>
-          </label>
-          <button type="button" class="secondary-btn" :disabled="adminStore.approvalsLoading" @click="refreshApprovals">
-            {{ adminStore.approvalsLoading ? '读取中…' : '刷新' }}
-          </button>
-        </div>
-        <p class="hint">审批对象是 Agent 通过某把 Key 请求发送的一封具体邮件；批准后由服务端按 Key 的权限执行。</p>
-        <p v-if="adminStore.approvalsError" class="error-text">{{ adminStore.approvalsError }}</p>
-        <p v-else-if="adminStore.approvals.length === 0" class="empty-hint">
-          当前筛选条件下没有发信请求。
-        </p>
-        <ul v-else class="approval-list">
-          <li v-for="approval in adminStore.approvals" :key="approval.id" class="approval-card">
-            <div class="approval-head">
-              <div class="approval-title">
-                <span class="status-chip" :class="`status-${approval.status.toLowerCase()}`">
-                  {{ approvalStatusLabel(approval.status) }}
-                </span>
-                <strong>{{ approval.subject || '（无主题）' }}</strong>
-              </div>
-              <button type="button" class="link-btn" @click="toggleApprovalDetail(approval)">
-                {{ expandedApprovalId === approval.id ? '收起' : '查看详情' }}
-              </button>
-            </div>
-            <div class="approval-meta">
-              <span>发件邮箱：{{ approval.accountEmail }}</span>
-              <span>收件人：{{ approval.to.join('、') || '—' }}</span>
-              <span v-if="approval.apiKeyId">请求 Key：{{ approval.apiKeyId }}</span>
-              <span>请求时间：{{ formatTime(approval.requestedAt) }}</span>
-              <span v-if="approval.attachmentCount">附件：{{ approval.attachmentCount }} 个</span>
-              <span v-if="approval.decidedAt">处理时间：{{ formatTime(approval.decidedAt) }}</span>
-            </div>
-
-            <div v-if="expandedApprovalId === approval.id" class="approval-detail">
-              <p v-if="detailLoadingId === approval.id" class="hint">正在读取正文与附件…</p>
-              <template v-else>
-                <p v-if="approvalCc(approval).length">抄送：{{ approvalCc(approval).join('、') }}</p>
-                <p v-if="approvalBcc(approval).length">密送：{{ approvalBcc(approval).join('、') }}</p>
-                <pre class="mail-body">{{ approvalBody(approval) || '（正文为空）' }}</pre>
-                <div v-if="approvalAttachments(approval).length" class="attachment-list">
-                  <span>附件 {{ approvalAttachments(approval).length }} 个：</span>
-                  <button
-                    v-for="attachment in approvalAttachments(approval)"
-                    :key="attachment.id"
-                    type="button"
-                    class="attachment-link"
-                    @click="downloadAttachment(approval, attachment)"
-                  >{{ attachment.fileName }}（{{ Math.max(1, Math.round(attachment.fileSize / 1024)) }} KB）</button>
-                </div>
-                <p v-if="approval.executionStatus" class="execution-line">
-                  执行状态：{{ approval.executionStatus }}
-                  <span v-if="approval.executionError" class="error-text">{{ approval.executionError }}</span>
-                </p>
-              </template>
-            </div>
-            <p v-if="approvalRejectReason(approval)" class="rejection-line">拒绝原因：{{ approvalRejectReason(approval) }}</p>
-            <p v-if="approvalCancelReason(approval)" class="rejection-line">取消原因：{{ approvalCancelReason(approval) }}</p>
-          </li>
-        </ul>
-        <div v-if="adminStore.approvalTotal > adminStore.approvalPageSize" class="pagination-row">
-          <span>第 {{ adminStore.approvalPage }} / {{ approvalTotalPages }} 页 · 共 {{ adminStore.approvalTotal }} 条</span>
-          <button type="button" :disabled="adminStore.approvalPage <= 1" @click="changeApprovalPage(adminStore.approvalPage - 1)">上一页</button>
-          <button type="button" :disabled="adminStore.approvalPage >= approvalTotalPages" @click="changeApprovalPage(adminStore.approvalPage + 1)">下一页</button>
-        </div>
-      </section>
-    </template>
   </component>
 </template>
 
 <style scoped>
-.tab-bar { display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
-.tab-bar button {
-  border: 0;
-  background: transparent;
-  padding: 8px 12px;
-  font-size: 14px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-}
-.tab-bar button.active { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 600; }
-.count-badge {
-  margin-left: 4px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  background: var(--danger);
-  color: var(--bg-surface);
-  font-size: 11px;
-}
 .empty-hint { color: var(--text-secondary); font-size: 13px; }
 .hint { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 0 0 10px; }
 .warning-text { color: var(--warning-strong); font-size: 12px; }
 .error-text { color: var(--danger); font-size: 12px; }
 .account-picker { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); margin-bottom: 12px; }
-.account-picker select, .approval-toolbar select {
+.account-picker select {
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   min-height: 34px;
@@ -661,39 +423,4 @@ const changeApprovalMailbox = () => {
 .tag.policy-allowed { background: var(--success-soft); color: var(--success-strong); }
 .revoked-group { margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
 .revoked-group summary { cursor: pointer; }
-.approval-toolbar { display: flex; align-items: end; gap: 10px; margin-bottom: 8px; }
-.approval-toolbar label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
-.approval-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
-.approval-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-.approval-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.approval-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.status-chip { padding: 1px 8px; border-radius: var(--radius-xs); font-size: 11px; background: var(--bg-hover); color: var(--text-secondary); flex-shrink: 0; }
-.status-chip.status-pending { background: var(--warning-soft); color: var(--warning-strong); }
-.status-chip.status-sent, .status-chip.status-approved { background: var(--success-soft); color: var(--success-strong); }
-.status-chip.status-rejected, .status-chip.status-failed { background: var(--danger-soft); color: var(--danger); }
-.status-chip.status-executing { background: var(--bg-hover); color: var(--text-secondary); }
-.approval-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
-.approval-detail { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--text-secondary); }
-.approval-detail p { margin: 4px 0; }
-.mail-body {
-  max-height: 220px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px;
-  font-family: inherit;
-  font-size: 12px;
-}
-.attachment-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.attachment-link { border: 1px solid var(--border-strong); background: var(--bg-hover); border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; color: var(--text-secondary); }
-.status-chip.status-submitted { background: var(--success-soft); color: var(--success-strong); }
-.status-chip.status-submitting { background: var(--bg-hover); color: var(--text-secondary); }
-.execution-line { color: var(--text-secondary); }
-.rejection-line { color: var(--danger); }
-.pagination-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
-.pagination-row button { border: 1px solid var(--border-strong); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
-.pagination-row button:disabled { opacity: 0.45; cursor: default; }
 </style>

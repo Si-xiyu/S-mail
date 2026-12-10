@@ -15,13 +15,14 @@ import NativeMailboxDialog from '../components/NativeMailboxDialog.vue'
 import NotificationsDrawer from '../components/NotificationsDrawer.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import AgentMailPage from './AgentMailPage.vue'
+import ApprovalsPage from './ApprovalsPage.vue'
 import BotsPage from './BotsPage.vue'
 import { LAST_WORKSPACE_KEY, useNotificationCenterStore } from '../stores/notificationCenter'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 
 type WorkspaceSpace = 'core' | 'agent-mail' | 'bots'
-type RouteSpace = WorkspaceSpace | 'notifications'
+type RouteSpace = WorkspaceSpace | 'notifications' | 'approvals'
 
 const STANDARD_FOLDER_IDS = ['INBOX', 'DRAFTS', 'SENT', 'TRASH', 'JUNK', 'ARCHIVE']
 
@@ -38,7 +39,6 @@ const gmailResult = ref<'connected' | 'failed' | null>(null)
 const showAccessControl = ref(false)
 const showNativeMailboxes = ref(false)
 const accessInitialAccountId = ref<number | undefined>(undefined)
-const accessInitialTab = ref<'keys' | 'approvals'>('keys')
 const showHelp = ref(false)
 const syncing = ref(false)
 const lastSyncedAt = ref<Date | null>(null)
@@ -52,16 +52,17 @@ let lastLoadedScope = ''
 
 const space = computed<RouteSpace>(() => {
   const meta = route.meta.space
-  if (meta === 'agent-mail' || meta === 'bots' || meta === 'notifications') return meta
+  if (meta === 'agent-mail' || meta === 'bots' || meta === 'notifications' || meta === 'approvals') return meta
   return 'core'
 })
-// 通知不再是 rail 的一级空间；深链瞬间仍按原空间高亮铃铛。
-const activeSpace = computed<WorkspaceSpace>(() => (space.value === 'notifications' ? 'core' : space.value))
+// 通知与审批不是邮件空间；深链时 rail 的邮件空间退回 Core 高亮，审批按钮单独高亮。
+const activeSpace = computed<WorkspaceSpace>(() =>
+  (space.value === 'notifications' || space.value === 'approvals' ? 'core' : space.value))
 
 const recallWorkspacePath = (): string => {
   try {
     const saved = sessionStorage.getItem(LAST_WORKSPACE_KEY)
-    if (saved && saved.startsWith('/mail/') && !saved.startsWith('/mail/notifications')) return saved
+    if (saved && saved.startsWith('/mail/') && !saved.startsWith('/mail/notifications') && !saved.startsWith('/mail/approvals')) return saved
   } catch {
     // sessionStorage 不可用时回落到 Core。
   }
@@ -69,7 +70,7 @@ const recallWorkspacePath = (): string => {
 }
 
 const rememberWorkspace = (): void => {
-  if (space.value === 'notifications') return
+  if (space.value === 'notifications' || space.value === 'approvals') return
   try {
     sessionStorage.setItem(LAST_WORKSPACE_KEY, route.fullPath)
   } catch {
@@ -348,9 +349,8 @@ const handleUnauthorized = () => {
 
 const handleDraftChanged = () => mailStore.refreshDraftCount()
 
-const openAccessControl = (accountId?: number, tab: 'keys' | 'approvals' = 'keys') => {
+const openAccessControl = (accountId?: number) => {
   accessInitialAccountId.value = accountId
-  accessInitialTab.value = tab
   showAccessControl.value = true
 }
 
@@ -379,7 +379,7 @@ const manageNativeMailboxKeys = async (accountId: number) => {
   await mailStore.reloadMailAccounts().catch(() => {
     // Keep the requested account id; the dialog surfaces an empty account list.
   })
-  openAccessControl(accountId, 'keys')
+  openAccessControl(accountId)
 }
 
 const loadAccounts = async () => {
@@ -429,6 +429,7 @@ watch(pollInterval, value => {
   <div class="workspace-shell">
     <AppRail
       :active-space="activeSpace"
+      :approvals-active="space === 'approvals'"
       :pending-count="mailboxAdminStore.pendingApprovalCount"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
@@ -474,6 +475,7 @@ watch(pollInterval, value => {
       </template>
 
       <AgentMailPage v-else-if="space === 'agent-mail'" @open-settings="showSettings = true" />
+      <ApprovalsPage v-else-if="space === 'approvals'" />
       <BotsPage
         v-else-if="space === 'bots'"
         :initial-bot-id="botId"
@@ -494,7 +496,6 @@ watch(pollInterval, value => {
     <AccessControlDialog
       v-model="showAccessControl"
       :initial-account-id="accessInitialAccountId"
-      :initial-tab="accessInitialTab"
     />
     <NativeMailboxDialog
       v-model="showNativeMailboxes"
