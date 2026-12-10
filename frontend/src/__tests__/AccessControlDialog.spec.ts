@@ -5,6 +5,7 @@ import * as apiClient from '../api/client'
 import AccessControlDialog from '../components/AccessControlDialog.vue'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
+import { useNotificationCenterStore } from '../stores/notificationCenter'
 import type { MailApiKey, SendApproval } from '../types/mail'
 
 vi.mock('../api/client', () => ({
@@ -269,10 +270,11 @@ describe('AccessControlDialog', () => {
 
     expect(wrapper.text()).not.toContain('批准并发送')
     expect(wrapper.find('input[placeholder="拒绝原因（可选）"]').exists()).toBe(false)
-    const link = wrapper.get('a[href="/mail/notifications"]')
-    expect(link.text()).toBe('前往通知空间处理审批')
-    await link.trigger('click')
+    const notificationsButton = buttonByText(wrapper, '在通知抽屉中处理审批')
+    expect(notificationsButton).toBeTruthy()
+    await notificationsButton.trigger('click')
     expect(wrapper.emitted('update:modelValue')).toContainEqual([false])
+    expect(useNotificationCenterStore().isOpen).toBe(true)
   })
 
   it('uses the selected mailbox when opening from the account entry', async () => {
@@ -388,7 +390,7 @@ describe('AccessControlDialog', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('发送失败')
     expect(wrapper.text()).not.toContain('确认重新提交')
-    expect(wrapper.find('a[href="/mail/notifications"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('在通知抽屉中处理审批')
   })
 
   it('downloads an approval attachment from the detail view', async () => {

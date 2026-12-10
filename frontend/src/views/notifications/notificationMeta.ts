@@ -21,6 +21,12 @@ export interface NotificationCategoryMeta {
 
 export const NOTIFICATION_CATEGORIES: NotificationCategoryMeta[] = [
   {
+    id: 'all',
+    label: '全部',
+    description: '当前已接入数据源中的全部通知。',
+    source: 'approvals'
+  },
+  {
     id: 'pending',
     label: '待审批发信',
     description: 'Agent 通过 Key 请求发送、等待你决定的邮件。',
@@ -126,6 +132,30 @@ export const formatDateTime = (value?: string | null): string => {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString()
+}
+
+/**
+ * 抽屉条目用相对时间，超过一周回落到完整时间。
+ * now 可注入，便于测试不受运行时钟影响。
+ */
+export const formatRelativeTime = (
+  value: string | null | undefined,
+  now: number = Date.now()
+): string => {
+  if (!value) return '—'
+  const time = new Date(value).getTime()
+  if (Number.isNaN(time)) return value
+  const diff = now - time
+  if (diff < 0) return formatDateTime(value)
+  if (diff < 60_000) return '刚刚'
+  const minutes = Math.floor(diff / 60_000)
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  const days = Math.floor(hours / 24)
+  if (days === 1) return '昨天'
+  if (days < 7) return `${days} 天前`
+  return formatDateTime(value)
 }
 
 /** Key 属于凭证标识，列表中只展示可辨认的短 ID。 */

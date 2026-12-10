@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
+import { useNotificationCenterStore } from '../stores/notificationCenter'
 import type {
   BotSummary,
   MailApiKey,
@@ -26,6 +27,12 @@ const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const mailStore = useMailStore()
 const adminStore = useMailboxAdminStore()
+const notificationsStore = useNotificationCenterStore()
+
+const openNotifications = () => {
+  emit('update:modelValue', false)
+  notificationsStore.open()
+}
 
 onBeforeUnmount(() => {
   if (props.embedded) adminStore.clearLastIssuedKey()
@@ -453,9 +460,9 @@ const changeApprovalMailbox = () => {
 
     <template v-else>
       <section class="approval-section">
-        <RouterLink to="/mail/notifications" class="link-btn" @click="emit('update:modelValue', false)">
-          前往通知空间处理审批
-        </RouterLink>
+        <button type="button" class="link-btn" @click="openNotifications">
+          在通知抽屉中处理审批
+        </button>
         <div class="approval-toolbar">
           <label>
             <span>状态</span>

@@ -26,6 +26,8 @@ const props = defineProps<{
   actionError: string | null
   actionNotice: string | null
   downloadingAttachmentId: number | null
+  /** 抽屉内展开时使用：去掉固定宽度与独立滚动，交给外层单列列表。 */
+  inline?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -70,7 +72,11 @@ const fileSizeLabel = (size: number): string => {
 </script>
 
 <template>
-  <section class="notification-detail-pane" :aria-label="`${category.label}详情`">
+  <section
+    class="notification-detail-pane"
+    :class="{ inline: props.inline }"
+    :aria-label="`${category.label}详情`"
+  >
     <div v-if="category.source === 'unavailable'" class="detail-empty" role="status">
       <BellOff :size="28" :stroke-width="1.25" aria-hidden="true" />
       <h2>数据源尚未接入</h2>
@@ -280,6 +286,29 @@ const fileSizeLabel = (size: number): string => {
   flex-direction: column;
   background: var(--bg-surface);
   overflow: hidden;
+}
+
+/* 抽屉内展开：单列随内容增高，滚动交给抽屉列表。 */
+.notification-detail-pane.inline {
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 0;
+  height: auto;
+  background: transparent;
+  overflow: visible;
+}
+
+.inline .detail-head {
+  padding: 12px 0 8px;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.inline .detail-scroll {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 0 0 4px;
+  overflow: visible;
 }
 
 .detail-empty {

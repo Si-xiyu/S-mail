@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as apiClient from '../api/client'
 import DailyBriefingCard from '../components/DailyBriefingCard.vue'
 import MailApp from '../pages/MailApp.vue'
+import { LAST_WORKSPACE_KEY, useNotificationCenterStore } from '../stores/notificationCenter'
 import { useMailStore } from '../stores/mailStore'
 import type { MailAccount, MailDetail, MailboxItem, MailboxTreeAccount, MailboxTreeFolder } from '../types/mail'
 
@@ -170,6 +171,7 @@ describe('MailApp route-level entry points', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     storage.clear()
+    sessionStorage.clear()
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
@@ -302,5 +304,30 @@ describe('MailApp route-level entry points', () => {
 
     expect(wrapper.find('.account-unread').text()).toBe('1')
     expect(wrapper.findAll('.unread-count').some(node => node.text() === '1')).toBe(true)
+  })
+
+  it('opens the notification drawer from the deep link and returns to the last workspace', async () => {
+    sessionStorage.setItem(LAST_WORKSPACE_KEY, '/mail/agent-mail')
+    const { wrapper, router } = await mountApp('/mail/notifications')
+    await flushPromises()
+
+    const center = useNotificationCenterStore()
+    expect(center.isOpen).toBe(true)
+    expect(wrapper.find('.notifications-drawer').exists()).toBe(true)
+    expect(router.currentRoute.value.fullPath).toBe('/mail/agent-mail')
+
+    await wrapper.get('button[aria-label="关闭通知"]').trigger('click')
+    await flushPromises()
+
+    expect(center.isOpen).toBe(false)
+    expect(router.currentRoute.value.fullPath).toBe('/mail/agent-mail')
+  })
+
+  it('falls back to Core when the deep link has no recorded workspace', async () => {
+    const { router } = await mountApp('/mail/notifications')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path.startsWith('/mail/core')).toBe(true)
+    expect(useNotificationCenterStore().isOpen).toBe(true)
   })
 })

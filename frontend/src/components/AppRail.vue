@@ -13,12 +13,13 @@ import {
   X,
   AtSign
 } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useNotificationCenterStore } from '../stores/notificationCenter'
 import { useMailStore } from '../stores/mailStore'
 import { useTheme, type ThemeMode } from '../theme'
 
-export type WorkspaceSpace = 'core' | 'agent-mail' | 'bots' | 'notifications'
+export type WorkspaceSpace = 'core' | 'agent-mail' | 'bots'
 
 const props = defineProps<{
   activeSpace: WorkspaceSpace
@@ -31,9 +32,11 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const mailStore = useMailStore()
+const notificationsStore = useNotificationCenterStore()
 const { mode, resolvedTheme, setThemeMode } = useTheme()
 const accountOpen = ref(false)
 const accountRef = ref<HTMLElement | null>(null)
+const bellRef = ref<HTMLButtonElement | null>(null)
 
 const primarySpaces = [
   { id: 'core' as const, label: 'Core', to: '/mail/core', icon: Mail },
@@ -44,6 +47,16 @@ const primarySpaces = [
 const pendingCountText = computed(() => {
   const count = props.pendingCount ?? 0
   return count > 99 ? '99+' : String(count)
+})
+
+const toggleNotifications = () => {
+  notificationsStore.toggle()
+}
+
+// 抽屉收起后把焦点还给铃铛，键盘用户不会丢失位置。
+watch(() => notificationsStore.isOpen, open => {
+  if (open) return
+  void nextTick(() => bellRef.value?.focus())
 })
 
 const displayName = computed(() => mailStore.user?.name || '账户')
@@ -100,6 +113,7 @@ const openHelp = () => {
 
 const logout = () => {
   closeAccount()
+  notificationsStore.reset()
   mailStore.logout(true)
   void router.push('/auth/login')
 }
@@ -140,13 +154,16 @@ onUnmounted(() => {
     </div>
 
     <div class="rail-bottom">
-      <RouterLink
-        to="/mail/notifications"
+      <button
+        ref="bellRef"
+        type="button"
         class="rail-item rail-utility"
-        :class="{ active: props.activeSpace === 'notifications' }"
+        :class="{ active: notificationsStore.isOpen }"
         aria-label="通知"
         title="通知"
-        :aria-current="props.activeSpace === 'notifications' ? 'page' : undefined"
+        aria-controls="notifications-drawer"
+        :aria-expanded="notificationsStore.isOpen"
+        @click="toggleNotifications"
       >
         <Bell :size="19" :stroke-width="1.5" />
         <span class="utility-label">通知</span>
@@ -155,7 +172,7 @@ onUnmounted(() => {
           class="count-badge"
           :aria-label="`${props.pendingCount} 项待审批`"
         >{{ pendingCountText }}</span>
-      </RouterLink>
+      </button>
 
       <button type="button" class="rail-item rail-utility" aria-label="设置" title="设置" @click="openSettings">
         <Settings :size="19" :stroke-width="1.5" />

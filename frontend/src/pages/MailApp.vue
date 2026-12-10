@@ -12,19 +12,22 @@ import MailboxTree from '../components/MailboxTree.vue'
 import MailDetailDrawer from '../components/MailDetailDrawer.vue'
 import MailList from '../components/MailList.vue'
 import NativeMailboxDialog from '../components/NativeMailboxDialog.vue'
+import NotificationsDrawer from '../components/NotificationsDrawer.vue'
 import SettingsDialog from '../components/SettingsDialog.vue'
 import AgentMailPage from './AgentMailPage.vue'
 import BotsPage from './BotsPage.vue'
-import NotificationsPage from './NotificationsPage.vue'
+import { LAST_WORKSPACE_KEY, useNotificationCenterStore } from '../stores/notificationCenter'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
 
-type WorkspaceSpace = 'core' | 'agent-mail' | 'bots' | 'notifications'
+type WorkspaceSpace = 'core' | 'agent-mail' | 'bots'
+type RouteSpace = WorkspaceSpace | 'notifications'
 
 const STANDARD_FOLDER_IDS = ['INBOX', 'DRAFTS', 'SENT', 'TRASH', 'JUNK', 'ARCHIVE']
 
 const mailStore = useMailStore()
 const mailboxAdminStore = useMailboxAdminStore()
+const notificationsStore = useNotificationCenterStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -47,7 +50,47 @@ let lastPollCursor = ''
 let synchronizationInitialized = false
 let lastLoadedScope = ''
 
-const space = computed<WorkspaceSpace>(() => (route.meta.space as WorkspaceSpace) || 'core')
+const space = computed<RouteSpace>(() => {
+  const meta = route.meta.space
+  if (meta === 'agent-mail' || meta === 'bots' || meta === 'notifications') return meta
+  return 'core'
+})
+// 通知不再是 rail 的一级空间；深链瞬间仍按原空间高亮铃铛。
+const activeSpace = computed<WorkspaceSpace>(() => (space.value === 'notifications' ? 'core' : space.value))
+
+const recallWorkspacePath = (): string => {
+  try {
+    const saved = sessionStorage.getItem(LAST_WORKSPACE_KEY)
+    if (saved && saved.startsWith('/mail/') && !saved.startsWith('/mail/notifications')) return saved
+  } catch {
+    // sessionStorage 不可用时回落到 Core。
+  }
+  return '/mail/core'
+}
+
+const rememberWorkspace = (): void => {
+  if (space.value === 'notifications') return
+  try {
+    sessionStorage.setItem(LAST_WORKSPACE_KEY, route.fullPath)
+  } catch {
+    // 记录失败只影响深链回退，不阻断主流程。
+  }
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    if (space.value === 'notifications') {
+      // 深链保留：打开抽屉但不切换空间，URL 立即落到最近的工作台。
+      notificationsStore.open()
+      const target = recallWorkspacePath()
+      if (route.fullPath !== target) void router.replace(target)
+      return
+    }
+    rememberWorkspace()
+  },
+  { immediate: true }
+)
 const botId = computed(() => String(route.params.botId || '') || null)
 const openBotSession = (sessionId: number, selectedBotId: string, replace: boolean) => {
   const target = { name: 'mail-bots', params: { botId: selectedBotId, sessionId } }
@@ -297,6 +340,8 @@ const handleGmailCallback = () => {
 
 const handleUnauthorized = () => {
   window.clearInterval(pollTimer)
+  // 换会话前清掉通知缓存，避免下一个账号看到上一份数据。
+  notificationsStore.reset()
   mailStore.logout(false)
   void router.replace('/auth/login')
 }
@@ -383,7 +428,7 @@ watch(pollInterval, value => {
 <template>
   <div class="workspace-shell">
     <AppRail
-      :active-space="space"
+      :active-space="activeSpace"
       :pending-count="mailboxAdminStore.pendingApprovalCount"
       @settings-click="showSettings = true"
       @help-click="showHelp = true"
@@ -429,7 +474,6 @@ watch(pollInterval, value => {
       </template>
 
       <AgentMailPage v-else-if="space === 'agent-mail'" @open-settings="showSettings = true" />
-      <NotificationsPage v-else-if="space === 'notifications'" />
       <BotsPage
         v-else-if="space === 'bots'"
         :initial-bot-id="botId"
@@ -465,6 +509,9 @@ watch(pollInterval, value => {
       @sync-now="pollMailbox(true)"
     />
     <HelpDialog v-model="showHelp" />
+
+    <!-- 全局覆盖层：不放进任何空间的容器，避免被三栏裁剪。 -->
+    <NotificationsDrawer />
   </div>
 </template>
 
