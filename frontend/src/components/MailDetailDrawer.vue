@@ -781,16 +781,6 @@ const cancelAction = (action: AgentPendingAction) => {
   background: var(--bg-surface);
 }
 
-.embed-panel {
-  width: 100%;
-  height: 100%;
-  box-shadow: none;
-}
-
-.embed-panel .drawer-header {
-  justify-content: flex-end;
-}
-
 .empty-detail,
 .error-detail {
   display: flex;
@@ -830,6 +820,8 @@ const cancelAction = (action: AgentPendingAction) => {
 
 .drawer-panel {
   width: min(760px, 94vw);
+  max-width: 100%;
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -837,13 +829,28 @@ const cancelAction = (action: AgentPendingAction) => {
   box-shadow: -12px 0 35px var(--shadow-overlay);
 }
 
+.drawer-panel.embed-panel {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 100%;
+  box-shadow: none;
+}
+
 .drawer-header {
   min-height: 56px;
-  padding: 0 18px;
+  padding: 8px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--border);
+}
+
+.embed-panel .drawer-header {
+  justify-content: flex-end;
 }
 
 .drawer-header button,
@@ -857,6 +864,11 @@ const cancelAction = (action: AgentPendingAction) => {
   padding: 6px 10px;
   font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.drawer-header select {
+  max-width: 160px;
 }
 
 .danger-btn {
@@ -868,9 +880,15 @@ const cancelAction = (action: AgentPendingAction) => {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .drawer-content {
+  flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: 24px 30px 44px;
 }
@@ -879,13 +897,19 @@ h1 {
   margin: 0 0 18px;
   font-size: 22px;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .meta {
   display: grid;
-  grid-template-columns: 40px 1fr auto;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
+}
+
+.meta > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .meta small {
@@ -897,6 +921,7 @@ h1 {
 .meta time {
   color: var(--text-secondary);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .avatar {
@@ -966,13 +991,17 @@ h1 {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 10px;
 }
 
 .ai-title {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
   font-weight: 600;
   color: var(--text-primary);
   font-size: 14px;
@@ -1096,10 +1125,18 @@ h1 {
   line-height: 1.75;
   color: var(--text-primary);
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .html-body {
   white-space: normal;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.html-body :deep(img) {
+  max-width: 100%;
+  height: auto;
 }
 
 .thread details {
@@ -1372,6 +1409,7 @@ h1 {
 
 .agent-input-row input {
   flex: 1;
+  min-width: 0;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 8px 10px;

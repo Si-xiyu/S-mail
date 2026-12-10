@@ -254,7 +254,13 @@ const selectMail = async (itemId: number, accountId?: number) => {
 
   if (space.value !== 'core') return
   if (resolvedAccountId != null && isKnownAccount(resolvedAccountId)) {
-    lastLoadedScope = ''
+    if (
+      resolvedAccountId !== selectedAccountId.value
+      || resolvedFolder !== selectedFolder.value
+      || isUnresolvedFallback.value
+    ) {
+      lastLoadedScope = ''
+    }
     void router.push(coreLocation(resolvedAccountId, resolvedFolder, itemId))
     return
   }
@@ -533,22 +539,32 @@ watch(pollInterval, value => {
 }
 
 .mail-center {
-  flex: 1;
-  min-width: 340px;
+  flex: 1 1 320px;
+  min-width: 280px;
   height: 100%;
+  overflow: hidden;
 }
 
 .mail-detail {
-  flex: 0 0 var(--detail-width);
-  min-width: 360px;
+  flex: 0 1 var(--detail-width);
+  min-width: 320px;
+  max-width: 100%;
   height: 100%;
   border-left: 1px solid var(--border);
   background: var(--bg-surface);
+  overflow: hidden;
 }
 
 @media (max-width: 1100px) {
   .mail-detail {
     flex-basis: min(520px, 46vw);
+  }
+}
+
+@media (max-width: 920px) {
+  .mail-center,
+  .mail-detail {
+    min-width: 220px;
   }
 }
 </style>
