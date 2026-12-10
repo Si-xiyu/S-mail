@@ -20,6 +20,7 @@ vi.mock('../api/client', () => ({
     cursor: 'cursor'
   }),
   markMailRead: vi.fn().mockResolvedValue(undefined),
+  starMail: vi.fn().mockResolvedValue(undefined),
   aiPreSendCheck: vi.fn()
 }))
 
@@ -303,5 +304,31 @@ describe('workspace cross-account regression', () => {
     expect(store.error).toBeNull()
     expect(listWrapper.find('.error-state').exists()).toBe(false)
     expect(listWrapper.find('.mail-row').exists()).toBe(true)
+  })
+
+  it('keeps the star button in sync when the store mutates the shared detail cache', async () => {
+    const store = useMailStore()
+    const detail = detailFor(21, '星标同步')
+    vi.spyOn(store, 'getMailDetailByItem').mockResolvedValue(detail)
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+    // 缓存与详情组件共享同一个对象：store 先写缓存，组件不能再按旧值取反。
+    store.mailDetailCache.set(21, detail)
+
+    const wrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
+    await flushPromises()
+
+    const header = () => wrapper.find('.drawer-header')
+    await header().findAll('button').find(button => button.text().includes('标星'))!.trigger('click')
+    await flushPromises()
+
+    expect(apiClient.starMail).toHaveBeenCalledWith(21, true)
+    expect(header().text()).toContain('已标星')
+
+    await header().findAll('button').find(button => button.text().includes('已标星'))!.trigger('click')
+    await flushPromises()
+
+    expect(apiClient.starMail).toHaveBeenLastCalledWith(21, false)
+    expect(header().text()).not.toContain('已标星')
   })
 })

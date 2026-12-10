@@ -340,9 +340,12 @@ const sendReplyAnyway = async () => {
 
 const toggleStar = async () => {
   if (!detail.value) return
+  // 详情缓存与这里共享同一个对象，store 会先写缓存；目标状态必须在 await 前定下，
+  // 否则 await 之后读到的已经是新值，再取反会把界面翻回旧状态。
+  const next = !detail.value.starred
   try {
-    await mailStore.starMail(detail.value.itemId, !detail.value.starred)
-    detail.value.starred = !detail.value.starred
+    await mailStore.starMail(detail.value.itemId, next)
+    detail.value.starred = next
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '更新星标失败')
   }
