@@ -39,6 +39,7 @@ public class NativeServerStub implements AutoCloseable {
     private final AtomicInteger createFailures = new AtomicInteger();
     private final AtomicInteger createFailuresAfterCreating = new AtomicInteger();
     private final AtomicInteger submitFailuresAfterCreating = new AtomicInteger();
+    private final AtomicInteger deliverOnSubmit = new AtomicInteger();
     private volatile boolean failEveryDelete;
     private volatile boolean failEveryCreate;
     private volatile boolean failEverySubmit;
@@ -47,6 +48,7 @@ public class NativeServerStub implements AutoCloseable {
     private volatile String lastIdempotencyKey;
     private volatile String lastConfirmAddress;
     private volatile JsonNode lastSubmitRequest;
+    private volatile Runnable beforeSubmitResponse;
 
     public NativeServerStub() {
         this("test-server-token");
@@ -127,6 +129,11 @@ public class NativeServerStub implements AutoCloseable {
         submitFailuresAfterCreating.set(count);
     }
 
+    /** 提交响应直接返回终态 DELIVERED，模拟“Server 在响应里就给出终态”。 */
+    public void deliverNextSubmits(int count) {
+        deliverOnSubmit.set(count);
+    }
+
     public int submissionCount(String mailboxId) {
         return (int) submissions.values().stream().filter(item -> mailboxId.equals(item.mailboxId())).count();
     }
@@ -157,6 +164,11 @@ public class NativeServerStub implements AutoCloseable {
 
     public JsonNode lastSubmitRequest() {
         return lastSubmitRequest;
+    }
+
+    /** 在 Server 接受 submission、返回响应前执行一次，用于模拟 Core 落地前的并发状态变化。 */
+    public void beforeSubmitResponse(Runnable action) {
+        this.beforeSubmitResponse = action;
     }
 
     /** 模拟 Server 进入 DELETING，后续读取返回 409 MAILBOX_DELETING。 */
@@ -407,8 +419,13 @@ public class NativeServerStub implements AutoCloseable {
         var submission = new Submission(id, mailboxId, "QUEUED", recipients, results, 0, null,
                 "<" + UUID.randomUUID() + "@smail.test>", Instant.now().toString(),
                 Instant.now().toString(), null);
+        if (deliverOnSubmit.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
+            submission = submission.withStatus("DELIVERED");
+        }
         submissions.put(id, submission);
         if (key != null) idempotency.put(idempotencyIndex, id);
+        Runnable hook = beforeSubmitResponse;
+        if (hook != null) hook.run();
         if (submitFailuresAfterCreating.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
             error(exchange, 503, "UNAVAILABLE", "submit response lost");
             return;

@@ -4,11 +4,11 @@ import * as apiClient from '../api/client'
 import { useMailboxAdminStore } from './mailboxAdminStore'
 import type { Label, Mail, MailItem, User } from '../types'
 import type {
-  AdvancedSearchParams,
   AgentHealthResponse,
   DailyBriefingResponse,
   MailAccount,
   MailboxItem,
+  MailboxTreeAccount,
   MailDetail,
   MailSendResponse,
   NotificationPollResponse,
@@ -22,6 +22,9 @@ import type {
 
 export const STANDARD_FOLDER_IDS = ['INBOX', 'STARRED', 'SENT', 'DRAFTS', 'ARCHIVE', 'TRASH', 'JUNK']
 export const SMART_VIEW_IDS = ['VIEW_TODAY', 'VIEW_IMPORTANT', 'VIEW_UNREAD', 'VIEW_JUNK']
+
+/** 工作台视图接口支持的标准文件夹；其余（其他文件夹）走 mailbox/search 的 folder 参数。 */
+const WORKSPACE_VIEW_FOLDERS = new Set(['INBOX', 'SENT', 'DRAFTS', 'TRASH', 'JUNK', 'ARCHIVE'])
 
 const SMART_VIEW_MAP: Record<string, string> = {
   VIEW_TODAY: 'today',
@@ -43,19 +46,26 @@ export const useMailStore = defineStore('mail', () => {
   const briefingLoading = ref(false)
 
   const currentLabel = ref<string>('INBOX')
+  const currentAccountId = ref<number>()
   const mailAccounts = ref<MailAccount[]>([])
   const inboxAccountId = ref<number>()
   const connectedMailAccounts = computed(() => mailAccounts.value.filter(account => account.connected))
 
+  /** Core 左栏的账号级邮箱树，未读数以接口返回为准。 */
+  const mailboxTree = ref<MailboxTreeAccount[]>([])
+  const mailboxTreeLoading = ref(false)
+  const mailboxTreeError = ref<string | null>(null)
+  const mailboxTreeLoaded = ref(false)
+
 
   const labels = ref<Label[]>([
-    { id: 'INBOX', name: '收件箱', count: 0, color: '#1f2937' },
-    { id: 'STARRED', name: '标星', count: 0, color: '#f59e0b' },
-    { id: 'SENT', name: '已发送', count: 0, color: '#10b981' },
-    { id: 'DRAFTS', name: '邮箱草稿', count: 0, color: '#8b5cf6' },
-    { id: 'ARCHIVE', name: '归档', count: 0, color: '#64748b' },
-    { id: 'TRASH', name: '垃圾箱', count: 0, color: '#ef4444' },
-    { id: 'JUNK', name: '垃圾邮件', count: 0, color: '#6b7280' }
+    { id: 'INBOX', name: '收件箱', count: 0 },
+    { id: 'STARRED', name: '标星', count: 0 },
+    { id: 'SENT', name: '已发送', count: 0 },
+    { id: 'DRAFTS', name: '邮箱草稿', count: 0 },
+    { id: 'ARCHIVE', name: '归档', count: 0 },
+    { id: 'TRASH', name: '垃圾箱', count: 0 },
+    { id: 'JUNK', name: '垃圾邮件', count: 0 }
   ])
 
   const workspaceViews = ref<WorkspaceView[]>([
@@ -77,11 +87,11 @@ export const useMailStore = defineStore('mail', () => {
   const page = ref(1)
   const pageSize = ref(20)
   const searchQuery = ref('')
-  const advancedFilters = ref<AdvancedSearchParams>({})
   const unreadCount = ref(0)
   const localDraftCount = ref(0)
   let listRequestSeq = 0
   let accountsRequestSeq = 0
+  let treeRequestSeq = 0
   let sessionVersion = 0
 
   // ============ 计算属性 ============
@@ -104,19 +114,6 @@ export const useMailStore = defineStore('mail', () => {
       labels: [item.folder],
       hasAttachment: item.hasAttachment
     } as MailItem))
-  })
-
-  const hasActiveFilters = computed(() => {
-    const f = advancedFilters.value
-    return Boolean(
-      searchQuery.value.trim() ||
-      f.sender?.trim() ||
-      f.folder ||
-      f.categoryId !== undefined ||
-      f.read !== undefined ||
-      f.dateFrom ||
-      f.dateTo
-    )
   })
 
   // ============ 内部辅助 ============
@@ -225,6 +222,7 @@ export const useMailStore = defineStore('mail', () => {
     sessionVersion += 1
     listRequestSeq += 1
     accountsRequestSeq += 1
+    treeRequestSeq += 1
     if (callServer && localStorage.getItem('smartmail_token')) {
       void apiClient.logoutServer()
     }
@@ -243,11 +241,15 @@ export const useMailStore = defineStore('mail', () => {
     mailThreadCache.value.clear()
     dailyBriefing.value = null
     currentLabel.value = 'INBOX'
+    currentAccountId.value = undefined
     mailAccounts.value = []
+    mailboxTree.value = []
+    mailboxTreeLoading.value = false
+    mailboxTreeError.value = null
+    mailboxTreeLoaded.value = false
     inboxAccountId.value = undefined
     localDraftCount.value = 0
     searchQuery.value = ''
-    advancedFilters.value = {}
     total.value = 0
     page.value = 1
     unreadCount.value = 0
@@ -373,6 +375,64 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
+  /**
+   * 以账号 + 文件夹为范围加载列表。URL 是唯一范围来源，旧的无账号
+   * loadMailbox 仍保留给既有调用方，两者共享同一份列表状态。
+   */
+  const loadScopedMailbox = async (
+    accountId: number,
+    folder: string,
+    requestedPage: number = 1,
+    requestedPageSize: number = pageSize.value
+  ): Promise<void> => {
+    const requestId = ++listRequestSeq
+    isLoading.value = true
+    error.value = null
+    selectedItemIds.value = []
+    currentAccountId.value = accountId
+    try {
+      let result: apiClient.PageResponse<MailboxItem>
+      if (folder === 'STARRED') {
+        result = aiEnabled.value
+          ? await apiClient.listWorkspaceMailItems('starred', undefined, undefined, requestedPage, requestedPageSize, accountId)
+          : await apiClient.searchMailbox({ accountId, starred: true, page: requestedPage, pageSize: requestedPageSize })
+      } else if (aiEnabled.value && WORKSPACE_VIEW_FOLDERS.has(folder)) {
+        result = await apiClient.listWorkspaceMailItems(
+          folder.toLowerCase(), undefined, undefined, requestedPage, requestedPageSize, accountId
+        )
+      } else {
+        result = await apiClient.searchMailbox({
+          accountId,
+          ...(/^\d+$/.test(folder) ? { categoryId: Number(folder) } : { folder }),
+          page: requestedPage,
+          pageSize: requestedPageSize
+        })
+      }
+
+      if (requestId !== listRequestSeq) return
+      mailboxItems.value = result.records
+      total.value = result.total
+      pageSize.value = result.pageSize
+      page.value = result.page
+      currentLabel.value = folder
+    } catch (err) {
+      if (requestId !== listRequestSeq) return
+      error.value = err instanceof Error ? err.message : '加载邮箱失败'
+      throw err
+    } finally {
+      if (requestId === listRequestSeq) isLoading.value = false
+    }
+  }
+
+  const selectMailboxScope = async (
+    accountId: number,
+    folder: string,
+    requestedPage: number = 1
+  ): Promise<void> => {
+    searchQuery.value = ''
+    await loadScopedMailbox(accountId, folder, requestedPage)
+  }
+
   const loadStarredMails = async (requestedPage: number = 1): Promise<void> => {
     const requestId = ++listRequestSeq
     isLoading.value = true
@@ -397,28 +457,12 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   const searchMailbox = async (
-    keywordOrParams: string | AdvancedSearchParams,
+    keyword: string,
     requestedPage: number = 1
   ): Promise<void> => {
-    const params: AdvancedSearchParams = typeof keywordOrParams === 'string'
-      ? { ...advancedFilters.value, keyword: keywordOrParams.trim() }
-      : { ...keywordOrParams }
-    searchQuery.value = (params.keyword || '').trim()
-    advancedFilters.value = {
-      sender: params.sender,
-      folder: params.folder,
-      categoryId: params.categoryId,
-      read: params.read,
-      dateFrom: params.dateFrom,
-      dateTo: params.dateTo
-    }
-
-    if (!hasActiveFilters.value) {
-      if (currentLabel.value === 'STARRED') {
-        await loadStarredMails(requestedPage)
-      } else {
-        await loadMailbox(currentLabel.value, requestedPage, pageSize.value)
-      }
+    searchQuery.value = keyword.trim()
+    if (!searchQuery.value) {
+      await refreshToPage(requestedPage)
       return
     }
 
@@ -427,23 +471,19 @@ export const useMailStore = defineStore('mail', () => {
     error.value = null
     selectedItemIds.value = []
     try {
-      const fallbackFolder = !params.folder && STANDARD_FOLDER_IDS.includes(currentLabel.value) && currentLabel.value !== 'STARRED'
-        ? currentLabel.value
-        : params.folder
-      const fallbackCategoryId = params.categoryId ?? (/^\d+$/.test(currentLabel.value) ? Number(currentLabel.value) : undefined)
-      const fallbackStarred = params.starred ?? (currentLabel.value === 'STARRED' ? true : undefined)
-
-      const accountId = currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined
+      const folder = currentLabel.value === 'STARRED'
+        || SMART_VIEW_IDS.includes(currentLabel.value)
+        || /^\d+$/.test(currentLabel.value)
+        ? undefined
+        : currentLabel.value
+      const categoryId = /^\d+$/.test(currentLabel.value) ? Number(currentLabel.value) : undefined
+      const accountId = currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
       const result = await apiClient.searchMailbox({
         ...(accountId !== undefined ? { accountId } : {}),
         keyword: searchQuery.value,
-        folder: fallbackFolder,
-        categoryId: fallbackCategoryId,
-        starred: fallbackStarred,
-        sender: params.sender,
-        read: params.read,
-        dateFrom: params.dateFrom,
-        dateTo: params.dateTo,
+        folder,
+        categoryId,
+        starred: currentLabel.value === 'STARRED' ? true : undefined,
         page: requestedPage,
         pageSize: pageSize.value
       })
@@ -469,21 +509,53 @@ export const useMailStore = defineStore('mail', () => {
     if (user.value?.id === userId) {
       mailAccounts.value = accounts
       if (!accounts.some(account => account.id === inboxAccountId.value)) inboxAccountId.value = undefined
+      if (!accounts.some(account => account.id === currentAccountId.value)) currentAccountId.value = undefined
     }
+  }
+
+  /**
+   * 读取 Core 左栏的账号级邮箱树。
+   * silent 用于列表刷新后的计数同步：失败时保留旧树，不打断当前界面。
+   */
+  const loadMailboxTree = async (silent: boolean = false): Promise<void> => {
+    const requestId = ++treeRequestSeq
+    if (!silent) {
+      mailboxTreeLoading.value = true
+      mailboxTreeError.value = null
+    }
+    try {
+      const response = await apiClient.getMailboxTree()
+      if (requestId !== treeRequestSeq) return
+      mailboxTree.value = response.accounts
+      mailboxTreeError.value = null
+      mailboxTreeLoaded.value = true
+    } catch (err) {
+      if (requestId !== treeRequestSeq) return
+      if (silent) return
+      mailboxTreeError.value = err instanceof Error ? err.message : '加载邮箱树失败'
+      mailboxTreeLoaded.value = true
+      throw err
+    } finally {
+      if (requestId === treeRequestSeq && !silent) mailboxTreeLoading.value = false
+    }
+  }
+
+  const refreshMailboxTree = async (): Promise<void> => {
+    await loadMailboxTree(true)
   }
 
   const selectInboxAccount = async (accountId: number | undefined): Promise<void> => {
     inboxAccountId.value = accountId
-    if (hasActiveFilters.value) {
-      await searchMailbox({ ...advancedFilters.value, keyword: searchQuery.value })
-    } else {
-      await loadMailbox('INBOX')
-    }
+    currentAccountId.value = accountId
+    await loadMailbox('INBOX')
   }
 
   const clearSearch = async (): Promise<void> => {
     searchQuery.value = ''
-    advancedFilters.value = {}
+    if (currentAccountId.value !== undefined) {
+      await loadScopedMailbox(currentAccountId.value, currentLabel.value, 1)
+      return
+    }
     await selectLabel(currentLabel.value)
   }
 
@@ -493,15 +565,37 @@ export const useMailStore = defineStore('mail', () => {
     mailThreadCache.value.clear()
   }
 
-  const refreshCurrent = async (): Promise<void> => {
-    if (hasActiveFilters.value) {
-      await searchMailbox({ ...advancedFilters.value, keyword: searchQuery.value }, page.value)
+  const clearMailboxView = (): void => {
+    listRequestSeq += 1
+    isLoading.value = false
+    error.value = null
+    mailboxItems.value = []
+    selectedItemIds.value = []
+    total.value = 0
+    page.value = 1
+    currentAccountId.value = undefined
+    currentLabel.value = 'INBOX'
+    searchQuery.value = ''
+  }
+
+  const refreshToPage = async (requestedPage: number): Promise<void> => {
+    if (currentAccountId.value !== undefined) {
+      await loadScopedMailbox(currentAccountId.value, currentLabel.value, requestedPage, pageSize.value)
     } else if (currentLabel.value === 'STARRED') {
-      await loadStarredMails(page.value)
+      await loadStarredMails(requestedPage)
     } else {
-      await loadMailbox(currentLabel.value, page.value, pageSize.value)
+      await loadMailbox(currentLabel.value, requestedPage, pageSize.value)
+    }
+  }
+
+  const refreshCurrent = async (): Promise<void> => {
+    if (searchQuery.value) {
+      await searchMailbox(searchQuery.value, page.value)
+    } else {
+      await refreshToPage(page.value)
     }
     void refreshWorkspaceViews()
+    if (mailboxTreeLoaded.value) void refreshMailboxTree()
   }
 
   // ============ 详情与线程 ============
@@ -515,28 +609,50 @@ export const useMailStore = defineStore('mail', () => {
       if (cached) return cached
     }
     const version = sessionVersion
-    isLoading.value = true
-    error.value = null
     try {
       const item = mailboxItems.value.find(m => m.itemId === itemId)
       const scopedAccountId = accountId
         ?? item?.accountId
-        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
       const detail = await apiClient.getMailDetailByItem(itemId, scopedAccountId)
       if (version !== sessionVersion) return null
       mailDetailCache.value.set(itemId, detail)
       return detail
     } catch (err) {
-      if (version === sessionVersion) {
-        error.value = err instanceof Error ? err.message : '获取邮件详情失败'
-      }
-      return null
-    } finally {
-      if (version === sessionVersion) isLoading.value = false
+      if (version !== sessionVersion) return null
+      throw err
     }
   }
 
-  const getWorkspaceDetail = async (itemId: number, force: boolean = false): Promise<WorkspaceMailDetail | null> => {
+  /**
+   * 解析一封邮件所属的邮箱账号。用于简报、全局助手等只携带 itemId
+   * 的入口；查询失败或账号不在当前账号列表时返回 null。
+   */
+  const resolveMailAccount = async (
+    itemId: number
+  ): Promise<{ accountId: number; folder: string } | null> => {
+    const item = mailboxItems.value.find(candidate => candidate.itemId === itemId)
+    const cached = mailDetailCache.value.get(itemId) ?? workspaceDetailCache.value.get(itemId)
+    const localAccountId = item?.accountId ?? cached?.accountId
+    if (typeof localAccountId === 'number') {
+      return { accountId: localAccountId, folder: item?.folder ?? cached?.folder ?? 'INBOX' }
+    }
+
+    try {
+      const detail = await apiClient.getMailDetailByItem(itemId)
+      if (typeof detail.accountId !== 'number') return null
+      if (!mailAccounts.value.some(account => account.id === detail.accountId)) return null
+      return { accountId: detail.accountId, folder: detail.folder || 'INBOX' }
+    } catch {
+      return null
+    }
+  }
+
+  const getWorkspaceDetail = async (
+    itemId: number,
+    force: boolean = false,
+    accountId?: number
+  ): Promise<WorkspaceMailDetail | null> => {
     if (!force) {
       const cached = workspaceDetailCache.value.get(itemId)
       if (cached) return cached
@@ -544,8 +660,9 @@ export const useMailStore = defineStore('mail', () => {
     const version = sessionVersion
     try {
       const item = mailboxItems.value.find(m => m.itemId === itemId)
-      const scopedAccountId = item?.accountId
-        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+      const scopedAccountId = accountId
+        ?? item?.accountId
+        ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
       const detail = await apiClient.getWorkspaceMailItemDetail(itemId, scopedAccountId)
       if (version !== sessionVersion) return null
       workspaceDetailCache.value.set(itemId, detail)
@@ -568,7 +685,11 @@ export const useMailStore = defineStore('mail', () => {
     }
   }
 
-  const getMailThread = async (mailId: number, force: boolean = false): Promise<ThreadMessage[]> => {
+  const getMailThread = async (
+    mailId: number,
+    force: boolean = false,
+    accountId?: number
+  ): Promise<ThreadMessage[]> => {
     const cached = mailThreadCache.value.get(mailId)
     if (cached && !force) return cached
     const version = sessionVersion
@@ -576,13 +697,15 @@ export const useMailStore = defineStore('mail', () => {
       let thread: ThreadMessage[] = []
       try {
         const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
-        const scopedAccountId = matched?.accountId
-          ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        const scopedAccountId = accountId
+          ?? matched?.accountId
+          ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
         thread = await apiClient.getMailThread(mailId, scopedAccountId)
       } catch {
         const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
-        const scopedAccountId = matched?.accountId
-          ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        const scopedAccountId = accountId
+          ?? matched?.accountId
+          ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
         const current = await apiClient.getMailDetail(mailId, scopedAccountId)
         thread = [{
           mailId: current.mailId,
@@ -610,7 +733,7 @@ export const useMailStore = defineStore('mail', () => {
     try {
       const matched = mailboxItems.value.find(m => m.mailId === mailId || m.itemId === mailId)
       const scopedAccountId = matched?.accountId
-        ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined)
+        ?? (currentAccountId.value ?? (currentLabel.value === 'INBOX' ? inboxAccountId.value : undefined))
       const path = await apiClient.getMailPath(mailId, scopedAccountId)
       path.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime())
       if (version !== sessionVersion) return []
@@ -663,6 +786,7 @@ export const useMailStore = defineStore('mail', () => {
       if (item) item.read = read
       void refreshUnreadCounts()
       void refreshWorkspaceViews()
+      if (mailboxTreeLoaded.value) void refreshMailboxTree()
     } catch (err) {
       error.value = err instanceof Error ? err.message : '更新邮件状态失败'
       throw err
@@ -757,42 +881,6 @@ export const useMailStore = defineStore('mail', () => {
   }
 
   // ============ 分类与标签 ============
-  const addLabel = async (labelName: string, color: string = '#4f46e5'): Promise<void> => {
-    const category = await apiClient.createCategory(labelName, color)
-    labels.value.push({
-      id: category.id.toString(),
-      name: category.name,
-      count: 0,
-      color: category.color
-    })
-  }
-
-  const editLabel = async (labelId: string, name: string, color: string): Promise<void> => {
-    const categoryId = parseInt(labelId, 10)
-    if (isNaN(categoryId)) return
-    const updated = await apiClient.updateCategory(categoryId, { name, color })
-    const target = labels.value.find(l => l.id === labelId)
-    if (target) {
-      target.name = updated.name
-      target.color = updated.color
-    }
-    await refreshCurrent()
-  }
-
-  const deleteLabel = async (labelId: string): Promise<void> => {
-    const categoryId = parseInt(labelId, 10)
-    if (!isNaN(categoryId)) {
-      await apiClient.deleteCategory(categoryId)
-    }
-    const index = labels.value.findIndex(l => l.id === labelId)
-    if (index > -1) {
-      labels.value.splice(index, 1)
-    }
-    if (currentLabel.value === labelId) {
-      await selectLabel('INBOX')
-    }
-  }
-
   const changeItemCategory = async (itemId: number, categoryId: number): Promise<void> => {
     await apiClient.changeCategory(itemId, categoryId)
     mailDetailCache.value.delete(itemId)
@@ -862,7 +950,7 @@ export const useMailStore = defineStore('mail', () => {
 
   const selectLabel = async (label: string): Promise<void> => {
     searchQuery.value = ''
-    advancedFilters.value = {}
+    currentAccountId.value = undefined
     currentLabel.value = label
     if (label === 'STARRED') {
       await loadStarredMails()
@@ -975,11 +1063,20 @@ export const useMailStore = defineStore('mail', () => {
     aiEnabled,
     agentHealth,
     currentLabel,
+    currentAccountId,
     mailAccounts,
     connectedMailAccounts,
     inboxAccountId,
+    mailboxTree,
+    mailboxTreeLoading,
+    mailboxTreeError,
+    mailboxTreeLoaded,
+    loadMailboxTree,
+    refreshMailboxTree,
     reloadMailAccounts,
     selectInboxAccount,
+    selectMailboxScope,
+    loadScopedMailbox,
     labels,
     workspaceViews,
     mailboxItems,
@@ -993,8 +1090,6 @@ export const useMailStore = defineStore('mail', () => {
     page,
     pageSize,
     searchQuery,
-    advancedFilters,
-    hasActiveFilters,
     unreadCount,
     localDraftCount,
     currentMailItems,
@@ -1007,6 +1102,7 @@ export const useMailStore = defineStore('mail', () => {
     loadStarredMails,
     getMailDetail,
     getMailDetailByItem,
+    resolveMailAccount,
     getWorkspaceDetail,
     getMailThread,
     getMailPath,
@@ -1015,7 +1111,9 @@ export const useMailStore = defineStore('mail', () => {
     searchMailbox,
     clearSearch,
     refreshCurrent,
+    refreshToPage,
     clearMailCaches,
+    clearMailboxView,
     refreshWorkspaceViews,
     refreshAgentHealth,
     applyNotificationCounts,
@@ -1036,9 +1134,6 @@ export const useMailStore = defineStore('mail', () => {
     changeItemCategory,
     removeItemCategory,
     selectLabel,
-    addLabel,
-    editLabel,
-    deleteLabel,
     initializeCategories,
     updateSettings,
     dailyBriefing,

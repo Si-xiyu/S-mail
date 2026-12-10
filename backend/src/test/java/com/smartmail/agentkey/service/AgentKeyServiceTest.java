@@ -3,7 +3,10 @@ package com.smartmail.agentkey.service;
 import com.smartmail.agentkey.dto.AgentKeyResponse;
 import com.smartmail.agentkey.dto.IssueAgentKeyRequest;
 import com.smartmail.agentkey.entity.AgentApiKey;
+import com.smartmail.agentkey.entity.AgentKeyBotBinding;
 import com.smartmail.agentkey.mapper.AgentApiKeyMapper;
+import com.smartmail.agentkey.mapper.AgentKeyBotBindingMapper;
+import com.smartmail.bot.service.BotCatalog;
 import com.smartmail.common.exception.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,14 +32,17 @@ class AgentKeyServiceTest {
 
     private AgentApiKeyMapper keyMapper;
     private MailboxDirectory mailboxDirectory;
+    private AgentKeyBotBindingMapper bindingMapper;
     private AgentKeyService service;
 
     @BeforeEach
     void setUp() {
         keyMapper = mock(AgentApiKeyMapper.class);
         mailboxDirectory = mock(MailboxDirectory.class);
+        bindingMapper = mock(AgentKeyBotBindingMapper.class);
         service = new AgentKeyService(keyMapper, mailboxDirectory,
-                org.mockito.Mockito.mock(com.smartmail.nativemail.NativeMailboxRepository.class));
+                org.mockito.Mockito.mock(com.smartmail.nativemail.NativeMailboxRepository.class),
+                bindingMapper, new BotCatalog());
         when(mailboxDirectory.findOwned(1L, MailboxRef.account(10L)))
                 .thenReturn(Optional.of(new MailboxIdentity(MailboxRef.account(10L), 1L, "box@example.com", "PROJECT")));
         when(mailboxDirectory.find(MailboxRef.account(10L)))
@@ -64,6 +71,71 @@ class AgentKeyServiceTest {
         assertThat(stored.getKeyPrefix()).isEqualTo(issued.key().substring(0, 16));
         assertThat(stored.getReadAllowed()).isTrue();
         assertThat(stored.getSendPolicy()).isEqualTo("APPROVAL_REQUIRED");
+    }
+
+    @Test
+    void issuePersistsDeclaredBuiltinBotWithoutChangingPermissions() {
+        var issued = service.issue(1L, MailboxRef.account(10L),
+                new IssueAgentKeyRequest("bot-key", false, "FORBIDDEN", BotCatalog.BUILTIN_BOT_ID));
+
+        assertThat(issued.agentKey().bot()).isNotNull();
+        assertThat(issued.agentKey().bot().botId()).isEqualTo(BotCatalog.BUILTIN_BOT_ID);
+        assertThat(issued.agentKey().bot().name()).isEqualTo("SMail 助手");
+        // 绑定只用于归因，权限仍完全来自 Key 自身。
+        assertThat(issued.agentKey().permissions().read()).isFalse();
+        assertThat(issued.agentKey().permissions().sendPolicy()).isEqualTo("FORBIDDEN");
+
+        ArgumentCaptor<AgentKeyBotBinding> captor = ArgumentCaptor.forClass(AgentKeyBotBinding.class);
+        verify(bindingMapper).insert(captor.capture());
+        assertThat(captor.getValue().getKeyId()).isEqualTo(77L);
+        assertThat(captor.getValue().getBotId()).isEqualTo(BotCatalog.BUILTIN_BOT_ID);
+    }
+
+    @Test
+    void issueRejectsUnknownBotBeforePersistingTheKey() {
+        assertThatThrownBy(() -> service.issue(1L, MailboxRef.account(10L),
+                new IssueAgentKeyRequest("bot-key", true, "FORBIDDEN", "not-a-bot")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(404);
+
+        verify(keyMapper, never()).insert(any(AgentApiKey.class));
+        verify(bindingMapper, never()).insert(any(AgentKeyBotBinding.class));
+    }
+
+    @Test
+    void issueWithoutBotLeavesTheKeyExternalAndPersistsNoBinding() {
+        var issued = service.issue(1L, MailboxRef.account(10L),
+                new IssueAgentKeyRequest("external-key", true, "FORBIDDEN"));
+
+        assertThat(issued.agentKey().bot()).isNull();
+        verify(bindingMapper, never()).insert(any(AgentKeyBotBinding.class));
+    }
+
+    @Test
+    void listReturnsTheDeclaredBotOnlyForBoundKeys() {
+        AgentApiKey bound = key(1L, "bound", true, "FORBIDDEN", "ACTIVE");
+        AgentApiKey external = key(2L, "external", true, "FORBIDDEN", "ACTIVE");
+        when(keyMapper.listByMailbox(1L, "ACCOUNT", 10L)).thenReturn(List.of(bound, external));
+        when(bindingMapper.listByKeyIds(List.of(1L, 2L)))
+                .thenReturn(List.of(binding(1L, BotCatalog.BUILTIN_BOT_ID)));
+
+        List<AgentKeyResponse> keys = service.list(1L, MailboxRef.account(10L));
+
+        assertThat(keys).hasSize(2);
+        assertThat(keys.get(0).bot().name()).isEqualTo("SMail 助手");
+        assertThat(keys.get(1).bot()).isNull();
+    }
+
+    @Test
+    void listIgnoresAStaleBindingToAnUnknownBot() {
+        AgentApiKey bound = key(1L, "stale", true, "FORBIDDEN", "ACTIVE");
+        when(keyMapper.listByMailbox(1L, "ACCOUNT", 10L)).thenReturn(List.of(bound));
+        when(bindingMapper.listByKeyIds(List.of(1L)))
+                .thenReturn(List.of(binding(1L, "removed-bot")));
+
+        List<AgentKeyResponse> keys = service.list(1L, MailboxRef.account(10L));
+
+        assertThat(keys.get(0).bot()).isNull();
     }
 
     @Test
@@ -214,6 +286,14 @@ class AgentKeyServiceTest {
 
         assertThat(revoked).isEqualTo(3);
         verify(keyMapper).revokeAll(eq("ACCOUNT"), eq(10L), any(LocalDateTime.class), eq("native mailbox deleted"));
+    }
+
+    private AgentKeyBotBinding binding(Long keyId, String botId) {
+        AgentKeyBotBinding binding = new AgentKeyBotBinding();
+        binding.setKeyId(keyId);
+        binding.setBotId(botId);
+        binding.setBoundAt(LocalDateTime.now());
+        return binding;
     }
 
     private AgentApiKey key(Long id, String name, boolean read, String sendPolicy, String status) {

@@ -5,6 +5,7 @@ import * as apiClient from '../api/client'
 import AccessControlDialog from '../components/AccessControlDialog.vue'
 import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
 import { useMailStore } from '../stores/mailStore'
+import { useNotificationCenterStore } from '../stores/notificationCenter'
 import type { MailApiKey, SendApproval } from '../types/mail'
 
 vi.mock('../api/client', () => ({
@@ -19,7 +20,8 @@ vi.mock('../api/client', () => ({
   downloadApprovalAttachment: vi.fn(),
   listNativeMailboxes: vi.fn(),
   createNativeMailbox: vi.fn(),
-  deleteNativeMailbox: vi.fn()
+  deleteNativeMailbox: vi.fn(),
+  listBots: vi.fn()
 }))
 
 const key = (overrides: Partial<MailApiKey> = {}): MailApiKey => ({
@@ -69,6 +71,7 @@ const mountDialog = (props: Record<string, unknown> = {}) => mount(AccessControl
   props: { modelValue: true, ...props },
   global: {
     stubs: {
+      RouterLink: { props: ['to'], template: '<a :href="to" @click.prevent><slot /></a>' },
       'el-dialog': { template: '<div class="dialog-stub"><slot /></div>' }
     }
   }
@@ -92,6 +95,9 @@ describe('AccessControlDialog', () => {
       syncError: null
     }]
     vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([key()])
+    vi.mocked(apiClient.listBots).mockResolvedValue([
+      { id: 'builtin-assistant', name: 'SMail 助手', description: '内置邮件助手' }
+    ])
     vi.mocked(apiClient.listSendApprovals).mockResolvedValue(approvalPage())
     vi.mocked(apiClient.getSendApproval).mockResolvedValue(approvalDetail())
   })
@@ -129,6 +135,100 @@ describe('AccessControlDialog', () => {
     expect(wrapper.text()).toContain('关闭后无法再次查看')
   })
 
+  it('shows the declared Bot or external use on each key row', async () => {
+    vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([
+      key({ id: 11, name: 'bound-agent', bot: { botId: 'builtin-assistant', name: 'SMail 助手' } }),
+      key({ id: 12, name: 'external-agent', bot: null })
+    ])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const boundRow = wrapper.findAll('.key-row').find(row => row.text().includes('bound-agent'))!
+    const externalRow = wrapper.findAll('.key-row').find(row => row.text().includes('external-agent'))!
+    expect(boundRow.text()).toContain('SMail 助手')
+    expect(externalRow.text()).toContain('外部')
+    expect(apiClient.listBots).toHaveBeenCalled()
+  })
+
+  it('issues a key with an explicit optional Bot binding', async () => {
+    vi.mocked(apiClient.issueMailboxApiKey).mockResolvedValue({
+      key: key({
+        id: 15,
+        name: 'bot-agent',
+        bot: { botId: 'builtin-assistant', name: 'SMail 助手' }
+      }),
+      plaintextKey: 'smk_bot_secret'
+    })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('input[placeholder="例如 review-agent"]').setValue('bot-agent')
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    await buttonByText(wrapper, '签发 Key').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.issueMailboxApiKey).toHaveBeenCalledWith(1, {
+      name: 'bot-agent',
+      readEnabled: true,
+      sendPolicy: 'APPROVAL_REQUIRED',
+      botId: 'builtin-assistant'
+    })
+    expect(wrapper.text()).toContain('smk_bot_secret')
+  })
+
+  it('drops a stale Bot selection when switching mailboxes', async () => {
+    const store = useMailStore()
+    store.mailAccounts.push({
+      id: 2,
+      provider: 'GMAIL',
+      email: 'owner@gmail.com',
+      connected: true,
+      lastSyncedAt: null,
+      syncError: null
+    })
+    vi.mocked(apiClient.issueMailboxApiKey).mockResolvedValue({
+      key: key({ id: 16, accountId: 2, name: 'mailbox-two' }),
+      plaintextKey: 'smk_mailbox_two'
+    })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    await wrapper.find('select[aria-label="选择要管理 Key 的邮箱"]').setValue('2')
+    await wrapper.find('input[placeholder="例如 review-agent"]').setValue('mailbox-two')
+    await buttonByText(wrapper, '签发 Key').trigger('click')
+    await flushPromises()
+
+    expect(apiClient.issueMailboxApiKey).toHaveBeenCalledWith(2, {
+      name: 'mailbox-two',
+      readEnabled: true,
+      sendPolicy: 'APPROVAL_REQUIRED'
+    })
+  })
+
+  it('clears an unavailable Bot selection when the dialog is reopened', async () => {
+    vi.mocked(apiClient.listBots)
+      .mockResolvedValueOnce([{ id: 'builtin-assistant', name: 'SMail 助手', description: '内置邮件助手' }])
+      .mockResolvedValueOnce([])
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.find('select[aria-label="绑定内置 Bot"]').setValue('builtin-assistant')
+    expect((wrapper.find('select[aria-label="绑定内置 Bot"]').element as HTMLSelectElement).value)
+      .toBe('builtin-assistant')
+
+    await wrapper.setProps({ modelValue: false })
+    await flushPromises()
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+
+    expect((wrapper.find('select[aria-label="绑定内置 Bot"]').element as HTMLSelectElement).value).toBe('')
+  })
+
   it('revokes one key without touching the others', async () => {
     vi.mocked(apiClient.listMailboxApiKeys).mockResolvedValue([
       key(),
@@ -151,8 +251,7 @@ describe('AccessControlDialog', () => {
     expect(wrapper.text()).toContain('admin-agent')
   })
 
-  it('shows the concrete mail and approves it', async () => {
-    vi.mocked(apiClient.approveSendApproval).mockResolvedValue(approvalDetail({ status: 'SUBMITTED' }))
+  it('shows read-only approval details and links to Notifications', async () => {
 
     const wrapper = mountDialog({ initialTab: 'approvals' })
     await flushPromises()
@@ -169,31 +268,13 @@ describe('AccessControlDialog', () => {
     expect(wrapper.text()).toContain('请查收本季度复盘。')
     expect(wrapper.text()).toContain('report.pdf')
 
-    await buttonByText(wrapper, '批准并发送').trigger('click')
-    await flushPromises()
-
-    expect(apiClient.approveSendApproval).toHaveBeenCalledWith('req-5')
-    expect(wrapper.find('.status-chip').text()).toContain('已发送')
-  })
-
-  it('rejects a pending approval with an optional reason', async () => {
-    vi.mocked(apiClient.rejectSendApproval).mockResolvedValue(approvalDetail({
-      status: 'REJECTED',
-      rejectionReason: '语气需要调整'
-    }))
-
-    const wrapper = mountDialog({ initialTab: 'approvals' })
-    await flushPromises()
-    await useMailboxAdminStore().loadApprovals('ALL')
-    await flushPromises()
-
-    await wrapper.find('input[placeholder="拒绝原因（可选）"]').setValue('语气需要调整')
-    await buttonByText(wrapper, '拒绝').trigger('click')
-    await flushPromises()
-
-    expect(apiClient.rejectSendApproval).toHaveBeenCalledWith('req-5', { reason: '语气需要调整' })
-    expect(wrapper.text()).toContain('已拒绝')
-    expect(wrapper.text()).toContain('语气需要调整')
+    expect(wrapper.text()).not.toContain('批准并发送')
+    expect(wrapper.find('input[placeholder="拒绝原因（可选）"]').exists()).toBe(false)
+    const notificationsButton = buttonByText(wrapper, '在通知抽屉中处理审批')
+    expect(notificationsButton).toBeTruthy()
+    await notificationsButton.trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toContainEqual([false])
+    expect(useNotificationCenterStore().isOpen).toBe(true)
   })
 
   it('uses the selected mailbox when opening from the account entry', async () => {
@@ -303,17 +384,13 @@ describe('AccessControlDialog', () => {
     expect(adminStore.lastIssuedKey).toBeNull()
   })
 
-  it('offers retry for a failed approval', async () => {
+  it('shows a failed approval without a resubmit action', async () => {
     vi.mocked(apiClient.listSendApprovals).mockResolvedValue(approvalPage([approval({ status: 'FAILED' })]))
-    vi.mocked(apiClient.retrySendApproval).mockResolvedValue(approvalDetail({ status: 'SUBMITTING' }))
-
     const wrapper = mountDialog({ initialTab: 'approvals' })
     await flushPromises()
-    await buttonByText(wrapper, '确认重新提交').trigger('click')
-    await flushPromises()
-
-    expect(apiClient.retrySendApproval).toHaveBeenCalledWith('req-5')
-    expect(wrapper.text()).toContain('正在提交')
+    expect(wrapper.text()).toContain('发送失败')
+    expect(wrapper.text()).not.toContain('确认重新提交')
+    expect(wrapper.text()).toContain('在通知抽屉中处理审批')
   })
 
   it('downloads an approval attachment from the detail view', async () => {

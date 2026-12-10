@@ -1,8 +1,12 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS notification_state;
+DROP TABLE IF EXISTS bot_message;
+DROP TABLE IF EXISTS bot_session;
 DROP TABLE IF EXISTS agent_send_attachment;
 DROP TABLE IF EXISTS agent_send_request;
 DROP TABLE IF EXISTS agent_access_audit;
+DROP TABLE IF EXISTS agent_key_bot_binding;
 DROP TABLE IF EXISTS agent_api_key;
 DROP TABLE IF EXISTS native_submission;
 DROP TABLE IF EXISTS native_mailbox;
@@ -275,6 +279,14 @@ CREATE INDEX idx_agent_key_mailbox ON agent_api_key(user_id, mailbox_type, mailb
 CREATE INDEX idx_agent_key_mailbox_id ON agent_api_key(mailbox_type, mailbox_id, status);
 CREATE INDEX idx_agent_key_status ON agent_api_key(status);
 
+-- 可选的 Key → 内置 Bot 绑定。仅用于归因展示，不改变权限；没有行即外部使用。
+CREATE TABLE agent_key_bot_binding (
+    key_id BIGINT PRIMARY KEY,
+    bot_id VARCHAR(64) NOT NULL,
+    bound_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (key_id) REFERENCES agent_api_key(id) ON DELETE CASCADE
+);
+
 CREATE TABLE agent_access_audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     key_id BIGINT,
@@ -344,3 +356,28 @@ CREATE TABLE IF NOT EXISTS agent_send_attachment (
     FOREIGN KEY (request_id) REFERENCES agent_send_request(request_id) ON DELETE CASCADE
 );
 CREATE INDEX idx_agent_send_attachment_request ON agent_send_attachment(request_id);
+
+-- 内置 Bot 的会话与消息记录。kind=run 本轮只保留字段，不产生数据。
+CREATE TABLE IF NOT EXISTS bot_session (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    bot_id VARCHAR(64) NOT NULL,
+    title VARCHAR(200),
+    kind VARCHAR(16) NOT NULL DEFAULT 'chat',
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_message_at TIMESTAMP(6) NULL,
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_bot_session_user_bot ON bot_session(user_id, bot_id, last_message_at);
+
+CREATE TABLE IF NOT EXISTS bot_message (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id BIGINT NOT NULL,
+    role VARCHAR(16) NOT NULL,
+    content TEXT,
+    tool_calls TEXT,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_bot_message_session ON bot_message(session_id, created_at);

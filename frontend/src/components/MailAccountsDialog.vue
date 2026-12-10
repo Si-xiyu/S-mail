@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, resolveComponent, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
 import type { MailAccount, MailAccountProvider } from '../types/mail'
 import ImapSmtpConnectForm from './ImapSmtpConnectForm.vue'
 
-const props = defineProps<{ modelValue: boolean }>()
+const props = defineProps<{ modelValue: boolean
+  embedded?: boolean
+  gmailResult?: 'connected' | 'failed' | null }>()
+const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
+  gmailStart: []
   nativeClick: []
 }>()
 const mailStore = useMailStore()
@@ -16,6 +20,7 @@ const mailStore = useMailStore()
 const busy = ref(false)
 const loading = ref(false)
 const loadError = ref('')
+const gmailError = ref(false)
 const reconnectAccount = ref<MailAccount | null>(null)
 const formKey = ref(0)
 const formBusy = ref(false)
@@ -49,6 +54,7 @@ const loadAccounts = async () => {
 
 watch(() => props.modelValue, open => {
   reconnectAccount.value = null
+  gmailError.value = false
   formBusy.value = false
   formKey.value += 1
   if (open) {
@@ -58,13 +64,16 @@ watch(() => props.modelValue, open => {
 }, { immediate: true })
 
 const connectGmail = async () => {
+  if (busy.value || formBusy.value) return
   busy.value = true
+  gmailError.value = false
+  emit('gmailStart')
   try {
     const url = new URL(await apiClient.beginGmailAuthorization())
     if (url.origin !== 'https://accounts.google.com') throw new Error('Gmail 授权地址无效')
     window.location.assign(url.toString())
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '无法开始 Gmail 授权')
+  } catch {
+    gmailError.value = true
     busy.value = false
   }
 }
@@ -142,10 +151,9 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
-    title="邮箱账号"
-    width="min(680px, 94vw)"
+  <component
+    :is="embedded ? 'section' : dialog"
+    v-bind="embedded ? {} : { modelValue, title: '邮箱账号', width: 'min(680px, 94vw)' }"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <p v-if="loading" role="status">正在读取邮箱账号…</p>
@@ -206,8 +214,13 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
     <section class="connect-section">
       <h3>添加邮箱</h3>
       <p class="ai-data-notice">开启 AI 时，已同步的邮件可能由你在设置中配置的模型服务分析。</p>
+      <p v-if="gmailResult === 'connected'" role="status">Gmail 已连接</p>
+      <p v-else-if="gmailResult === 'failed'" class="gmail-error" role="alert">Gmail 授权未完成，请重新连接。</p>
+      <p v-if="gmailError" class="gmail-error" role="alert">无法开始 Gmail 授权，请重试或联系管理员检查配置。</p>
       <div class="gmail-row">
-        <el-button :disabled="busy || formBusy" @click="connectGmail">连接 Gmail（OAuth）</el-button>
+        <el-button :disabled="busy || formBusy" @click="connectGmail">
+          {{ gmailResult === 'failed' || gmailError ? '重新连接 Gmail' : '连接 Gmail（OAuth）' }}
+        </el-button>
         <span class="gmail-hint">使用 Google 账号授权，SMail 不保存你的 Google 密码。</span>
       </div>
       <ImapSmtpConnectForm
@@ -218,21 +231,21 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
         @busy-change="formBusy = $event"
       />
     </section>
-  </el-dialog>
+  </component>
 </template>
 
 <style scoped>
-.account-summary { margin: 0 0 12px; color: #475569; font-size: 13px; }
+.account-summary { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; }
 .accounts-list { display: grid; gap: 10px; margin: 0 0 4px; padding: 0; list-style: none; }
-.account-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }
+.account-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 .account-description { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
-.account-description span { font-size: 12px; color: #475569; }
-.account-description .account-error { color: #b91c1c; }
-.account-description .sync-feedback { color: #047857; }
-.native-manage-hint { color: #64748b; font-size: 12px; }
-.native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: #eef2ff; color: #4338ca; font-size: 11px; font-style: normal; }
+.account-description span { font-size: 12px; color: var(--text-secondary); }
+.account-description .account-error { color: var(--danger); }
+.account-description .sync-feedback { color: var(--success-strong); }
+.native-manage-hint { color: var(--text-secondary); font-size: 12px; }
+.native-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--bg-subtle); color: var(--text-secondary); font-size: 11px; font-style: normal; }
 .account-actions { flex-shrink: 0; display: flex; gap: 6px; }
-.empty-accounts { color: #64748b; font-size: 13px; }
+.empty-accounts { color: var(--text-secondary); font-size: 13px; }
 .native-entry {
   margin-top: 12px;
   display: flex;
@@ -240,16 +253,17 @@ const formatTime = (value: string | null) => value ? new Date(value).toLocaleStr
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  border: 1px dashed #c7d2fe;
+  border: 1px dashed var(--border-strong);
   border-radius: 10px;
   padding: 12px;
-  background: #f8faff;
+  background: var(--bg-panel);
 }
-.native-entry strong { font-size: 13px; color: #312e81; }
-.native-entry p { margin: 4px 0 0; font-size: 12px; color: #475569; line-height: 1.5; }
-.connect-section { margin-top: 20px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
-.connect-section h3 { margin: 0 0 10px; color: #111827; }
-.ai-data-notice { margin: 0 0 12px; color: #475569; font-size: 13px; line-height: 1.5; }
+.native-entry strong { font-size: 13px; color: var(--text-primary); }
+.native-entry p { margin: 4px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+.connect-section { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+.connect-section h3 { margin: 0 0 10px; color: var(--text-primary); }
+.ai-data-notice { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
 .gmail-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-.gmail-hint { color: #64748b; font-size: 12px; }
+.gmail-hint { color: var(--text-secondary); font-size: 12px; }
+.gmail-error { color: var(--danger); }
 </style>

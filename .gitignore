@@ -40,8 +40,10 @@ storage/attachments/*
 # Native mail server runtime
 server/storage/
 
-# Browser regression artifacts
+# Browser regression artifacts and local temp
 frontend/e2e/.artifacts/
+frontend/.tmp/
+frontend/.npm-cache/
 
 # Local code-review notes
 .review/

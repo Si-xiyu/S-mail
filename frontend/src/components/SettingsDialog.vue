@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, ref, watch } from 'vue'
+import { CircleCheck, CircleX } from 'lucide-vue-next'
+import { computed, ref, resolveComponent, watch } from 'vue'
 import * as apiClient from '../api/client'
 import { useMailStore } from '../stores/mailStore'
 import type { TestLlmResponse } from '../types/mail'
@@ -23,11 +24,14 @@ const LLM_PRESETS: LlmPreset[] = [
 
 const props = defineProps<{
   modelValue: boolean
+  embedded?: boolean
+  section?: 'ai' | 'account'
   pollInterval: number
   lastSyncedAt: Date | null
   syncing: boolean
 }>()
 
+const dialog = resolveComponent('el-dialog')
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'update:pollInterval': [value: number]
@@ -35,7 +39,7 @@ const emit = defineEmits<{
 }>()
 
 const mailStore = useMailStore()
-const activeTab = ref<'ai' | 'account' | 'sync'>('ai')
+const activeTab = ref<'ai' | 'account' | 'sync'>(props.section ?? 'ai')
 
 // 自定义大模型配置
 const llmProvider = ref('DEEPSEEK')
@@ -262,13 +266,12 @@ const submitPassword = async () => {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
-    title="系统设置"
-    width="580px"
+  <component
+    :is="embedded ? 'section' : dialog"
+    v-bind="embedded ? {} : { modelValue, title: '系统设置', width: '580px' }"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <div class="tabs">
+    <div v-if="!embedded" class="tabs">
       <button type="button" :class="{ active: activeTab === 'ai' }" @click="activeTab = 'ai'">AI 插件配置</button>
       <button type="button" :class="{ active: activeTab === 'account' }" @click="activeTab = 'account'">账户与安全</button>
       <button type="button" :class="{ active: activeTab === 'sync' }" @click="activeTab = 'sync'">邮件同步</button>
@@ -367,7 +370,9 @@ const submitPassword = async () => {
         </div>
 
         <div v-if="testResult" class="test-feedback" :class="testResult.ok ? 'ok' : 'err'">
-          {{ testResult.ok ? '✓' : '✕' }} {{ testResult.message }}
+          <CircleCheck v-if="testResult.ok" :size="13" :stroke-width="1.5" aria-hidden="true" />
+          <CircleX v-else :size="13" :stroke-width="1.5" aria-hidden="true" />
+          {{ testResult.message }}
         </div>
 
         <div class="llm-actions">
@@ -461,25 +466,25 @@ const submitPassword = async () => {
       </button>
     </section>
 
-    <template #footer>
+    <template v-if="!embedded" #footer>
       <button type="button" class="close-button" @click="emit('update:modelValue', false)">完成</button>
     </template>
-  </el-dialog>
+  </component>
 </template>
 
 <style scoped>
 .tabs {
   display: flex;
   gap: 8px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
   padding-bottom: 10px;
   margin-bottom: 14px;
 }
 
 .tabs button {
   border: 0;
-  background: #f3f4f6;
-  color: #4b5563;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
   border-radius: 8px;
   padding: 6px 12px;
   cursor: pointer;
@@ -487,8 +492,8 @@ const submitPassword = async () => {
 }
 
 .tabs button.active {
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
 }
 
 .settings-section {
@@ -502,27 +507,27 @@ const submitPassword = async () => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  color: #374151;
+  color: var(--text-primary);
 }
 
 .setting-row small {
   display: block;
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 12px;
   margin-top: 2px;
 }
 
 .setting-row select {
   padding: 6px 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
 }
 
 .llm-config-card {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px;
-  background: #fafafa;
+  background: var(--bg-panel);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -537,31 +542,31 @@ const submitPassword = async () => {
 
 .llm-header strong {
   font-size: 13px;
-  color: #111827;
+  color: var(--text-primary);
 }
 
 .llm-header small {
   display: block;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
   margin-top: 2px;
 }
 
 .key-badge {
   font-size: 11px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   white-space: nowrap;
 }
 
 .key-badge.configured {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-soft);
+  color: var(--success-strong);
 }
 
 .key-badge.empty {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning-strong);
 }
 
 .preset-bar {
@@ -571,19 +576,19 @@ const submitPassword = async () => {
 }
 
 .preset-chip {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
-  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: var(--radius-xs);
   padding: 4px 10px;
   font-size: 12px;
   cursor: pointer;
 }
 
 .preset-chip.active {
-  border-color: #4f46e5;
-  background: #eef2ff;
-  color: #4338ca;
+  border-color: var(--text-primary);
+  background: var(--bg-hover);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -601,15 +606,15 @@ const submitPassword = async () => {
 
 .field-item span {
   font-size: 12px;
-  color: #4b5563;
+  color: var(--text-secondary);
 }
 
 .field-item input {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 7px 10px;
   font-size: 13px;
-  background: #fff;
+  background: var(--bg-surface);
 }
 
 .key-input-row {
@@ -622,19 +627,22 @@ const submitPassword = async () => {
 }
 
 .test-feedback {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12px;
   padding: 6px 10px;
   border-radius: 6px;
 }
 
 .test-feedback.ok {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-soft);
+  color: var(--success-strong);
 }
 
 .test-feedback.err {
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .llm-actions {
@@ -656,26 +664,26 @@ const submitPassword = async () => {
 
 .primary-btn {
   border: 0;
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
 }
 
 .secondary-btn {
-  border: 1px solid #4f46e5;
-  background: #fff;
-  color: #4f46e5;
+  border: 1px solid var(--text-primary);
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .danger-btn {
-  border: 1px solid #fecaca;
-  background: #fff;
-  color: #dc2626;
+  border: 1px solid var(--danger);
+  background: var(--bg-surface);
+  color: var(--danger);
 }
 
 .ghost-btn {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .llm-actions button:disabled,
@@ -685,8 +693,8 @@ const submitPassword = async () => {
 }
 
 .health-box {
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
   font-size: 12px;
@@ -702,11 +710,11 @@ const submitPassword = async () => {
 }
 
 .health-line .ok {
-  color: #047857;
+  color: var(--success-strong);
 }
 
 .health-line .warn {
-  color: #b45309;
+  color: var(--warning-strong);
 }
 
 .inline-form,
@@ -720,7 +728,7 @@ const submitPassword = async () => {
 .password-form input {
   flex: 1;
   min-width: 160px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 7px 10px;
   font-size: 13px;
@@ -733,21 +741,21 @@ const submitPassword = async () => {
   border: 0;
   border-radius: 7px;
   padding: 8px 14px;
-  color: #fff;
-  background: #4f46e5;
+  color: var(--bg-surface);
+  background: var(--text-primary);
   cursor: pointer;
   font-size: 13px;
 }
 
 .divider {
   border: 0;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border);
   margin: 4px 0;
 }
 
 h4 {
   margin: 0;
   font-size: 14px;
-  color: #111827;
+  color: var(--text-primary);
 }
 </style>

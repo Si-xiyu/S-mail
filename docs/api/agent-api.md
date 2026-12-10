@@ -38,9 +38,12 @@ Content-Type: application/json
 {
   "name": "审批 Agent",
   "readAllowed": true,
-  "sendPolicy": "APPROVAL_REQUIRED"
+  "sendPolicy": "APPROVAL_REQUIRED",
+  "botId": "builtin-assistant"
 }
 ```
+
+`botId` 可选，省略时表示「外部使用」。存在时必须是 `GET /api/v1/bots` 返回的合法内置 Bot，否则返回 404 且不创建 Key。绑定只用于邮件头/审计的归因展示，不改变读取、发信或邮箱范围权限，也不会让外部客户端获得 Bot 的运行时身份。
 
 签发响应（`key` 只出现一次）：
 
@@ -70,11 +73,14 @@ Content-Type: application/json
       "createdAt": "2026-12-07T20:00:00",
       "lastUsedAt": null,
       "revokedAt": null,
-      "revokedReason": null
+      "revokedReason": null,
+      "bot": { "botId": "builtin-assistant", "name": "SMail 助手" }
     }
   }
 }
 ```
+
+没有绑定或历史 Key 未显式选择 Bot 时，`bot` 为 `null`。
 
 撤销单把 Key 返回 `{"code":0,"message":"success","data":null}`。`revoke-all` 返回 `{"code":0,"message":"success","data":{"revoked":2}}`。
 
@@ -99,11 +105,12 @@ export interface AgentKey {
   lastUsedAt?: string | null
   revokedAt?: string | null
   revokedReason?: string | null
+  bot?: { botId: string; name: string } | null
 }
 
 export async function issueAgentKey(
   mailboxId: number,
-  payload: { name: string; readAllowed: boolean; sendPolicy: SendPolicy }
+  payload: { name: string; readAllowed: boolean; sendPolicy: SendPolicy; botId?: string }
 ): Promise<{ key: string; agentKey: AgentKey }> {
   const response = await fetch(`/api/v1/mailboxes/ACCOUNT/${mailboxId}/agent-keys`, {
     method: 'POST',

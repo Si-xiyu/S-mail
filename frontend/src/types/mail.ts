@@ -83,6 +83,35 @@ export interface MailAccount {
   nativeMailboxId?: number | string | null
 }
 
+// ============ Account-level Mailbox Tree ============
+export type MailboxTreeProvider = 'IMAP' | 'GMAIL' | 'NATIVE'
+export type MailboxTreeFolderKind = 'standard' | 'other'
+
+/** GET /api/v1/mailbox/tree 的文件夹节点。 */
+export interface MailboxTreeFolder {
+  key: string
+  label: string
+  kind: MailboxTreeFolderKind
+  count: number
+  unreadCount: number
+}
+
+/** GET /api/v1/mailbox/tree 的账号节点。 */
+export interface MailboxTreeAccount {
+  accountId: number
+  email: string
+  provider: MailboxTreeProvider
+  displayName: string
+  connected: boolean
+  status: string
+  unreadCount: number
+  folders: MailboxTreeFolder[]
+}
+
+export interface MailboxTreeResponse {
+  accounts: MailboxTreeAccount[]
+}
+
 export interface ConnectMailAccountPayload {
   provider: Exclude<MailAccountProvider, 'GMAIL' | 'NATIVE'>
   email: string
@@ -156,12 +185,16 @@ export interface MailApiKey {
   lastUsedAt?: string | null
   revokedAt?: string | null
   revokedReason?: string | null
+  /** 签发时显式声明的内置 Bot；null/缺省表示外部使用，仅用于归因显示。 */
+  bot?: { botId: string; name: string } | null
 }
 
 export interface IssueMailApiKeyPayload {
   name: string
   readEnabled: boolean
   sendPolicy: SendPolicy
+  /** 可选的内置 Bot 绑定；不传表示外部使用。 */
+  botId?: string
 }
 
 export interface IssueMailApiKeyResponse {
@@ -191,6 +224,7 @@ export interface AgentKeyDto {
   lastUsedAt?: string | null
   revokedAt?: string | null
   revokedReason?: string | null
+  bot?: { botId: string; name: string } | null
 }
 
 export interface IssuedAgentKeyDto {
@@ -341,6 +375,31 @@ interface MailAccountSource {
   accountEmail?: string | null
 }
 
+// ============ Mailbox Tree ============
+/** GET /api/v1/mailbox/tree 的账号节点。provider 已被 Core 归一为 NATIVE / GMAIL / IMAP。 */
+export interface MailboxTreeAccount {
+  accountId: number
+  email: string
+  provider: MailboxTreeProvider
+  displayName: string
+  connected: boolean
+  status: string
+  unreadCount: number
+  folders: MailboxTreeFolder[]
+}
+
+export interface MailboxTreeFolder {
+  key: string
+  label: string
+  kind: MailboxTreeFolderKind
+  count: number
+  unreadCount: number
+}
+
+export interface MailboxTreeResponse {
+  accounts: MailboxTreeAccount[]
+}
+
 // ============ Mailbox Items ============
 export interface MailboxItem extends MailAccountSource {
   itemId: number
@@ -360,6 +419,23 @@ export interface MailboxItem extends MailAccountSource {
   categories?: CategoryBrief[]
   analysisStatus?: string
   riskLevel?: string
+}
+
+/**
+ * 单封邮件的外部 Key 使用归因。归因只来自允许的读取审计与精确匹配的已提交发信，
+ * 不携带 Bot 身份推断或完整 Key；bot 仅在该 Key 签发时显式绑定且确有真实记录时出现。
+ */
+export interface MailKeyAttributionEntry {
+  operation: 'READ_DETAIL' | 'SEND' | string
+  maskedKey: string | null
+  occurredAt: string
+  bot?: { botId: string; name: string } | null
+}
+
+export interface MailItemKeyAttribution {
+  itemId: number
+  accountId: number | null
+  entries: MailKeyAttributionEntry[]
 }
 
 export interface MailDetail extends MailAccountSource {
@@ -489,6 +565,56 @@ export interface NotificationPollResponse {
   cursor: string
 }
 
+// ============ Bots / Bot Sessions ============
+/** 内置 Bot 的稳定标识由 C2 的 GET /api/v1/bots 返回。 */
+export interface BotSummary {
+  id: string
+  name: string
+  description?: string | null
+}
+
+export type BotSessionKind = 'chat' | 'run'
+/** 中栏筛选：all/chat/run 对应 C2 的 ?kind= 参数。 */
+export type BotSessionFilter = 'all' | BotSessionKind
+
+/** 中栏会话摘要，字段与 BotSessionSummary 对齐。 */
+export interface BotSessionSummary {
+  id: number
+  botId: string
+  title: string
+  kind: BotSessionKind | string
+  preview?: string | null
+  lastMessageRole?: string | null
+  lastMessageAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 右栏消息，toolCalls 是 C2 原样透传的 JSON。 */
+export interface BotMessageView {
+  id: number
+  role: 'user' | 'assistant' | 'tool' | 'system' | string
+  content: string
+  toolCalls?: unknown
+  createdAt: string
+}
+
+export interface BotSessionDetail {
+  id: number
+  botId: string
+  title: string
+  kind: BotSessionKind | string
+  createdAt: string
+  updatedAt: string
+  lastMessageAt: string
+  messages: BotMessageView[]
+}
+
+export interface CreateBotSessionPayload {
+  title?: string
+  kind?: 'chat'
+}
+
 // ============ AI & Agent ============
 export interface AgentTaskResponse {
   task: string
@@ -540,6 +666,10 @@ export interface AgentChatResponse {
   fallbackReason?: string | null
   toolCalls: AgentToolCall[]
   pendingActions: AgentPendingAction[]
+  /** C2 回传的 Bot 会话 ID；与旧的动作 sessionId 不是同一个值。 */
+  botSessionId?: number | null
+  /** 助手消息落库失败时为 true，用户轮次已保留。 */
+  retryable?: boolean
 }
 
 export interface AgentActionExecuteResponse {

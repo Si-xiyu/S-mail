@@ -12,6 +12,7 @@ public record AgentKeyResponse(
         LocalDateTime createdAt,
         LocalDateTime lastUsedAt,
         LocalDateTime revokedAt,
-        String revokedReason
+        String revokedReason,
+        AgentKeyBotView bot
 ) {
 }

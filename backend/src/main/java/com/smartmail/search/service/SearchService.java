@@ -143,6 +143,15 @@ public class SearchService {
         if (val == null) return null;
         if (val instanceof LocalDateTime) return (LocalDateTime) val;
         if (val instanceof java.sql.Timestamp) return ((java.sql.Timestamp) val).toLocalDateTime();
+        // SQLite 的 TEXT 时间列经 JdbcTemplate 读取时是 String，按 ISO/空格两种格式兜底解析。
+        if (val instanceof CharSequence text) {
+            String normalized = text.toString().trim().replace(' ', 'T');
+            try {
+                return LocalDateTime.parse(normalized);
+            } catch (java.time.format.DateTimeParseException ignored) {
+                return null;
+            }
+        }
         return null;
     }
 }

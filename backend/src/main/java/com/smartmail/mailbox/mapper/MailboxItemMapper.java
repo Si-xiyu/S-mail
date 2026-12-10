@@ -57,6 +57,20 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             """)
     long countByAccountFolder(Long userId, Long accountId, String folder);
 
+    /**
+     * 大小写敏感的精确文件夹匹配。SQL 方言不同（MySQL/H2 用 BINARY 转换，
+     * SQLite 用默认 BINARY 排序规则），映射放在 mapper/MailboxItemMapper.xml。
+     */
+    List<MailboxItem> listByAccountFolderExact(@Param("userId") Long userId,
+                                               @Param("accountId") Long accountId,
+                                               @Param("folder") String folder,
+                                               @Param("limit") long limit,
+                                               @Param("offset") long offset);
+
+    long countByAccountFolderExact(@Param("userId") Long userId,
+                                   @Param("accountId") Long accountId,
+                                   @Param("folder") String folder);
+
     @Select("""
             SELECT * FROM mailbox_item
             WHERE user_id = #{userId}
@@ -75,13 +89,20 @@ public interface MailboxItemMapper extends BaseMapper<MailboxItem> {
             """)
     long countByFolder(Long userId, String folder);
 
+    List<MailboxItem> listByFolderExact(@Param("userId") Long userId,
+                                        @Param("folder") String folder,
+                                        @Param("limit") long limit,
+                                        @Param("offset") long offset);
+
+    long countByFolderExact(@Param("userId") Long userId, @Param("folder") String folder);
+
     @Select("""
             SELECT COUNT(*)
             FROM mailbox_item
             WHERE user_id = #{userId}
               AND deleted_flag = FALSE
               AND read_flag = FALSE
-              AND folder IN ('INBOX', 'JUNK')
+              AND UPPER(folder) IN ('INBOX', 'JUNK')
             """)
     long countUnread(Long userId);
 

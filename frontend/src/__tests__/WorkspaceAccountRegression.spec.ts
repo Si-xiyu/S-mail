@@ -22,6 +22,27 @@ vi.mock('../api/client', () => ({
   aiPreSendCheck: vi.fn()
 }))
 
+const detailFor = (itemId: number, subject: string): MailDetail => ({
+  itemId,
+  mailId: itemId + 80,
+  messageNo: `msg-${itemId}`,
+  senderEmail: 'alice@example.com',
+  replyTo: 'alice@example.com',
+  subject,
+  contentText: `${subject}正文`,
+  contentHtml: null,
+  folder: 'INBOX',
+  read: true,
+  starred: false,
+  priority: 'NORMAL',
+  sentAt: '2026-12-07T08:00:00',
+  recipients: ['writer@qq.com'],
+  attachments: [],
+  aiResults: [],
+  accountId: 7,
+  accountEmail: 'writer@qq.com'
+})
+
 const item = (overrides: Partial<MailboxItem> = {}): MailboxItem => ({
   itemId: 21,
   mailId: 101,
@@ -61,7 +82,7 @@ describe('workspace cross-account regression', () => {
     store.pageSize = 20
   })
 
-  it('keeps the account source, attachment mark and account filter across pagination', async () => {
+  it('keeps the account source and attachment mark while paging a scoped inbox', async () => {
     vi.mocked(apiClient.listWorkspaceMailItems).mockResolvedValue({
       records: [item({ itemId: 22, mailId: 102 })],
       total: 45,
@@ -69,19 +90,31 @@ describe('workspace cross-account regression', () => {
       pageSize: 20
     })
 
-    const wrapper = mount(MailList)
+    const wrapper = mount(MailList, { props: { selectedItemId: 21 } })
     await flushPromises()
 
     expect(wrapper.text()).toContain('writer@qq.com')
-    expect(wrapper.text()).toContain('📎')
-    expect((wrapper.find('select[aria-label="按邮箱账号筛选收件箱"]').element as HTMLSelectElement).value).toBe('7')
+    expect(wrapper.find('.attachment-icon').exists()).toBe(true)
+    expect(wrapper.find('.mail-row').classes()).toContain('selected')
+    expect(wrapper.find('select[aria-label="按邮箱账号筛选收件箱"]').exists()).toBe(false)
 
-    await wrapper.findAll('.header-right button').find(button => button.text() === '›')!.trigger('click')
+    await wrapper.find('button[aria-label="下一页"]').trigger('click')
     await flushPromises()
 
     expect(apiClient.listWorkspaceMailItems).toHaveBeenLastCalledWith(
       'inbox', undefined, undefined, 2, 20, 7
     )
+  })
+
+  it('carries the item account through the list selection event', async () => {
+    const store = useMailStore()
+    store.mailboxItems = [item({ accountId: 8, accountEmail: 'other@example.com' })]
+    const wrapper = mount(MailList)
+    await flushPromises()
+
+    await wrapper.find('.mail-row').trigger('click')
+
+    expect(wrapper.emitted('selectMail')).toEqual([[21, 8]])
   })
 
   it('replies with the account that received the original mail', async () => {
@@ -131,5 +164,83 @@ describe('workspace cross-account regression', () => {
       contentText: '收到，稍后回复。',
       parentMailId: 101
     }))
+  })
+
+  it('clears stale detail and shows a retryable local error', async () => {
+    const store = useMailStore()
+    const detail = detailFor(21, '恢复成功')
+    vi.spyOn(store, 'getMailDetailByItem')
+      .mockRejectedValueOnce(new Error('邮件服务暂不可用'))
+      .mockResolvedValue(detail)
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+
+    const wrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
+    await flushPromises()
+
+    expect(wrapper.find('.error-detail').text()).toContain('邮件服务暂不可用')
+    expect(wrapper.find('.drawer-content').exists()).toBe(false)
+    expect(store.error).toBeNull()
+    expect(store.isLoading).toBe(false)
+
+    await wrapper.find('.error-detail button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.error-detail').exists()).toBe(false)
+    expect(wrapper.find('h1').text()).toBe('恢复成功')
+    expect(store.getMailDetailByItem).toHaveBeenLastCalledWith(21, true, 7)
+  })
+
+  it('ignores a stale detail response after switching mails', async () => {
+    const store = useMailStore()
+    let resolveFirst!: (value: MailDetail) => void
+    let resolveSecond!: (value: MailDetail) => void
+    vi.spyOn(store, 'getMailDetailByItem')
+      .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve }))
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+
+    const wrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
+    await flushPromises()
+    await wrapper.setProps({ itemId: 22 })
+    await flushPromises()
+
+    resolveSecond(detailFor(22, '第二封'))
+    await flushPromises()
+    resolveFirst(detailFor(21, '第一封'))
+    await flushPromises()
+
+    expect(wrapper.find('h1').text()).toBe('第二封')
+    expect(store.currentAccountId).not.toBe(7)
+  })
+
+  it('ignores a late failure from mail A after mail B is open', async () => {
+    const store = useMailStore()
+    store.mailboxItems = [item()]
+    store.error = '列表请求错误'
+    let rejectFirst!: (reason?: unknown) => void
+    let resolveSecond!: (value: MailDetail) => void
+    vi.spyOn(store, 'getMailDetailByItem')
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve }))
+    vi.spyOn(store, 'getWorkspaceDetail').mockResolvedValue(null)
+    vi.spyOn(store, 'getMailThread').mockResolvedValue([])
+
+    const wrapper = mount(MailDetailDrawer, { props: { itemId: 21, accountId: 7, embedded: true } })
+    await flushPromises()
+    await wrapper.setProps({ itemId: 22 })
+    await flushPromises()
+
+    resolveSecond(detailFor(22, '第二封'))
+    await flushPromises()
+    rejectFirst(new Error('A 请求失败'))
+    await flushPromises()
+
+    expect(wrapper.find('h1').text()).toBe('第二封')
+    expect(wrapper.find('.error-detail').exists()).toBe(false)
+    expect(store.error).toBe('列表请求错误')
+    expect(store.isLoading).toBe(false)
+    expect(store.mailboxItems).toHaveLength(1)
   })
 })

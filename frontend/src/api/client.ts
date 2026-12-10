@@ -12,7 +12,12 @@ import type {
   AgentApprovalDetailDto,
   AgentApprovalSummaryDto,
   AgentKeyDto,
+  BotSessionDetail,
+  BotSessionFilter,
+  BotSessionSummary,
+  BotSummary,
   Category,
+  CreateBotSessionPayload,
   CreateNativeMailboxPayload,
   DailyBriefingResponse,
   ConnectMailAccountPayload,
@@ -26,6 +31,8 @@ import type {
   MailApiKey,
   MailDetail,
   MailboxItem,
+  MailboxTreeResponse,
+  MailItemKeyAttribution,
   MailSendResponse,
   NativeMailbox,
   NativeMailboxDeleteResult,
@@ -215,6 +222,16 @@ export async function listMailAccounts(): Promise<MailAccount[]> {
   return data.data
 }
 
+/**
+ * Core 左栏的账号级邮箱树：账号、标准文件夹、其他文件夹与各自未读数。
+ * 未读数为服务端聚合值，前端不自行累加。
+ */
+export async function getMailboxTree(): Promise<MailboxTreeResponse> {
+  const { data } = await http.get<ApiResponse<MailboxTreeResponse>>('/mailbox/tree')
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取邮箱树')
+  return { accounts: data.data?.accounts || [] }
+}
+
 export async function connectMailAccount(payload: ConnectMailAccountPayload): Promise<{ id: number }> {
   const { data } = await http.post<ApiResponse<{ id: number }>>('/mail-accounts', payload, { timeout: 45000 })
   if (data.code !== 0) throw new ApiError(data.message)
@@ -260,7 +277,8 @@ const mapAgentKey = (dto: AgentKeyDto): MailApiKey => ({
   createdAt: dto.createdAt,
   lastUsedAt: dto.lastUsedAt,
   revokedAt: dto.revokedAt,
-  revokedReason: dto.revokedReason
+  revokedReason: dto.revokedReason,
+  bot: dto.bot ?? null
 })
 
 const mailboxKeysPath = (accountId: number) => `/mailboxes/ACCOUNT/${accountId}/agent-keys`
@@ -278,7 +296,8 @@ export async function issueMailboxApiKey(
   const { data } = await http.post<ApiResponse<IssuedAgentKeyDto>>(mailboxKeysPath(accountId), {
     name: payload.name,
     readAllowed: payload.readEnabled,
-    sendPolicy: payload.sendPolicy
+    sendPolicy: payload.sendPolicy,
+    botId: payload.botId || undefined
   })
   if (data.code !== 0) throw new ApiError(data.message || '签发 API Key 失败')
   return {
@@ -444,6 +463,59 @@ export async function listMailbox(
     ...data.data,
     records: data.data.records || []
   }
+}
+
+/** 邮箱树读取统一使用「邮箱账号 API」一节的 getMailboxTree，避免重复实现。 */
+
+/**
+ * Agent Mail「All」聚合收件箱：服务端在一条作用域严格的查询里同时给出当前页和
+ * 准确总数，避免按地址逐个 OFFSET 扫描。可选 `accountId` 只取一个原生地址。
+ */
+export async function listAgentInbox(
+  page: number = 1,
+  pageSize: number = 20,
+  accountId?: number
+): Promise<PageResponse<MailboxItem>> {
+  const { data } = await http.get<ApiResponse<PageResponse<MailboxItem>>>('/mailbox/agent-inbox', {
+    params: { page, pageSize, accountId }
+  })
+  if (data.code !== 0) {
+    throw new ApiError(data.message || '加载 Agent 收件箱失败')
+  }
+  return {
+    ...data.data,
+    records: data.data.records || []
+  }
+}
+
+/** 单个账号 + 文件夹的邮件列表，供 Agent Mail 审阅视图使用。 */
+export async function listAccountMailbox(
+  accountId: number,
+  folder: string = 'INBOX',
+  page: number = 1,
+  pageSize: number = 20
+): Promise<PageResponse<MailboxItem>> {
+  const { data } = await http.get<ApiResponse<PageResponse<MailboxItem>>>('/mailbox', {
+    params: { accountId, folder, page, pageSize }
+  })
+  if (data.code !== 0) {
+    throw new ApiError(data.message || '加载 Agent 邮箱失败')
+  }
+  return {
+    ...data.data,
+    records: data.data.records || []
+  }
+}
+
+/** 单封邮件的外部 Key 使用归因，只返回当前用户同一邮箱内的真实事件。 */
+export async function getMailItemKeyAttribution(itemId: number): Promise<MailItemKeyAttribution> {
+  const { data } = await http.get<ApiResponse<MailItemKeyAttribution>>(
+    `/mailbox/items/${itemId}/key-attribution`
+  )
+  if (data.code !== 0) {
+    throw new ApiError(data.message || '无法读取 Key 归因')
+  }
+  return data.data
 }
 
 export async function getWorkspaceViews(): Promise<WorkspaceViewResponse> {
@@ -749,6 +821,43 @@ export async function retryMailAnalysis(itemId: number): Promise<{ status: strin
   return data.data
 }
 
+// ============ Bots & Bot 会话 ============
+export async function listBots(): Promise<BotSummary[]> {
+  const { data } = await http.get<ApiResponse<BotSummary[]>>('/bots')
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取 Bot 列表')
+  return data.data || []
+}
+
+export async function listBotSessions(
+  botId: string,
+  kind: BotSessionFilter = 'all'
+): Promise<BotSessionSummary[]> {
+  const { data } = await http.get<ApiResponse<BotSessionSummary[]>>(
+    `/bots/${encodeURIComponent(botId)}/sessions`,
+    { params: { kind } }
+  )
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取会话列表')
+  return data.data || []
+}
+
+export async function createBotSession(
+  botId: string,
+  payload: CreateBotSessionPayload = { kind: 'chat' }
+): Promise<BotSessionDetail> {
+  const { data } = await http.post<ApiResponse<BotSessionDetail>>(
+    `/bots/${encodeURIComponent(botId)}/sessions`,
+    payload
+  )
+  if (data.code !== 0) throw new ApiError(data.message || '无法创建会话')
+  return data.data
+}
+
+export async function getBotSession(sessionId: number): Promise<BotSessionDetail> {
+  const { data } = await http.get<ApiResponse<BotSessionDetail>>(`/sessions/${sessionId}`)
+  if (data.code !== 0) throw new ApiError(data.message || '无法读取会话')
+  return data.data
+}
+
 export async function getAgentHealth(): Promise<AgentHealthResponse> {
   const { data } = await http.get<ApiResponse<AgentHealthResponse>>('/agent/health')
   if (data.code !== 0) {
@@ -763,6 +872,8 @@ export async function chatWithAgent(payload: {
   message: string
   mailItemId?: number
   context?: Record<string, unknown>
+  /** C2 的 Bot 会话 ID；不传时由服务端新建。 */
+  botSessionId?: number
 }): Promise<AgentChatResponse> {
   const { data } = await http.post<ApiResponse<AgentChatResponse>>('/agent/chat', payload, {
     timeout: 35000

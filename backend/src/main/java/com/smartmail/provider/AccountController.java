@@ -8,6 +8,7 @@ import com.smartmail.common.security.UserContext;
 import com.smartmail.user.mapper.SysUserMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -23,6 +24,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/mail-accounts")
 class AccountController {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AccountController.class);
     private final ProviderMailService service;
     private final AccountRepository accounts;
     private final GmailProvider gmail;
@@ -89,29 +91,36 @@ class AccountController {
 
     @GetMapping("/gmail/callback")
     ResponseEntity<Void> callback(@RequestParam(required = false) String state, @RequestParam(required = false) String code,
+                                  @RequestParam(required = false) String error,
                                   HttpServletRequest request) {
         var session = request.getSession(false);
-        if (session == null) throw expired();
+        if (session == null) return gmailResult("failed");
         OAuthAttempt attempt;
         synchronized (session) {
             if (!(session.getAttribute("gmail-oauth") instanceof OAuthAttempt pending)
                     || !pending.state().equals(state) || System.currentTimeMillis() - pending.at() > 600_000) {
-                throw expired();
+                return gmailResult("failed");
             }
             session.removeAttribute("gmail-oauth");
             attempt = pending;
         }
-        requireActiveAttempt(attempt);
-        String result = "failed";
-        if (code != null) {
-            try {
-                var connected = gmail.exchange(code, attempt.verifier());
-                requireActiveAttempt(attempt);
-                accounts.bind(attempt.user(), "GMAIL", connected.email(), connected.refreshToken());
-                result = "connected";
-            } catch (RuntimeException ignored) { }
+        if (error != null || code == null || code.isBlank()) return gmailResult("failed");
+        try {
+            requireActiveAttempt(attempt);
+            var connected = gmail.exchange(code, attempt.verifier());
+            requireActiveAttempt(attempt);
+            accounts.bind(attempt.user(), "GMAIL", connected.email(), connected.refreshToken());
+            return gmailResult("connected");
+        } catch (RuntimeException ex) {
+            // HTTP client exception messages can contain the OAuth response body.
+            log.warn("Gmail OAuth callback failed ({})", ex.getClass().getSimpleName());
+            return gmailResult("failed");
         }
-        return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create("/mail?gmail=" + result)).build();
+    }
+
+    private ResponseEntity<Void> gmailResult(String result) {
+        return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create("/mail?gmail=" + result))
+                .cacheControl(CacheControl.noStore()).header("Referrer-Policy", "no-referrer").build();
     }
 
     private void requireActiveAttempt(OAuthAttempt attempt) {

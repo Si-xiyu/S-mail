@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { Bot, Clock, ListChecks, Newspaper, RefreshCw, Settings } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { useMailStore } from '../stores/mailStore'
 
@@ -38,7 +39,10 @@ const priorityLabel = (priority: string) => {
   <section class="briefing-card">
     <div class="briefing-bar">
       <div class="bar-left" @click="briefing && (expanded = !expanded)">
-        <span class="title">✨ 今日 AI 简报 & 待办</span>
+        <span class="title">
+          <Bot :size="14" :stroke-width="1.5" aria-hidden="true" />
+          今日 AI 简报 & 待办
+        </span>
         <span v-if="briefing" class="summary-chip">
           {{ briefing.mailCount }} 封近期邮件 · {{ briefing.unreadCount }} 未读 · {{ briefing.todos.length }} 项待办
         </span>
@@ -46,10 +50,13 @@ const priorityLabel = (priority: string) => {
       </div>
       <div class="bar-actions">
         <span v-if="briefing" class="mode-tag" :class="briefing.mode === 'llm' ? 'llm' : 'rules'">
-          {{ briefing.mode === 'llm' ? `🤖 ${briefing.model}` : '⚙ 规则模式' }}
+          <Bot v-if="briefing.mode === 'llm'" :size="11" :stroke-width="1.5" aria-hidden="true" />
+          <Settings v-else :size="11" :stroke-width="1.5" aria-hidden="true" />
+          {{ briefing.mode === 'llm' ? briefing.model : '规则模式' }}
         </span>
         <button type="button" class="gen-btn" :disabled="loading" @click="generate">
-          {{ loading ? '生成中…' : briefing ? '🔄 刷新简报' : '生成今日简报' }}
+          <RefreshCw v-if="briefing" :size="12" :stroke-width="1.5" aria-hidden="true" />
+          {{ loading ? '生成中…' : briefing ? '刷新简报' : '生成今日简报' }}
         </button>
         <button v-if="briefing" type="button" class="toggle-btn" @click="expanded = !expanded">
           {{ expanded ? '收起' : '展开' }}
@@ -65,14 +72,20 @@ const priorityLabel = (priority: string) => {
       </div>
 
       <div v-if="briefing.highlights.length" class="section">
-        <strong>📌 重点要闻</strong>
+        <strong>
+          <Newspaper :size="13" :stroke-width="1.5" aria-hidden="true" />
+          重点要闻
+        </strong>
         <ul>
           <li v-for="(h, idx) in briefing.highlights" :key="idx">{{ h }}</li>
         </ul>
       </div>
 
       <div v-if="briefing.todos.length" class="section">
-        <strong>✅ 待办事项（点击跳转邮件）</strong>
+        <strong>
+          <ListChecks :size="13" :stroke-width="1.5" aria-hidden="true" />
+          待办事项（点击跳转邮件）
+        </strong>
         <div class="todo-list">
           <button
             v-for="(todo, idx) in briefing.todos"
@@ -84,7 +97,10 @@ const priorityLabel = (priority: string) => {
           >
             <span class="prio-pill" :class="todo.priority.toLowerCase()">{{ priorityLabel(todo.priority) }}</span>
             <span class="todo-title">{{ todo.title }}</span>
-            <small v-if="todo.deadline" class="deadline">⏰ {{ todo.deadline }}</small>
+            <small v-if="todo.deadline" class="deadline">
+              <Clock :size="11" :stroke-width="1.5" aria-hidden="true" />
+              {{ todo.deadline }}
+            </small>
           </button>
         </div>
       </div>
@@ -95,9 +111,9 @@ const priorityLabel = (priority: string) => {
 <style scoped>
 .briefing-card {
   margin: 10px 14px 4px;
-  border: 1px solid #e0e7ff;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  background: linear-gradient(180deg, #f8faff 0%, #ffffff 100%);
+  background: var(--bg-surface);
 }
 
 .briefing-bar {
@@ -120,20 +136,20 @@ const priorityLabel = (priority: string) => {
 .title {
   font-size: 13px;
   font-weight: 600;
-  color: #312e81;
+  color: var(--text-primary);
 }
 
 .summary-chip {
   font-size: 12px;
   padding: 2px 8px;
-  border-radius: 999px;
-  background: #eef2ff;
-  color: #4338ca;
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
 }
 
 .hint {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
 }
 
 .bar-actions {
@@ -145,17 +161,17 @@ const priorityLabel = (priority: string) => {
 .mode-tag {
   font-size: 11px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
 }
 
 .mode-tag.llm {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--success-soft);
+  color: var(--success-strong);
 }
 
 .mode-tag.rules {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning-strong);
 }
 
 .gen-btn {
@@ -163,8 +179,8 @@ const priorityLabel = (priority: string) => {
   border-radius: 7px;
   padding: 5px 11px;
   font-size: 12px;
-  background: #4f46e5;
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-surface);
   cursor: pointer;
 }
 
@@ -173,9 +189,9 @@ const priorityLabel = (priority: string) => {
 }
 
 .toggle-btn {
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   border-radius: 6px;
   padding: 4px 9px;
   font-size: 12px;
@@ -184,7 +200,7 @@ const priorityLabel = (priority: string) => {
 
 .briefing-body {
   padding: 0 14px 12px;
-  border-top: 1px solid #eef2ff;
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -193,15 +209,15 @@ const priorityLabel = (priority: string) => {
 .overview {
   margin: 10px 0 0;
   font-size: 13px;
-  color: #1f2937;
+  color: var(--text-primary);
   line-height: 1.5;
 }
 
 .fallback-note {
   font-size: 12px;
-  color: #92400e;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--warning-strong);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
   border-radius: 6px;
   padding: 5px 10px;
 }
@@ -209,7 +225,7 @@ const priorityLabel = (priority: string) => {
 .section strong {
   display: block;
   font-size: 12px;
-  color: #374151;
+  color: var(--text-primary);
   margin-bottom: 5px;
 }
 
@@ -217,7 +233,7 @@ const priorityLabel = (priority: string) => {
   margin: 0;
   padding-left: 18px;
   font-size: 12px;
-  color: #4b5563;
+  color: var(--text-secondary);
   line-height: 1.6;
 }
 
@@ -232,36 +248,36 @@ const priorityLabel = (priority: string) => {
   align-items: center;
   gap: 8px;
   text-align: left;
-  border: 1px solid #e5e7eb;
-  background: #fff;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
   border-radius: 7px;
   padding: 6px 10px;
   cursor: pointer;
   font-size: 12px;
-  color: #111827;
+  color: var(--text-primary);
 }
 
 .todo-item:hover:not(:disabled) {
-  border-color: #6366f1;
-  background: #f5f3ff;
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .prio-pill {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #f3f4f6;
-  color: #374151;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .prio-pill.urgent {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .prio-pill.high {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning-strong);
 }
 
 .todo-title {
@@ -269,7 +285,17 @@ const priorityLabel = (priority: string) => {
 }
 
 .deadline {
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 11px;
+}
+
+.title,
+.mode-tag,
+.gen-btn,
+.section strong,
+.deadline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 </style>

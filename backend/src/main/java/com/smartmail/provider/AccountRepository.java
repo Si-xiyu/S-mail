@@ -2,6 +2,7 @@ package com.smartmail.provider;
 
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.common.security.ApiKeyCryptoService;
+import com.smartmail.common.storage.StorageDialect;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,10 +18,12 @@ class AccountRepository {
             "preset, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security";
     private final JdbcTemplate jdbc;
     private final ApiKeyCryptoService crypto;
+    private final StorageDialect dialect;
 
-    AccountRepository(JdbcTemplate jdbc, ApiKeyCryptoService crypto) {
+    AccountRepository(JdbcTemplate jdbc, ApiKeyCryptoService crypto, StorageDialect dialect) {
         this.jdbc = jdbc;
         this.crypto = crypto;
+        this.dialect = dialect;
     }
 
     List<Map<String, Object>> list(long user) {
@@ -30,11 +33,16 @@ class AccountRepository {
                         "FROM mail_account WHERE user_id = ? ORDER BY id",
                 (rs, row) -> {
                     var item = new java.util.LinkedHashMap<String, Object>();
+                    String provider = rs.getString("provider");
+                    boolean credentialConnected = rs.getBoolean("connected");
                     item.put("id", rs.getLong("id"));
-                    item.put("provider", rs.getString("provider"));
+                    item.put("provider", provider);
                     item.put("email", rs.getString("email"));
                     item.put("lastSyncedAt", rs.getObject("last_synced_at", java.time.LocalDateTime.class));
-                    item.put("connected", rs.getBoolean("connected"));
+                    // SQLite 客户端不保存上游凭据，历史 credential 行也不能再显示为已连接。
+                    item.put("connected", dialect.allowsUpstreamCredentialStorage()
+                            ? credentialConnected
+                            : "NATIVE".equalsIgnoreCase(provider));
                     item.put("syncError", rs.getString("sync_error"));
                     item.put("preset", rs.getString("preset"));
                     item.put("imapHost", rs.getString("imap_host"));
@@ -53,15 +61,19 @@ class AccountRepository {
     }
 
     MailProvider.Account require(long user, long id, boolean lock) {
-        return accounts("WHERE id = ? AND user_id = ?" + (lock ? " FOR UPDATE" : ""), id, user)
+        return accounts("WHERE id = ? AND user_id = ?" + (lock ? dialect.forUpdateClause() : ""), id, user)
                 .stream().findFirst().orElseThrow(() -> new BusinessException(404, "邮箱账号不存在"));
     }
 
     List<MailProvider.Account> due() {
         // 原生邮箱只在 ACTIVE 时参与定时同步；PENDING/DELETING 由用户操作或删除流程处理。
-        return accounts("WHERE credential IS NOT NULL OR (provider = 'NATIVE' AND EXISTS (" +
-                "SELECT 1 FROM native_mailbox n WHERE n.id = mail_account.id AND n.status = 'ACTIVE')) " +
-                "ORDER BY last_attempt_at ASC, id LIMIT 20");
+        // SQLite 客户端不保存上游凭据，历史 credential 行也不能再触发本地同步。
+        String nativeDue = "provider = 'NATIVE' AND EXISTS (" +
+                "SELECT 1 FROM native_mailbox n WHERE n.id = mail_account.id AND n.status = 'ACTIVE')";
+        String where = dialect.allowsUpstreamCredentialStorage()
+                ? "WHERE credential IS NOT NULL OR (" + nativeDue + ") "
+                : "WHERE " + nativeDue + " ";
+        return accounts(where + "ORDER BY last_attempt_at ASC, id LIMIT 20");
     }
 
     @Transactional
@@ -77,30 +89,55 @@ class AccountRepository {
     @Transactional
     long bind(long user, String provider, String email, String secret, ImapSmtpSettings settings,
               boolean resetCursor) {
+        // 客户端 SQLite 不落地上游 Gmail OAuth / IMAP / SMTP 凭证；服务端委托与系统
+        // 钥匙串契约尚未实现，这里拒绝写入，避免把明文/密文误存进本地库。
+        if (secret != null && !secret.isBlank() && !dialect.allowsUpstreamCredentialStorage()) {
+            throw new BusinessException(409, "客户端 SQLite 配置档不保存上游邮箱凭证，请在服务端完成邮箱接入");
+        }
         String encrypted = crypto.encryptExact(secret);
         // The caller resets the UID cursor only when the upstream server actually changed.
         String reset = resetCursor ? "sync_cursor = NULL, " : "";
-        jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
-                        "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE credential = ?, preset = ?, imap_host = ?, imap_port = ?, " +
-                        "imap_security = ?, smtp_host = ?, smtp_port = ?, smtp_security = ?, " + reset +
-                        "sync_error = NULL, revision = revision + 1",
-                user, provider, email, encrypted,
-                settings == null ? null : settings.preset(),
-                settings == null ? null : settings.imapHost(),
-                settings == null ? null : settings.imapPort(),
-                settings == null ? null : settings.imapSecurity(),
-                settings == null ? null : settings.smtpHost(),
-                settings == null ? null : settings.smtpPort(),
-                settings == null ? null : settings.smtpSecurity(),
-                encrypted,
-                settings == null ? null : settings.preset(),
-                settings == null ? null : settings.imapHost(),
-                settings == null ? null : settings.imapPort(),
-                settings == null ? null : settings.imapSecurity(),
-                settings == null ? null : settings.smtpHost(),
-                settings == null ? null : settings.smtpPort(),
-                settings == null ? null : settings.smtpSecurity());
+        if (dialect.isSqlite()) {
+            // SQLite 的 upsert 语法，参数只绑定 INSERT 的 11 列。
+            jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
+                            "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                            "ON CONFLICT(user_id, provider, email) DO UPDATE SET " +
+                            "credential = excluded.credential, preset = excluded.preset, " +
+                            "imap_host = excluded.imap_host, imap_port = excluded.imap_port, " +
+                            "imap_security = excluded.imap_security, smtp_host = excluded.smtp_host, " +
+                            "smtp_port = excluded.smtp_port, smtp_security = excluded.smtp_security, " + reset +
+                            "sync_error = NULL, revision = revision + 1",
+                    user, provider, email, encrypted,
+                    settings == null ? null : settings.preset(),
+                    settings == null ? null : settings.imapHost(),
+                    settings == null ? null : settings.imapPort(),
+                    settings == null ? null : settings.imapSecurity(),
+                    settings == null ? null : settings.smtpHost(),
+                    settings == null ? null : settings.smtpPort(),
+                    settings == null ? null : settings.smtpSecurity());
+        } else {
+            jdbc.update("INSERT INTO mail_account(user_id, provider, email, credential, preset, imap_host, imap_port, " +
+                            "imap_security, smtp_host, smtp_port, smtp_security) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                            "ON DUPLICATE KEY UPDATE credential = ?, preset = ?, imap_host = ?, imap_port = ?, " +
+                            "imap_security = ?, smtp_host = ?, smtp_port = ?, smtp_security = ?, " + reset +
+                            "sync_error = NULL, revision = revision + 1",
+                    user, provider, email, encrypted,
+                    settings == null ? null : settings.preset(),
+                    settings == null ? null : settings.imapHost(),
+                    settings == null ? null : settings.imapPort(),
+                    settings == null ? null : settings.imapSecurity(),
+                    settings == null ? null : settings.smtpHost(),
+                    settings == null ? null : settings.smtpPort(),
+                    settings == null ? null : settings.smtpSecurity(),
+                    encrypted,
+                    settings == null ? null : settings.preset(),
+                    settings == null ? null : settings.imapHost(),
+                    settings == null ? null : settings.imapPort(),
+                    settings == null ? null : settings.imapSecurity(),
+                    settings == null ? null : settings.smtpHost(),
+                    settings == null ? null : settings.smtpPort(),
+                    settings == null ? null : settings.smtpSecurity());
+        }
         return jdbc.queryForObject("SELECT id FROM mail_account WHERE user_id=? AND provider=? AND email=?",
                 Long.class, user, provider, email);
     }
@@ -135,9 +172,15 @@ class AccountRepository {
 
     private List<MailProvider.Account> accounts(String where, Object... args) {
         return jdbc.query("SELECT " + COLUMNS + " FROM mail_account " + where,
-                (rs, row) -> new MailProvider.Account(rs.getLong("id"), rs.getLong("user_id"),
-                        rs.getString("provider"), rs.getString("email"), crypto.decrypt(rs.getString("credential")),
-                        rs.getString("sync_cursor"), rs.getLong("revision"), settings(rs)), args);
+                (rs, row) -> {
+                    // SQLite 客户端屏蔽历史凭证：不读出、不解密，也不允许被上游连接复用。
+                    String secret = dialect.allowsUpstreamCredentialStorage()
+                            ? crypto.decrypt(rs.getString("credential"))
+                            : null;
+                    return new MailProvider.Account(rs.getLong("id"), rs.getLong("user_id"),
+                            rs.getString("provider"), rs.getString("email"), secret,
+                            rs.getString("sync_cursor"), rs.getLong("revision"), settings(rs));
+                }, args);
     }
 
     private static ImapSmtpSettings settings(ResultSet rs) throws SQLException {

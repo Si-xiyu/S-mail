@@ -8,10 +8,12 @@ import com.smartmail.mailbox.dto.BatchReadRequest;
 import com.smartmail.mailbox.dto.BatchStarRequest;
 import com.smartmail.mailbox.dto.CategoryChangeRequest;
 import com.smartmail.mailbox.dto.MailboxItemResponse;
+import com.smartmail.mailbox.dto.MailboxTreeResponse;
 import com.smartmail.mailbox.dto.MoveRequest;
 import com.smartmail.mailbox.dto.ReadRequest;
 import com.smartmail.mailbox.dto.StarRequest;
 import com.smartmail.mailbox.service.MailboxService;
+import com.smartmail.mailbox.service.MailboxTreeService;
 import com.smartmail.search.dto.SearchResultResponse;
 import com.smartmail.search.service.SearchService;
 import jakarta.validation.Valid;
@@ -32,23 +34,30 @@ import java.time.LocalDate;
 @RequestMapping("/api/v1/mailbox")
 public class MailboxController {
     private final MailboxService mailboxService;
+    private final MailboxTreeService mailboxTreeService;
     private final SearchService searchService;
 
-    public MailboxController(MailboxService mailboxService, SearchService searchService) {
+    public MailboxController(MailboxService mailboxService, MailboxTreeService mailboxTreeService,
+                             SearchService searchService) {
         this.mailboxService = mailboxService;
+        this.mailboxTreeService = mailboxTreeService;
         this.searchService = searchService;
+    }
+
+    @GetMapping("/tree")
+    public ApiResponse<MailboxTreeResponse> tree() {
+        return ApiResponse.ok(mailboxTreeService.tree());
     }
 
     @GetMapping
     public ApiResponse<PageResponse<MailboxItemResponse>> list(
             @RequestParam(defaultValue = "INBOX") String folder,
             @RequestParam(required = false) Long accountId,
+            @RequestParam(defaultValue = "false") boolean exactFolder,
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long pageSize
     ) {
-        return ApiResponse.ok(accountId == null
-                ? mailboxService.list(folder, page, pageSize)
-                : mailboxService.list(folder, page, pageSize, accountId));
+        return ApiResponse.ok(mailboxService.list(folder, page, pageSize, accountId, exactFolder));
     }
 
     @PatchMapping("/items/{itemId}/read")

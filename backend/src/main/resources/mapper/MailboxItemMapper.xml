@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  精确文件夹匹配是唯一需要区分方言的查询：
+  - MySQL / H2(MODE=MySQL) 默认排序规则大小写不敏感，用 CAST(... AS BINARY(255)) 强制二进制比较；
+  - SQLite 文本默认即 BINARY 排序规则，直接等值比较即为大小写敏感。
+  业务 Service 不感知本差异。
+-->
+<mapper namespace="com.smartmail.mailbox.mapper.MailboxItemMapper">
+
+    <select id="listByAccountFolderExact" databaseId="mysql"
+            resultType="com.smartmail.mailbox.entity.MailboxItem">
+        SELECT * FROM mailbox_item
+        WHERE user_id = #{userId} AND account_id = #{accountId}
+          AND deleted_flag = FALSE
+          AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+        ORDER BY received_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByAccountFolderExact" databaseId="mysql" resultType="long">
+        SELECT COUNT(*) FROM mailbox_item
+        WHERE user_id = #{userId} AND account_id = #{accountId}
+          AND deleted_flag = FALSE
+          AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+    </select>
+
+    <select id="listByFolderExact" databaseId="mysql"
+            resultType="com.smartmail.mailbox.entity.MailboxItem">
+        SELECT * FROM mailbox_item
+        WHERE user_id = #{userId}
+          AND deleted_flag = FALSE
+          AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+        ORDER BY received_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByFolderExact" databaseId="mysql" resultType="long">
+        SELECT COUNT(*)
+        FROM mailbox_item
+        WHERE user_id = #{userId}
+          AND deleted_flag = FALSE
+          AND CAST(folder AS BINARY(255)) = CAST(#{folder} AS BINARY(255))
+    </select>
+
+    <select id="listByAccountFolderExact" databaseId="sqlite"
+            resultType="com.smartmail.mailbox.entity.MailboxItem">
+        SELECT * FROM mailbox_item
+        WHERE user_id = #{userId} AND account_id = #{accountId}
+          AND deleted_flag = FALSE
+          AND folder = #{folder}
+        ORDER BY received_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByAccountFolderExact" databaseId="sqlite" resultType="long">
+        SELECT COUNT(*) FROM mailbox_item
+        WHERE user_id = #{userId} AND account_id = #{accountId}
+          AND deleted_flag = FALSE
+          AND folder = #{folder}
+    </select>
+
+    <select id="listByFolderExact" databaseId="sqlite"
+            resultType="com.smartmail.mailbox.entity.MailboxItem">
+        SELECT * FROM mailbox_item
+        WHERE user_id = #{userId}
+          AND deleted_flag = FALSE
+          AND folder = #{folder}
+        ORDER BY received_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByFolderExact" databaseId="sqlite" resultType="long">
+        SELECT COUNT(*)
+        FROM mailbox_item
+        WHERE user_id = #{userId}
+          AND deleted_flag = FALSE
+          AND folder = #{folder}
+    </select>
+
+</mapper>

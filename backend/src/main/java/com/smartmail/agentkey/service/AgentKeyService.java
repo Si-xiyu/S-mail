@@ -1,12 +1,17 @@
 package com.smartmail.agentkey.service;
 
+import com.smartmail.agentkey.dto.AgentKeyBotView;
 import com.smartmail.agentkey.dto.AgentKeyPermissionsView;
 import com.smartmail.agentkey.dto.AgentKeyResponse;
 import com.smartmail.agentkey.dto.AgentMailboxView;
 import com.smartmail.agentkey.dto.IssueAgentKeyRequest;
 import com.smartmail.agentkey.dto.IssuedAgentKeyResponse;
 import com.smartmail.agentkey.entity.AgentApiKey;
+import com.smartmail.agentkey.entity.AgentKeyBotBinding;
 import com.smartmail.agentkey.mapper.AgentApiKeyMapper;
+import com.smartmail.agentkey.mapper.AgentKeyBotBindingMapper;
+import com.smartmail.bot.dto.BotSummary;
+import com.smartmail.bot.service.BotCatalog;
 import com.smartmail.common.exception.BusinessException;
 import com.smartmail.nativemail.NativeMailboxRepository;
 import org.springframework.stereotype.Service;
@@ -18,8 +23,10 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Issues, lists and independently revokes mailbox-scoped Agent Keys. A Key binds one
@@ -36,19 +43,25 @@ public class AgentKeyService implements AgentKeyVerifier {
     private final AgentApiKeyMapper keyMapper;
     private final MailboxDirectory mailboxDirectory;
     private final NativeMailboxRepository nativeMailboxes;
+    private final AgentKeyBotBindingMapper bindingMapper;
+    private final BotCatalog botCatalog;
     private final SecureRandom random = new SecureRandom();
 
     public AgentKeyService(AgentApiKeyMapper keyMapper, MailboxDirectory mailboxDirectory,
-                           NativeMailboxRepository nativeMailboxes) {
+                           NativeMailboxRepository nativeMailboxes,
+                           AgentKeyBotBindingMapper bindingMapper, BotCatalog botCatalog) {
         this.keyMapper = keyMapper;
         this.mailboxDirectory = mailboxDirectory;
         this.nativeMailboxes = nativeMailboxes;
+        this.bindingMapper = bindingMapper;
+        this.botCatalog = botCatalog;
     }
 
     @Transactional
     public IssuedAgentKeyResponse issue(Long userId, MailboxRef mailbox, IssueAgentKeyRequest request) {
         MailboxIdentity identity = requireOwnedMailbox(userId, mailbox);
         nativeMailboxes.requireWritableIfNative(mailbox.id());
+        BotSummary bot = requestedBot(request.botId());
         String raw = generateRawKey();
         SendPolicy sendPolicy = SendPolicy.parse(request.sendPolicy());
         LocalDateTime now = LocalDateTime.now();
@@ -66,13 +79,23 @@ public class AgentKeyService implements AgentKeyVerifier {
         key.setCreatedAt(now);
         keyMapper.insert(key);
 
-        return new IssuedAgentKeyResponse(raw, toResponse(key, identity));
+        if (bot != null) {
+            AgentKeyBotBinding binding = new AgentKeyBotBinding();
+            binding.setKeyId(key.getId());
+            binding.setBotId(bot.id());
+            binding.setBoundAt(now);
+            bindingMapper.insert(binding);
+        }
+
+        return new IssuedAgentKeyResponse(raw, toResponse(key, identity, botView(bot)));
     }
 
     public List<AgentKeyResponse> list(Long userId, MailboxRef mailbox) {
         MailboxIdentity identity = requireOwnedMailbox(userId, mailbox);
-        return keyMapper.listByMailbox(userId, mailbox.type(), mailbox.id()).stream()
-                .map(key -> toResponse(key, identity))
+        List<AgentApiKey> keys = keyMapper.listByMailbox(userId, mailbox.type(), mailbox.id());
+        Map<Long, AgentKeyBotView> bots = botViewsFor(keys.stream().map(AgentApiKey::getId).toList());
+        return keys.stream()
+                .map(key -> toResponse(key, identity, bots.get(key.getId())))
                 .toList();
     }
 
@@ -207,7 +230,8 @@ public class AgentKeyService implements AgentKeyVerifier {
                 context.createdAt(),
                 context.lastUsedAt(),
                 context.revokedAt(),
-                context.revokedReason()
+                context.revokedReason(),
+                botViewFor(context.keyId())
         );
     }
 
@@ -236,7 +260,7 @@ public class AgentKeyService implements AgentKeyVerifier {
         }
     }
 
-    private AgentKeyResponse toResponse(AgentApiKey key, MailboxIdentity identity) {
+    private AgentKeyResponse toResponse(AgentApiKey key, MailboxIdentity identity, AgentKeyBotView bot) {
         SendPolicy policy = SendPolicy.parse(key.getSendPolicy());
         boolean active = "ACTIVE".equals(key.getStatus());
         return new AgentKeyResponse(
@@ -259,8 +283,42 @@ public class AgentKeyService implements AgentKeyVerifier {
                 key.getCreatedAt(),
                 key.getLastUsedAt(),
                 key.getRevokedAt(),
-                key.getRevokedReason()
+                key.getRevokedReason(),
+                bot
         );
+    }
+
+    private BotSummary requestedBot(String rawBotId) {
+        if (rawBotId == null || rawBotId.isBlank()) {
+            return null;
+        }
+        return botCatalog.require(rawBotId.trim());
+    }
+
+    private AgentKeyBotView botViewFor(Long keyId) {
+        if (keyId == null) {
+            return null;
+        }
+        AgentKeyBotBinding binding = bindingMapper.findByKeyId(keyId);
+        return binding == null ? null : botView(botCatalog.find(binding.getBotId()).orElse(null));
+    }
+
+    private Map<Long, AgentKeyBotView> botViewsFor(List<Long> keyIds) {
+        if (keyIds == null || keyIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, AgentKeyBotView> views = new HashMap<>();
+        for (AgentKeyBotBinding binding : bindingMapper.listByKeyIds(keyIds)) {
+            BotSummary bot = botCatalog.find(binding.getBotId()).orElse(null);
+            if (bot != null) {
+                views.put(binding.getKeyId(), botView(bot));
+            }
+        }
+        return views;
+    }
+
+    private AgentKeyBotView botView(BotSummary bot) {
+        return bot == null ? null : new AgentKeyBotView(bot.id(), bot.name());
     }
 
     private AgentKeyContext toContext(AgentApiKey key, MailboxIdentity identity) {

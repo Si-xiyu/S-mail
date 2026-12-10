@@ -61,9 +61,58 @@ const step = async (name, fn) => {
 try {
   await page.goto(`${baseURL}/mail`, { waitUntil: 'networkidle' })
 
-  await step('loads workbench with mailbox entry', async () => {
-    await page.getByText('邮箱账号', { exact: true }).waitFor()
-    await page.getByText('SmartMail').waitFor()
+  await step('loads workbench rail and mailbox scope', async () => {
+    await page.getByRole('navigation', { name: '工作台导航' }).waitFor()
+    await page.locator('.account-address', { hasText: 'writer@qq.com' }).waitFor()
+    await page.getByRole('button', { name: '邮箱账号', exact: true }).waitFor()
+  })
+
+  await step('renders account tree unread badges and non-standard folders', async () => {
+    const writer = page.locator('.account-row', { hasText: 'writer@qq.com' })
+    await writer.locator('.account-unread', { hasText: '1' }).waitFor()
+    await page.getByRole('button', { name: /QQ邮件订阅/ }).click()
+    await page.getByText('订阅周报').waitFor()
+    assert.match(decodeURIComponent(page.url()), /\/mail\/core\/1\/QQ邮件订阅$/)
+    await page.getByRole('button', { name: /收件箱/ }).click()
+    await page.locator('.mail-row', { hasText: '季度复盘' }).waitFor()
+  })
+
+  await step('switches between rail spaces', async () => {
+    await page.getByRole('link', { name: 'Bots' }).click()
+    await page.getByText('会话存储与接口准备好后在此接入。').waitFor()
+    await page.getByRole('link', { name: 'Agent Mail' }).click()
+    await page.getByText('地址树与筛选将在后续任务接入。').waitFor()
+    await page.getByRole('link', { name: 'Core' }).click()
+    await page.locator('.account-address', { hasText: 'writer@qq.com' }).waitFor()
+  })
+
+  await step('selects a folder, opens a mail and reads it', async () => {
+    await page.getByRole('button', { name: '已发送' }).click()
+    await page.getByText('已发送测试').waitFor()
+    await page.getByRole('button', { name: '收件箱' }).click()
+    const row = page.locator('.mail-row', { hasText: '季度复盘' })
+    await row.waitFor()
+    await row.click()
+    await page.getByRole('heading', { name: '季度复盘' }).waitFor()
+    await page.locator('.drawer-content article.body', { hasText: '请查收本季度复盘。' }).waitFor()
+    assert.match(page.url(), /\/mail\/core\/1\/INBOX\/21$/)
+  })
+
+  await step('restores folder and selected mail after reload', async () => {
+    await page.reload({ waitUntil: 'networkidle' })
+    await page.getByRole('heading', { name: '季度复盘' }).waitFor()
+    await page.getByRole('button', { name: '收件箱' }).waitFor()
+    assert.match(page.url(), /\/mail\/core\/1\/INBOX\/21$/)
+  })
+
+  await step('switches and persists the dark theme', async () => {
+    await page.getByRole('button', { name: /^主题：/ }).click()
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+    await page.reload({ waitUntil: 'networkidle' })
+    await page.getByRole('heading', { name: '季度复盘' }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+    await page.getByRole('button', { name: /^主题：/ }).click()
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
   })
 
   await step('opens account dialog and lists sources', async () => {
@@ -98,7 +147,7 @@ try {
     await dialog().getByText('项目邮箱沿用部署配置中的邮件服务器').waitFor()
     await dialog().locator('input[type="password"]').fill('project-secret')
     await dialog().getByRole('button', { name: '连接邮箱' }).click()
-    await dialog().getByText('同步完成，导入 2 封邮件').waitFor()
+    await row.getByText('同步完成，导入 2 封邮件').waitFor()
   })
 
   await step('closes account dialog', async () => {

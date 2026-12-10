@@ -4,10 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartmail.mail.dto.SendMailRequest;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
@@ -30,7 +33,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "smartmail.provider-sync-delay-ms=3600000"
 })
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class ProviderWorkflowTest {
+    private static final String GMAIL_AUTHORIZE = "/api/v1/mail-accounts/gmail/authorize";
+    private static final String GMAIL_CALLBACK = "/api/v1/mail-accounts/gmail/callback";
     private static final String RAW = """
             From: author@example.net
             To: remote@gmail.com
@@ -72,13 +78,13 @@ class ProviderWorkflowTest {
                 .asText().split("=", 2)[1];
         http.perform(get("/api/v1/mail-accounts/gmail/callback").session(session)
                         .param("state", "other").param("code", "google-code"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/mail?gmail=failed"));
         http.perform(get("/api/v1/mail-accounts/gmail/callback").session(session)
                         .param("state", state).param("code", "google-code"))
                 .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/mail?gmail=connected"));
         http.perform(get("/api/v1/mail-accounts/gmail/callback").session(session)
                         .param("state", state).param("code", "google-code"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/mail?gmail=failed"));
 
         long account = jdbc.queryForObject("SELECT id FROM mail_account WHERE email='remote@gmail.com'", Long.class);
         assertThat(jdbc.queryForObject("SELECT credential FROM mail_account WHERE id=?", String.class, account))
@@ -88,7 +94,9 @@ class ProviderWorkflowTest {
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", unrelated))
                 .andExpect(status().isNotFound());
         http.perform(get("/api/v1/mail-accounts").header("Authorization", owner))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].email").value("remote@gmail.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.email=='remote@gmail.com')].email")
+                        .value(org.hamcrest.Matchers.hasItem("remote@gmail.com")))
                 .andExpect(jsonPath("$.data[0].credential").doesNotExist());
 
         var received = new MailProvider.Change("incoming", "thread", "INBOX", false, false,
@@ -145,6 +153,61 @@ class ProviderWorkflowTest {
         http.perform(post("/api/v1/mail-accounts/" + account + "/sync").header("Authorization", owner))
                 .andExpect(status().isBadRequest());
         http.perform(get("/api/v1/mails/" + mail).header("Authorization", owner)).andExpect(status().isOk());
+    }
+
+    @Test
+    void cancelledAndFailedGoogleCallbacksAllowFreshAuthorizationWithoutExposingDetails(CapturedOutput output)
+            throws Exception {
+        String owner = login("demo@smartmail.local");
+        when(gmail.authorization(anyString(), anyString())).thenAnswer(call -> "https://example.test/auth?state=" + call.getArgument(0));
+        var start = http.perform(post(GMAIL_AUTHORIZE).header("Authorization", owner))
+                .andExpect(status().isOk()).andReturn();
+        var session = (MockHttpSession) start.getRequest().getSession(false);
+        var cancelled = (AccountController.OAuthAttempt) session.getAttribute("gmail-oauth");
+
+        http.perform(get(GMAIL_CALLBACK).session(session).param("state", cancelled.state())
+                        .param("error", "access_denied").param("error_description", "fixture-private-description")
+                        .param("code", "fixture-unexpected-code"))
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/mail?gmail=failed"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(content().string(""));
+        assertThat(session.getAttribute("gmail-oauth")).isNull();
+        verify(gmail, never()).exchange(anyString(), anyString());
+
+        http.perform(post(GMAIL_AUTHORIZE).session(session).header("Authorization", owner)).andExpect(status().isOk());
+        var retry = (AccountController.OAuthAttempt) session.getAttribute("gmail-oauth");
+        assertThat(retry.state()).isNotEqualTo(cancelled.state());
+        assertThat(retry.verifier()).isNotEqualTo(cancelled.verifier());
+        when(gmail.exchange("fixture-authorization-code", retry.verifier()))
+                .thenThrow(new IllegalStateException("fixture-private-token-response"));
+        http.perform(get(GMAIL_CALLBACK).session(session).param("state", retry.state())
+                        .param("code", "fixture-authorization-code"))
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/mail?gmail=failed"))
+                .andExpect(content().string(""));
+        assertThat(session.getAttribute("gmail-oauth")).isNull();
+        assertThat(retry.toString()).doesNotContain(retry.token(), retry.verifier(), retry.state());
+        assertThat(output.getAll()).contains("Gmail OAuth callback failed (IllegalStateException)")
+                .doesNotContain("fixture-private-token-response", "fixture-private-description",
+                        "fixture-authorization-code", "fixture-unexpected-code", retry.token(), retry.verifier());
+    }
+
+    @Test
+    void callbackWithoutSessionReturnsToWorkbenchWithoutExchangingCode() throws Exception {
+        http.perform(get(GMAIL_CALLBACK).param("state", "fixture-state").param("code", "fixture-code"))
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/mail?gmail=failed"));
+        verify(gmail, never()).exchange(anyString(), anyString());
+    }
+
+    @Test
+    void expiredAttemptReturnsToWorkbenchWithoutExchangingCode() throws Exception {
+        var session = new MockHttpSession();
+        session.setAttribute("gmail-oauth", new AccountController.OAuthAttempt(
+                1, "fixture-token", "fixture-state", "fixture-verifier", System.currentTimeMillis() - 601_000));
+
+        http.perform(get(GMAIL_CALLBACK).session(session).param("state", "fixture-state").param("code", "fixture-code"))
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/mail?gmail=failed"));
+        verify(gmail, never()).exchange(anyString(), anyString());
     }
 
     private String login(String email) throws Exception {

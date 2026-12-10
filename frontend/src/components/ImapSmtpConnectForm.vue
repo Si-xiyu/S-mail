@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { CircleCheck, CircleX } from 'lucide-vue-next'
 import { computed, reactive, ref, watch } from 'vue'
 import * as apiClient from '../api/client'
 import type {
@@ -286,8 +287,18 @@ const handleConnect = async () => {
     </div>
 
     <div v-if="testResult" class="test-result" :class="testResult.ok ? 'ok' : 'error'" role="status">
-      <div><strong>IMAP</strong> {{ testResult.imapOk ? '✓' : '✕' }} {{ testResult.imapMessage }}</div>
-      <div><strong>SMTP</strong> {{ testResult.smtpOk ? '✓' : '✕' }} {{ testResult.smtpMessage }}</div>
+      <div class="test-line">
+        <strong>IMAP</strong>
+        <CircleCheck v-if="testResult.imapOk" :size="13" :stroke-width="1.5" aria-label="通过" />
+        <CircleX v-else :size="13" :stroke-width="1.5" aria-label="失败" />
+        {{ testResult.imapMessage }}
+      </div>
+      <div class="test-line">
+        <strong>SMTP</strong>
+        <CircleCheck v-if="testResult.smtpOk" :size="13" :stroke-width="1.5" aria-label="通过" />
+        <CircleX v-else :size="13" :stroke-width="1.5" aria-label="失败" />
+        {{ testResult.smtpMessage }}
+      </div>
       <div v-if="testResult.folders?.length" class="folder-list">
         发现文件夹：{{ testResult.folders.map(folder => folder.remoteName).join('、') }}
       </div>
@@ -308,25 +319,25 @@ const handleConnect = async () => {
 .imap-form { display: grid; gap: 12px; }
 .preset-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .preset-pill {
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #475569;
-  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
   padding: 5px 12px;
   font-size: 12px;
   cursor: pointer;
 }
 .preset-pill.active {
-  border-color: #4f46e5;
-  background: #eef2ff;
-  color: #4338ca;
+  border-color: var(--text-primary);
+  background: var(--bg-hover);
+  color: var(--text-primary);
   font-weight: 600;
 }
 .preset-pill:disabled { opacity: 0.6; cursor: default; }
 .form-grid { display: grid; gap: 10px; }
-.form-grid label, .advanced-grid label { display: grid; gap: 4px; font-size: 12px; color: #475569; }
+.form-grid label, .advanced-grid label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 .form-grid input, .advanced-grid input, .advanced-grid select {
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   min-height: 34px;
   padding: 4px 8px;
@@ -334,18 +345,24 @@ const handleConnect = async () => {
   box-sizing: border-box;
   width: 100%;
 }
-.server-note { margin: 0; color: #64748b; font-size: 12px; line-height: 1.5; }
+.server-note { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
 .advanced-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px;
   padding: 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--bg-panel);
 }
 .port-row { display: flex; gap: 6px; }
 .port-row input { width: 84px; flex-shrink: 0; }
+.test-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .test-result {
   display: grid;
   gap: 4px;
@@ -354,9 +371,9 @@ const handleConnect = async () => {
   font-size: 12px;
   line-height: 1.5;
 }
-.test-result.ok { background: #ecfdf5; color: #047857; }
-.test-result.error { background: #fef2f2; color: #b91c1c; }
-.folder-list { color: #475569; }
+.test-result.ok { background: var(--success-soft); color: var(--success-strong); }
+.test-result.error { background: var(--danger-soft); color: var(--danger); }
+.folder-list { color: var(--text-secondary); }
 .form-actions { display: flex; gap: 8px; }
 .form-actions button {
   border-radius: 8px;
@@ -366,7 +383,7 @@ const handleConnect = async () => {
   font-weight: 600;
   cursor: pointer;
 }
-.form-actions .secondary { border: 1px solid #4f46e5; background: #fff; color: #4338ca; }
-.form-actions .primary { border: 0; background: #4f46e5; color: #fff; flex: 1; }
+.form-actions .secondary { border: 1px solid var(--text-primary); background: var(--bg-surface); color: var(--text-primary); }
+.form-actions .primary { border: 0; background: var(--text-primary); color: var(--bg-surface); flex: 1; }
 .form-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
 </style>

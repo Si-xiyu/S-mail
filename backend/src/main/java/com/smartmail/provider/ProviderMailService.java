@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.smartmail.analysis.service.AnalysisService;
 import com.smartmail.attachment.config.AttachmentStorageConfig;
 import com.smartmail.attachment.entity.MailAttachment;
+import com.smartmail.attachment.entity.PendingAttachment;
 import com.smartmail.attachment.mapper.MailAttachmentMapper;
 import com.smartmail.attachment.service.AttachmentService;
 import com.smartmail.common.exception.BusinessException;
@@ -61,6 +62,7 @@ public class ProviderMailService {
     private final UserSettingService settings;
     private final TransactionTemplate tx;
     private final boolean ai;
+    private final NativeSendMutex sendMutex;
     private final Set<Long> syncing = ConcurrentHashMap.newKeySet();
 
     ProviderMailService(AccountRepository accounts, ProviderMessageRepository links, GmailProvider gmail,
@@ -69,7 +71,7 @@ public class ProviderMailService {
                         MailMessageMapper messages, MailboxItemMapper items, MailRecipientMapper recipients,
                         MailAttachmentMapper attachments, AttachmentStorageConfig storage, AttachmentService attachmentService,
                         AnalysisService analysis, UserSettingService settings, TransactionTemplate tx,
-                        @Value("${smartmail.ai.enabled:true}") boolean ai) {
+                        @Value("${smartmail.ai.enabled:true}") boolean ai, NativeSendMutex sendMutex) {
         this.accounts = accounts;
         this.links = links;
         this.gmail = gmail;
@@ -87,6 +89,7 @@ public class ProviderMailService {
         this.settings = settings;
         this.tx = tx;
         this.ai = ai;
+        this.sendMutex = sendMutex;
     }
 
     public List<Map<String, Object>> accounts() {
@@ -426,31 +429,31 @@ public class ProviderMailService {
         if (id == null && parent != null) id = parent.getAccountId();
         if (id == null) return Optional.empty();
         if (request.parentMailId() != null && parent == null) throw new BusinessException(404, "原邮件不存在");
-        long senderAccount = id;
-        return Optional.ofNullable(tx.execute(status -> {
-            var account = accounts.require(user, senderAccount, true);
-            if ("NATIVE".equals(account.provider())) {
-                nativeGuard.requireActiveIfNative(account.id());
-            } else if (account.secret() == null) {
-                throw new BusinessException(400, "发件账号已断开，请先连接");
-            }
-            return send(account, request);
-        }));
+        return Optional.of(send(requireSendableAccount(user, id), request));
     }
 
     /** Agent 发信使用显式账户和邮箱 ID，不依赖 Web 会话。 */
     public MailSendResponse sendForUser(long userId, long accountId, SendMailRequest request) {
-        MailSendResponse response = tx.execute(status -> {
-            var account = accounts.require(userId, accountId, true);
+        MailSendResponse response = send(requireSendableAccount(userId, accountId), request);
+        if (response == null) throw new BusinessException(400, "邮件提交失败或结果未知");
+        return response;
+    }
+
+    /**
+     * 发信前的账号校验只占一个短事务：状态检查与行锁在进入网络提交前释放，
+     * 避免单连接池（SQLite）在 REQUIRES_NEW 等待第二条连接时死锁。
+     * 提交幂等仍由原生 submission 意图与 Idempotency-Key 保证。
+     */
+    private MailProvider.Account requireSendableAccount(long user, long accountId) {
+        return tx.execute(status -> {
+            var account = accounts.require(user, accountId, true);
             if ("NATIVE".equals(account.provider())) {
                 nativeGuard.requireActiveIfNative(account.id());
             } else if (account.secret() == null) {
                 throw new BusinessException(400, "发件账号已断开，请先连接");
             }
-            return send(account, request);
+            return account;
         });
-        if (response == null) throw new BusinessException(400, "邮件提交失败或结果未知");
-        return response;
     }
 
     /** 读取已连接邮箱的当前地址，用于确认 Agent Key 的绑定身份没有变化。 */
@@ -458,8 +461,231 @@ public class ProviderMailService {
         return accounts.require(userId, accountId, false).email();
     }
 
+    /**
+     * 按 Provider 行为选择事务策略：连接邮箱（Gmail/IMAP）保持原有的单事务发信；
+     * 原生邮箱把意图、网络投递和本地落地拆开，避免单连接池等待第二条连接。
+     */
     private MailSendResponse send(MailProvider.Account account, SendMailRequest request) {
-        LocalDateTime now = LocalDateTime.now();
+        return "NATIVE".equals(account.provider())
+                ? sendNative(account, request)
+                : sendConnected(account, request);
+    }
+
+    /**
+     * 连接邮箱沿用原行为：本地邮件、附件绑定、Provider 提交与映射写入在同一个事务内完成。
+     * 任何失败整体回滚；重复附件会在提交上游前被拒绝。
+     */
+    private MailSendResponse sendConnected(MailProvider.Account account, SendMailRequest request) {
+        boolean[] providerCallStarted = {false};
+        try {
+            return tx.execute(status -> {
+                // 连接邮箱沿用旧行为：在发信事务内锁定并重新读取最新账号，避免使用事务外快照。
+                var current = accounts.require(account.userId(), account.id(), true);
+                if (current.secret() == null) {
+                    throw new BusinessException(400, "发件账号已断开，请先连接");
+                }
+                LocalDateTime now = LocalDateTime.now();
+                Long parentThreadId = parentThreadId(request);
+                ProviderMessageRepository.Link parentRef = parentLink(current, request);
+                MimeMessage outgoing = uncheckedMailCall(() -> compose(current, request, parentRef));
+                MailMessage message = insertLocalMessage(current, request, now, parentThreadId);
+                attachmentService.bindPendingAttachments(current.userId(), message.getId(), request.pendingAttachmentIds());
+                insertSentEntry(current, message, outgoing, now);
+                providerCallStarted[0] = true;
+                MailProvider.Submission submitted = uncheckedMailCall(() -> provider(current).send(current, outgoing,
+                        parentRef == null ? null : parentRef.threadKey()));
+                insertProviderLink(current, message, outgoing, submitted);
+                accounts.bumpRevision(current.id());
+                return responseFor(message, outgoing);
+            });
+        } catch (MailSendException ex) {
+            throw ex;
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+            if (providerCallStarted[0]) {
+                throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                        "邮件提交失败或结果未知，请先检查发件箱再重试", cause);
+            }
+            throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                    "邮件内容或附件无效，邮件未提交", cause);
+        }
+    }
+
+    /**
+     * 原生邮箱：按账号有界互斥覆盖「占用附件 → 远端提交 → 本地落地」全流程。
+     * 同一账号在单 Core 内不会在 findReusable 与落地之间交错。
+     */
+    private MailSendResponse sendNative(MailProvider.Account account, SendMailRequest request) {
+        return sendMutex.withAccount(account.id(), () -> doSendNative(account, request));
+    }
+
+    /**
+     * 原生邮箱发送主体：先原子占用附件并在远程前重验生命周期；submission 意图由
+     * NativeMailProvider 的独立事务先落库，网络提交不持有本地事务；成功后本地落地在
+     * 一个短事务内完成，并按已存在的 Provider 映射对账，避免同一意图重复落地。
+     */
+    private MailSendResponse doSendNative(MailProvider.Account account, SendMailRequest request) {
+        // 拿到互斥后再取一次账号快照，作为本地落地时 revision 校验的基准；
+        // 前一个同账号发送可能已经 bumpRevision，不能用进入互斥前的旧快照。
+        var current = accounts.require(account.userId(), account.id(), false);
+        if (!"NATIVE".equals(current.provider())) {
+            throw new BusinessException(409, "邮箱类型已变化，请刷新后重试");
+        }
+        List<PendingAttachment> claimed = attachmentService.claimForSend(
+                current.userId(), request.pendingAttachmentIds());
+        try {
+            // 占用附件后、远程提交前再验一次邮箱生命周期，缩小删除/重建与投递的窗口。
+            nativeGuard.requireActiveIfNative(current.id());
+            LocalDateTime now = LocalDateTime.now();
+            Long parentThreadId = parentThreadId(request);
+            ProviderMessageRepository.Link parentRef = parentLink(current, request);
+            MimeMessage outgoing;
+            try {
+                outgoing = compose(current, request, parentRef, claimed);
+            } catch (BusinessException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
+                        "邮件内容或附件无效，邮件未提交", ex);
+            }
+            MailProvider.Submission submitted;
+            try {
+                submitted = provider(current).send(current, outgoing,
+                        parentRef == null ? null : parentRef.threadKey());
+            } catch (BusinessException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                log.warn("原生发信提交异常", ex);
+                throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                        "邮件提交失败或结果未知，请先检查发件箱再重试", ex);
+            }
+            try {
+                return persistNative(current, request, outgoing, now, submitted, parentThreadId);
+            } catch (BusinessException ex) {
+                throw ex;
+            } catch (RuntimeException ex) {
+                throw new MailSendException(MailSendException.Outcome.UNKNOWN,
+                        "邮件已提交，但本地记录失败，请先检查发件箱再重试", ex);
+            }
+        } catch (RuntimeException ex) {
+            // 远程前失败或远程后本地落地失败都释放占用，允许同一意图/附件重试。
+            attachmentService.releaseClaims(current.userId(), request.pendingAttachmentIds());
+            throw ex;
+        }
+    }
+
+    /** 原生发信的本地落地：锁账号/邮箱并重验 ACTIVE/revision，按远端映射对账后写本地数据。 */
+    private MailSendResponse persistNative(MailProvider.Account account, SendMailRequest request, MimeMessage outgoing,
+                                           LocalDateTime now, MailProvider.Submission submitted, Long parentThreadId) {
+        return tx.execute(status -> {
+            // 远端提交期间可能发生删除/重建/并发同步：在落地短事务内锁定并重读最新状态。
+            var current = accounts.require(account.userId(), account.id(), true);
+            if (!"NATIVE".equals(current.provider())) {
+                throw new BusinessException(409, "邮箱类型已变化，请刷新后重试");
+            }
+            if (current.revision() != account.revision()) {
+                throw new BusinessException(409, "邮箱状态已变化，请刷新后重试");
+            }
+            String nativeStatus = nativeMailboxes.lockRow(account.id());
+            if (!"ACTIVE".equals(nativeStatus)) {
+                throw new BusinessException(409, "原生邮箱已关闭或正在删除");
+            }
+
+            String internetId = MimeContent.messageId(messageIdOf(outgoing));
+            String remoteKey = submitted.key() == null
+                    ? "local:" + identity(current, messageIdOf(outgoing))
+                    : submitted.key();
+            var existing = links.byKey(current.id(), remoteKey);
+            if (existing.isPresent()) {
+                // 同一 submission 已经落地：释放本次多余的附件占用，返回既有本地邮件。
+                attachmentService.releaseClaims(current.userId(), request.pendingAttachmentIds());
+                MailMessage message = messages.selectById(existing.get().mailId());
+                if (message == null) {
+                    throw new BusinessException(500, "本地邮件映射不一致，请检查发件箱");
+                }
+                return responseFor(message, outgoing);
+            }
+            MailMessage message = insertLocalMessage(current, request, now, parentThreadId);
+            attachmentService.bindClaimedAttachments(current.userId(), message.getId(),
+                    request.pendingAttachmentIds());
+            insertSentEntry(current, message, outgoing, now);
+            links.insert(current.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
+            provider(current).afterSend(current, message.getId(), submitted);
+            accounts.bumpRevision(current.id());
+            return responseFor(message, outgoing);
+        });
+    }
+
+    /** 仅组装 MIME 并校验待绑定附件，不写本地库。 */
+    private MimeMessage compose(MailProvider.Account account, SendMailRequest request,
+                                ProviderMessageRepository.Link parentRef) throws Exception {
+        return compose(account, request, parentRef,
+                attachmentService.requirePendingForUser(account.userId(), request.pendingAttachmentIds()));
+    }
+
+    private MimeMessage compose(MailProvider.Account account, SendMailRequest request,
+                                ProviderMessageRepository.Link parentRef, List<PendingAttachment> pending) throws Exception {
+        var outgoing = new MimeMessage(Session.getInstance(new Properties()));
+        outgoing.setFrom(new InternetAddress(account.email(), true));
+        outgoing.setSubject(request.subject(), "UTF-8");
+        outgoing.setSentDate(new Date());
+        setRecipients(outgoing, Message.RecipientType.TO, request.to());
+        setRecipients(outgoing, Message.RecipientType.CC, request.cc());
+        setRecipients(outgoing, Message.RecipientType.BCC, request.bcc());
+        var mixed = new MimeMultipart("mixed");
+        var body = new MimeBodyPart();
+        if (request.contentHtml() == null || request.contentHtml().isBlank()) {
+            body.setText(request.contentText(), "UTF-8");
+        } else {
+            var alternative = new MimeMultipart("alternative");
+            var text = new MimeBodyPart();
+            text.setText(request.contentText(), "UTF-8");
+            alternative.addBodyPart(text);
+            var html = new MimeBodyPart();
+            html.setContent(request.contentHtml(), "text/html; charset=UTF-8");
+            alternative.addBodyPart(html);
+            body.setContent(alternative);
+        }
+        mixed.addBodyPart(body);
+        for (var file : pending) {
+            var part = new MimeBodyPart();
+            part.attachFile(file.getStoragePath());
+            part.setFileName(file.getOriginalName());
+            if (file.getMimeType() != null && !file.getMimeType().isBlank()) {
+                part.setHeader("Content-Type", file.getMimeType());
+            }
+            mixed.addBodyPart(part);
+        }
+        outgoing.setContent(mixed);
+        String replyId = parentRef == null ? null : parentRef.internetMessageId();
+        if (replyId != null) {
+            outgoing.setHeader("In-Reply-To", replyId);
+            outgoing.setHeader("References", replyId);
+        }
+        outgoing.saveChanges();
+        return outgoing;
+    }
+
+    private Long parentThreadId(SendMailRequest request) {
+        if (request.parentMailId() == null) {
+            return null;
+        }
+        var parent = messages.selectById(request.parentMailId());
+        if (parent == null) {
+            throw new BusinessException(404, "原邮件不存在");
+        }
+        return parent.getThreadId() == null ? parent.getId() : parent.getThreadId();
+    }
+
+    private ProviderMessageRepository.Link parentLink(MailProvider.Account account, SendMailRequest request) {
+        return request.parentMailId() == null
+                ? null : links.byMail(account.id(), request.parentMailId()).orElse(null);
+    }
+
+    private MailMessage insertLocalMessage(MailProvider.Account account, SendMailRequest request,
+                                           LocalDateTime now, Long parentThreadId) {
         MailMessage message = new MailMessage();
         message.setSenderId(account.userId());
         message.setSenderEmail(account.email());
@@ -469,82 +695,70 @@ public class ProviderMailService {
         message.setContentHtml(request.contentHtml());
         message.setHasAttachment(request.pendingAttachmentIds() != null && !request.pendingAttachmentIds().isEmpty());
         message.setParentMailId(request.parentMailId());
-        if (request.parentMailId() != null) {
-            var parent = messages.selectById(request.parentMailId());
-            message.setThreadId(parent.getThreadId() == null ? parent.getId() : parent.getThreadId());
-        }
+        message.setThreadId(parentThreadId);
         message.setSentAt(now);
         message.setCreatedAt(now);
-        boolean providerCallStarted = false;
+        messages.insert(message);
+        return message;
+    }
+
+    private void insertSentEntry(MailProvider.Account account, MailMessage message, MimeMessage outgoing,
+                                 LocalDateTime now) {
+        entry(account, message.getId(), "SENT", true, false, now);
+        for (var type : List.of(Message.RecipientType.TO, Message.RecipientType.CC, Message.RecipientType.BCC)) {
+            saveRecipients(message.getId(), type.toString(), recipientsOf(outgoing, type), "SUBMITTED");
+        }
+    }
+
+    private void insertProviderLink(MailProvider.Account account, MailMessage message, MimeMessage outgoing,
+                                    MailProvider.Submission submitted) {
+        String internetId = MimeContent.messageId(messageIdOf(outgoing));
+        String remoteKey = submitted.key() == null
+                ? "local:" + identity(account, messageIdOf(outgoing))
+                : submitted.key();
+        links.insert(account.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
+        provider(account).afterSend(account, message.getId(), submitted);
+    }
+
+    private static MailSendResponse responseFor(MailMessage message, MimeMessage outgoing) {
+        return new MailSendResponse(message.getId(), message.getMessageNo(), List.of(), List.of(),
+                addressesOf(outgoing));
+    }
+
+    /** 在事务 lambda 内调用会抛受检异常的 Provider/MIME 方法，保留业务异常语义。 */
+    private static <T> T uncheckedMailCall(java.util.concurrent.Callable<T> callable) {
         try {
-            messages.insert(message);
-            // 使用邮箱所属用户显式绑定，Agent 的纯 Key 请求没有 Web 会话。
-            attachmentService.bindPendingAttachments(account.userId(), message.getId(), request.pendingAttachmentIds());
-            var outgoing = new MimeMessage(Session.getInstance(new Properties()));
-            outgoing.setFrom(new InternetAddress(account.email(), true));
-            outgoing.setSubject(request.subject(), "UTF-8");
-            outgoing.setSentDate(new Date());
-            setRecipients(outgoing, Message.RecipientType.TO, request.to());
-            setRecipients(outgoing, Message.RecipientType.CC, request.cc());
-            setRecipients(outgoing, Message.RecipientType.BCC, request.bcc());
-            var mixed = new MimeMultipart("mixed");
-            var body = new MimeBodyPart();
-            if (request.contentHtml() == null || request.contentHtml().isBlank()) {
-                body.setText(request.contentText(), "UTF-8");
-            } else {
-                var alternative = new MimeMultipart("alternative");
-                var text = new MimeBodyPart();
-                text.setText(request.contentText(), "UTF-8");
-                alternative.addBodyPart(text);
-                var html = new MimeBodyPart();
-                html.setContent(request.contentHtml(), "text/html; charset=UTF-8");
-                alternative.addBodyPart(html);
-                body.setContent(alternative);
-            }
-            mixed.addBodyPart(body);
-            for (var file : attachments.listByMailId(message.getId())) {
-                var part = new MimeBodyPart();
-                part.attachFile(file.getStoragePath());
-                part.setFileName(file.getOriginalName());
-                if (file.getMimeType() != null && !file.getMimeType().isBlank()) {
-                    part.setHeader("Content-Type", file.getMimeType());
-                }
-                mixed.addBodyPart(part);
-            }
-            outgoing.setContent(mixed);
-            var parentRef = request.parentMailId() == null ? Optional.<ProviderMessageRepository.Link>empty()
-                    : links.byMail(account.id(), request.parentMailId());
-            String replyId = parentRef.map(ProviderMessageRepository.Link::internetMessageId).orElse(null);
-            if (replyId != null) {
-                outgoing.setHeader("In-Reply-To", replyId);
-                outgoing.setHeader("References", replyId);
-            }
-            outgoing.saveChanges();
-            entry(account, message.getId(), "SENT", true, false, now);
-            for (var type : List.of(Message.RecipientType.TO, Message.RecipientType.CC, Message.RecipientType.BCC)) {
-                saveRecipients(message.getId(), type.toString(), outgoing.getRecipients(type), "SUBMITTED");
-            }
-            providerCallStarted = true;
-            var submitted = provider(account).send(account, outgoing,
-                    parentRef.map(ProviderMessageRepository.Link::threadKey).orElse(null));
-            String internetId = MimeContent.messageId(outgoing.getMessageID());
-            String remoteKey = submitted.key() == null ? "local:" + identity(account, outgoing.getMessageID()) : submitted.key();
-            links.insert(account.id(), remoteKey, message.getId(), internetId, submitted.threadKey());
-            provider(account).afterSend(account, message.getId(), submitted);
-            accounts.bumpRevision(account.id());
-            return new MailSendResponse(message.getId(), message.getMessageNo(), List.of(), List.of(),
-                    Arrays.stream(outgoing.getAllRecipients()).map(MimeContent::address).toList());
-        } catch (MailSendException ex) {
-            throw ex;
+            return callable.call();
         } catch (BusinessException ex) {
             throw ex;
+        } catch (RuntimeException ex) {
+            throw ex;
         } catch (Exception ex) {
-            if (providerCallStarted) {
-                throw new MailSendException(MailSendException.Outcome.UNKNOWN,
-                        "邮件提交失败或结果未知，请先检查发件箱再重试", ex);
-            }
-            throw new MailSendException(MailSendException.Outcome.NOT_SUBMITTED,
-                    "邮件内容或附件无效，邮件未提交", ex);
+            throw new IllegalStateException(ex.getMessage(), ex);
+        }
+    }
+
+    private static Address[] recipientsOf(MimeMessage message, Message.RecipientType type) {
+        try {
+            return message.getRecipients(type);
+        } catch (jakarta.mail.MessagingException ex) {
+            throw new IllegalStateException("无法读取邮件收件人", ex);
+        }
+    }
+
+    private static String messageIdOf(MimeMessage message) {
+        try {
+            return message.getMessageID();
+        } catch (jakarta.mail.MessagingException ex) {
+            throw new IllegalStateException("无法读取邮件 Message-ID", ex);
+        }
+    }
+
+    private static List<String> addressesOf(MimeMessage message) {
+        try {
+            return Arrays.stream(message.getAllRecipients()).map(MimeContent::address).toList();
+        } catch (jakarta.mail.MessagingException ex) {
+            throw new IllegalStateException("无法读取邮件收件人", ex);
         }
     }
 

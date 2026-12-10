@@ -83,10 +83,59 @@ const initialNativeMailboxes = [{
   deletedAt: null
 }]
 
+const initialMailItems = [
+  {
+    itemId: 21,
+    mailId: 101,
+    senderEmail: 'alice@example.com',
+    subject: '季度复盘',
+    preview: '请查收本季度复盘。',
+    folder: 'INBOX',
+    read: false,
+    starred: false,
+    priority: 'NORMAL',
+    hasAttachment: true,
+    receivedAt: '2026-12-07T09:00:00',
+    accountId: 1,
+    accountEmail: 'writer@qq.com'
+  },
+  {
+    itemId: 22,
+    mailId: 102,
+    senderEmail: 'owner@smartmail.local',
+    subject: '已发送测试',
+    preview: '这封邮件用于验证已发送文件夹。',
+    folder: 'SENT',
+    read: true,
+    starred: false,
+    priority: 'NORMAL',
+    hasAttachment: false,
+    receivedAt: '2026-12-06T09:00:00',
+    accountId: 1,
+    accountEmail: 'writer@qq.com'
+  },
+  {
+    itemId: 23,
+    mailId: 103,
+    senderEmail: 'digest@qq.com',
+    subject: '订阅周报',
+    preview: '这封邮件位于非标准文件夹。',
+    folder: 'QQ邮件订阅',
+    read: true,
+    starred: false,
+    priority: 'NORMAL',
+    hasAttachment: false,
+    receivedAt: '2026-12-05T09:00:00',
+    accountId: 1,
+    accountEmail: 'writer@qq.com'
+  }
+]
+
 let accounts = structuredClone(initialAccounts)
 let keys = structuredClone(initialKeys)
 let approvals = structuredClone(initialApprovals)
 let nativeMailboxes = structuredClone(initialNativeMailboxes)
+let mailItems = structuredClone(initialMailItems)
 
 const ok = (data) => ({ code: 0, message: 'ok', data })
 const fail = (message, code = 400) => ({ code, message, data: null })
@@ -109,6 +158,7 @@ const server = http.createServer((req, res) => {
       keys = structuredClone(initialKeys)
       approvals = structuredClone(initialApprovals)
       nativeMailboxes = structuredClone(initialNativeMailboxes)
+      mailItems = structuredClone(initialMailItems)
       nextAccountId = 50
       nextKeyId = 100
       nextNativeId = 20
@@ -127,11 +177,152 @@ const server = http.createServer((req, res) => {
         settings: { aiEnabled: false, agentAutoWriteEnabled: false, preSendCheckEnabled: false }
       }))
     }
+    const pageParams = () => ({
+      page: Number(url.searchParams.get('page') || 1),
+      pageSize: Number(url.searchParams.get('pageSize') || 20)
+    })
+    const pageOf = (records) => {
+      const { page, pageSize } = pageParams()
+      const start = (page - 1) * pageSize
+      return { records: records.slice(start, start + pageSize), total: records.length, page, pageSize }
+    }
+    const matchesAccount = (item) => {
+      const accountId = url.searchParams.get('accountId')
+      return !accountId || item.accountId === Number(accountId)
+    }
+
+    const standardTreeFolders = [
+      ['INBOX', '收件箱'],
+      ['DRAFTS', '草稿'],
+      ['SENT', '已发送'],
+      ['TRASH', '已删除'],
+      ['JUNK', '垃圾邮件'],
+      ['ARCHIVE', '存档']
+    ]
+    const providerKind = (provider) => provider === 'GMAIL' || provider === 'NATIVE' ? provider : 'IMAP'
+    const providerLabel = (account) => {
+      if (account.provider === 'GMAIL') return 'Gmail'
+      if (account.provider === 'QQ') return 'QQ 邮箱'
+      if (account.provider === 'PROJECT') return '项目邮箱'
+      if (account.provider === 'NATIVE') return account.displayName || '原生邮箱'
+      return 'IMAP / SMTP'
+    }
+    const mailboxTree = () => ({
+      accounts: accounts.map(account => {
+        const items = mailItems.filter(item => item.accountId === account.id)
+        const standard = standardTreeFolders.map(([key, label]) => {
+          const inFolder = items.filter(item => item.folder === key)
+          return {
+            key,
+            label,
+            kind: 'standard',
+            count: inFolder.length,
+            unreadCount: inFolder.filter(item => !item.read).length
+          }
+        })
+        const standardKeys = new Set(standardTreeFolders.map(([key]) => key))
+        const otherKeys = [...new Set(items.map(item => item.folder))]
+          .filter(folder => !standardKeys.has(folder))
+          .sort()
+        const other = otherKeys.map(key => {
+          const inFolder = items.filter(item => item.folder === key)
+          return {
+            key,
+            label: key,
+            kind: 'other',
+            count: inFolder.length,
+            unreadCount: inFolder.filter(item => !item.read).length
+          }
+        })
+        return {
+          accountId: account.id,
+          email: account.email,
+          provider: providerKind(account.provider),
+          displayName: providerLabel(account),
+          connected: account.connected,
+          status: account.connected ? 'ACTIVE' : 'DISCONNECTED',
+          unreadCount: standard
+            .filter(folder => folder.key === 'INBOX' || folder.key === 'JUNK')
+            .reduce((sum, folder) => sum + folder.unreadCount, 0),
+          folders: [...standard, ...other]
+        }
+      })
+    })
+
+    if (req.method === 'GET' && requestPath === '/api/v1/mailbox/tree') {
+      return send(200, ok(mailboxTree()))
+    }
+
     if (req.method === 'GET' && requestPath === '/api/v1/mailbox') {
-      return send(200, ok({ records: [], total: 0, page: 1, pageSize: 20 }))
+      const folder = (url.searchParams.get('folder') || 'INBOX').toUpperCase()
+      return send(200, ok(pageOf(mailItems.filter(item => item.folder === folder))))
+    }
+    if (req.method === 'GET' && requestPath === '/api/v1/mailbox/search') {
+      const folder = url.searchParams.get('folder')
+      const keyword = (url.searchParams.get('keyword') || '').toLowerCase()
+      const starred = url.searchParams.get('starred')
+      const records = mailItems.filter(item =>
+        (!folder || item.folder === folder)
+        && matchesAccount(item)
+        && (starred === null || item.starred === (starred === 'true'))
+        && (!keyword || `${item.subject} ${item.senderEmail} ${item.preview}`.toLowerCase().includes(keyword))
+      )
+      return send(200, ok(pageOf(records.map(item => ({ ...item, snippet: item.preview })))))
     }
     if (req.method === 'GET' && requestPath === '/api/v1/workspace/mail-items') {
-      return send(200, ok({ records: [], total: 0, page: 1, pageSize: 20 }))
+      const view = (url.searchParams.get('view') || 'inbox').toLowerCase()
+      const folderMap = {
+        inbox: 'INBOX',
+        sent: 'SENT',
+        drafts: 'DRAFTS',
+        trash: 'TRASH',
+        junk: 'JUNK',
+        archive: 'ARCHIVE'
+      }
+      const records = mailItems.filter(item => {
+        if (view === 'starred') return item.starred && matchesAccount(item)
+        if (view === 'all') return matchesAccount(item)
+        return folderMap[view] === undefined ? matchesAccount(item) : item.folder === folderMap[view] && matchesAccount(item)
+      })
+      return send(200, ok(pageOf(records.map(item => ({ ...item, summaryPreview: item.preview })))))
+    }
+    const readMatch = requestPath.match(/^\/api\/v1\/mailbox\/items\/(\d+)\/read$/)
+    if (req.method === 'PATCH' && readMatch) {
+      const item = mailItems.find(candidate => candidate.itemId === Number(readMatch[1]))
+      if (item) item.read = Boolean(body.read)
+      return send(200, ok(null))
+    }
+    const mailDetailMatch = requestPath.match(/^\/api\/v1\/mails\/items\/(\d+)$/)
+    if (req.method === 'GET' && mailDetailMatch) {
+      const item = mailItems.find(candidate => candidate.itemId === Number(mailDetailMatch[1]))
+      if (!item) return send(404, fail('邮件不存在', 404))
+      return send(200, ok({
+        ...item,
+        messageNo: `msg-${item.mailId}`,
+        replyTo: item.senderEmail,
+        contentText: item.preview,
+        contentHtml: null,
+        sentAt: item.receivedAt,
+        recipients: [item.accountEmail],
+        attachments: item.hasAttachment
+          ? [{ id: 3, fileName: 'report.pdf', mimeType: 'application/pdf', fileSize: 2048, downloadUrl: '/mock/report.pdf' }]
+          : [],
+        aiResults: []
+      }))
+    }
+    const threadMatch = requestPath.match(/^\/api\/v1\/mails\/(\d+)\/thread$/)
+    if (req.method === 'GET' && threadMatch) {
+      const item = mailItems.find(candidate => candidate.mailId === Number(threadMatch[1]))
+      if (!item) return send(200, ok([]))
+      return send(200, ok([{
+        mailId: item.mailId,
+        senderEmail: item.senderEmail,
+        subject: item.subject,
+        contentText: item.preview,
+        sentAt: item.receivedAt,
+        parentMailId: null,
+        threadId: null
+      }]))
     }
     if (req.method === 'GET' && requestPath === '/api/v1/workspace/views') {
       return send(200, ok({ views: [], folders: [], categories: [] }))

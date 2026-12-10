@@ -263,6 +263,15 @@ CREATE TABLE IF NOT EXISTS agent_api_key (
     CONSTRAINT fk_agent_key_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 可选的 Key → 内置 Bot 绑定。仅用于归因展示，不改变权限；旧库由
+-- 12_agent_key_bot_binding.sql 补建，二者保持同一表结构。
+CREATE TABLE IF NOT EXISTS agent_key_bot_binding (
+    key_id BIGINT NOT NULL PRIMARY KEY,
+    bot_id VARCHAR(64) NOT NULL,
+    bound_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_agent_key_bot_key FOREIGN KEY (key_id) REFERENCES agent_api_key(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS agent_access_audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     key_id BIGINT NULL,
@@ -332,4 +341,40 @@ CREATE TABLE IF NOT EXISTS agent_send_attachment (
     CONSTRAINT fk_agent_send_attachment_request FOREIGN KEY (request_id)
         REFERENCES agent_send_request(request_id) ON DELETE CASCADE
 
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 内置 Bot 的会话与消息记录。kind=run 本轮只保留字段，不产生数据。
+CREATE TABLE IF NOT EXISTS bot_session (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    bot_id VARCHAR(64) NOT NULL,
+    title VARCHAR(200) NULL,
+    kind VARCHAR(16) NOT NULL DEFAULT 'chat',
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    last_message_at TIMESTAMP(6) NULL,
+    INDEX idx_bot_session_user_bot (user_id, bot_id, last_message_at),
+    CONSTRAINT fk_bot_session_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS bot_message (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id BIGINT NOT NULL,
+    role VARCHAR(16) NOT NULL,
+    content TEXT NULL,
+    tool_calls TEXT NULL,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX idx_bot_message_session (session_id, created_at),
+    CONSTRAINT fk_bot_message_session FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 通知已读/已处理状态。旧库增量升级见 11_notification_state.sql。
+CREATE TABLE IF NOT EXISTS notification_state (
+    user_id BIGINT NOT NULL,
+    kind VARCHAR(24) NOT NULL,
+    source_id BIGINT NOT NULL,
+    group_key VARCHAR(48) NOT NULL,
+    progress SMALLINT NOT NULL,
+    PRIMARY KEY (user_id, kind, source_id, group_key),
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

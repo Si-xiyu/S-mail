@@ -1,11 +1,11 @@
 package com.smartmail.nativemail;
 
 import com.smartmail.common.exception.BusinessException;
+import com.smartmail.common.storage.StorageDialect;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -21,9 +21,11 @@ public class NativeMailboxRepository {
     private static final int CHUNK = 500;
 
     private final JdbcTemplate jdbc;
+    private final StorageDialect dialect;
 
-    NativeMailboxRepository(JdbcTemplate jdbc) {
+    NativeMailboxRepository(JdbcTemplate jdbc, StorageDialect dialect) {
         this.jdbc = jdbc;
+        this.dialect = dialect;
     }
 
     // ------------------------------------------------------------------ mailbox rows
@@ -40,9 +42,12 @@ public class NativeMailboxRepository {
     }
 
     public void insertPending(long accountId, long userId, String address, String localPart, String displayName) {
+        // 显式写本地 ISO 时间，与其它表由应用写入的时间保持一致；SQLite 的列默认值是 UTC。
+        LocalDateTime now = LocalDateTime.now();
         jdbc.update("INSERT INTO native_mailbox(id, user_id, address, local_part, display_name, " +
-                        "server_generation, status, active_address) VALUES(?, ?, ?, ?, ?, 0, 'PENDING', ?)",
-                accountId, userId, address, localPart, displayName, address);
+                        "server_generation, status, active_address, created_at, updated_at) " +
+                        "VALUES(?, ?, ?, ?, ?, 0, 'PENDING', ?, ?, ?)",
+                accountId, userId, address, localPart, displayName, address, now, now);
     }
 
     public Optional<Row> findById(long id) {
@@ -81,7 +86,8 @@ public class NativeMailboxRepository {
 
     /** 在删除最终清理事务中锁定邮箱账号行，与同步的 FOR UPDATE 串行化。 */
     public void lockAccount(long id) {
-        jdbc.query("SELECT id FROM mail_account WHERE id=? FOR UPDATE", (rs, row) -> rs.getLong(1), id);
+        jdbc.query("SELECT id FROM mail_account WHERE id=?" + dialect.forUpdateClause(),
+                (rs, row) -> rs.getLong(1), id);
     }
 
     public int markDeleted(long id, int purgedMails) {
@@ -92,7 +98,7 @@ public class NativeMailboxRepository {
 
     /** 在最终清理事务内锁定原生邮箱行并读取当前状态。 */
     public String lockRow(long id) {
-        var rows = jdbc.query("SELECT status FROM native_mailbox WHERE id=? FOR UPDATE",
+        var rows = jdbc.query("SELECT status FROM native_mailbox WHERE id=?" + dialect.forUpdateClause(),
                 (rs, row) -> rs.getString(1), id);
         return rows.isEmpty() ? null : rows.get(0);
     }
@@ -196,8 +202,9 @@ public class NativeMailboxRepository {
     }
 
     private static LocalDateTime timestamp(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
-        Timestamp value = rs.getTimestamp(column);
-        return value == null ? null : value.toLocalDateTime();
+        // 统一用 JDBC 4.2 的 LocalDateTime 读取：SQLite 以 ISO 文本存时间，
+        // getTimestamp 只接受空格分隔的旧格式，getObject 对 MySQL/H2/SQLite 都可用。
+        return rs.getObject(column, LocalDateTime.class);
     }
 
     public record Row(long id, long userId, String address, String localPart, String displayName,
