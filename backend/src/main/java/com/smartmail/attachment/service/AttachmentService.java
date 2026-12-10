@@ -174,7 +174,7 @@ public class AttachmentService {
     /** 拒绝或取消未执行的审批时清理尚未绑定的附件文件与记录。 */
     @Transactional
     public void discardPendingForUser(long pendingId, long userId) {
-        reclaimStaleClaims();
+        reclaimStaleClaims(userId);
         PendingAttachment pending = pendingMapper.selectById(pendingId);
         if (pending == null || !Long.valueOf(userId).equals(pending.getUploaderId())) {
             return;
@@ -189,7 +189,7 @@ public class AttachmentService {
     @Transactional
     public void removePending(Long pendingId) {
         Long userId = UserContext.requireUserId();
-        reclaimStaleClaims();
+        reclaimStaleClaims(userId);
         PendingAttachment pending = pendingMapper.selectById(pendingId);
         if (pending == null || !Long.valueOf(userId).equals(pending.getUploaderId())) {
             throw new BusinessException(404, "未找到待绑定附件");
@@ -213,9 +213,9 @@ public class AttachmentService {
         }
     }
 
-    private void reclaimStaleClaims() {
+    private void reclaimStaleClaims(long uploaderId) {
         LocalDateTime now = LocalDateTime.now();
-        pendingMapper.reclaimStaleClaims(now.minus(CLAIM_TTL), now);
+        pendingMapper.reclaimStaleClaims(uploaderId, now.minus(CLAIM_TTL), now);
     }
 
     /**
@@ -250,8 +250,8 @@ public class AttachmentService {
         }
         List<PendingAttachment> claimed = new ArrayList<>(ids.size());
         LocalDateTime now = LocalDateTime.now();
-        // 先回收崩溃遗留的过期占用，避免永久 CLAIMED 让附件无法再次发送。
-        pendingMapper.reclaimStaleClaims(now.minus(CLAIM_TTL), now);
+        // 先回收当前用户崩溃遗留的过期占用，避免永久 CLAIMED 让附件无法再次发送。
+        pendingMapper.reclaimStaleClaims(userId, now.minus(CLAIM_TTL), now);
         for (Long pendingId : ids) {
             if (pendingMapper.claim(pendingId, userId, now) != 1) {
                 throw new BusinessException(400, "待绑定附件不存在、已被占用或无权操作: " + pendingId);

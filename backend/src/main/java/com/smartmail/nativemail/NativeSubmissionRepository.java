@@ -43,12 +43,17 @@ public class NativeSubmissionRepository {
      * 超时或进程中断后，同一邮箱、同一内容在 30 分钟内复用原 Idempotency-Key，避免重复提交。
      * 已绑定本地邮件的记录不复用：绑定完成后的独立发送即使内容相同也必须创建新意图，
      * 不能被误判为上一次请求的恢复。
+     *
+     * <p>未绑定意图里只有 FAILED/CANCELLED 允许新建意图。其余状态一律复用同一
+     * Idempotency-Key：DELIVERED 等终态说明 Server 可能已经投递，本地落地失败后若新建意图
+     * 会重复投递，必须由 Server 按同一幂等键去重；FAILED/CANCELLED 才表示远端正处理结束，
+     * 可以安全地重新创建意图。</p>
      */
     public Optional<Row> findReusable(long mailboxId, String payloadHash) {
         if (payloadHash == null) return Optional.empty();
         var cutoff = LocalDateTime.now().minusMinutes(30);
         return jdbc.query("SELECT * FROM native_submission WHERE mailbox_id=? AND payload_hash=? " +
-                        "AND mail_id IS NULL AND status IN ('QUEUED','UNKNOWN') " +
+                        "AND mail_id IS NULL AND status NOT IN ('FAILED','CANCELLED') " +
                         "ORDER BY id DESC LIMIT 10",
                 (rs, row) -> map(rs), mailboxId, payloadHash).stream()
                 .filter(row -> row.submittedAt() == null || row.submittedAt().isAfter(cutoff))

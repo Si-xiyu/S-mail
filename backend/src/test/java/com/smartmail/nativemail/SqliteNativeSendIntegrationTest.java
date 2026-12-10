@@ -173,6 +173,89 @@ class SqliteNativeSendIntegrationTest {
     }
 
     @Test
+    void terminalStatusWithLocalLandingFailureRetriesWithSameIdempotencyKey() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+
+        // Server 在提交响应里直接返回终态 DELIVERED，同时本地落地因邮箱状态变化而失败。
+        SERVER.deliverNextSubmits(1);
+        SERVER.beforeSubmitResponse(() -> {
+            jdbc.update("UPDATE native_mailbox SET status='DELETING' WHERE id=?", mailboxId);
+            jdbc.update("UPDATE mail_account SET revision=revision+1 WHERE id=?", mailboxId);
+        });
+        try {
+            MvcResult failed = postMails(token, sendBody(mailboxId, "Delivered but not landed", "body"));
+            assertThat(failed.getResponse().getStatus()).isIn(409, 503);
+        } finally {
+            SERVER.beforeSubmitResponse(null);
+            jdbc.update("UPDATE native_mailbox SET status='ACTIVE' WHERE id=?", mailboxId);
+        }
+
+        // 终态已回写，但本地未落地：submission 仍未绑定 mail_id。
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Delivered but not landed'",
+                Integer.class)).isZero();
+        String firstKey = jdbc.queryForObject(
+                "SELECT idempotency_key FROM native_submission WHERE mailbox_id=? AND mail_id IS NULL",
+                String.class, mailboxId);
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM native_submission WHERE idempotency_key=?", String.class, firstKey))
+                .isEqualTo("DELIVERED");
+
+        // 重试必须以同一 Idempotency-Key 恢复，否则会把同一封邮件重复投递。
+        send(token, mailboxId, "Delivered but not landed", "body");
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=?", Integer.class, mailboxId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT idempotency_key FROM native_submission WHERE mailbox_id=?", String.class, mailboxId))
+                .isEqualTo(firstKey);
+        assertThat(SERVER.lastIdempotencyKey()).isEqualTo(firstKey);
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Delivered but not landed'",
+                Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=? AND mail_id IS NOT NULL",
+                Integer.class, mailboxId)).isEqualTo(1);
+    }
+
+    @Test
+    void failedIntentIsNotReusedAndRetryCreatesFreshIdempotencyKey() throws Exception {
+        String token = login(register());
+        long mailboxId = createMailbox(token);
+        String serverMailboxId = jdbc.queryForObject(
+                "SELECT server_mailbox_id FROM native_mailbox WHERE id=?", String.class, mailboxId);
+
+        // 先制造一条未绑定的 UNKNOWN 意图，再把它标成 FAILED（Server 明确拒绝的终态）。
+        SERVER.failNextSubmitsAfterCreating(1);
+        assertThat(postMails(token, sendBody(mailboxId, "Failed intent", "body")).getResponse().getStatus())
+                .isEqualTo(503);
+        String failedKey = jdbc.queryForObject(
+                "SELECT idempotency_key FROM native_submission WHERE mailbox_id=? AND mail_id IS NULL",
+                String.class, mailboxId);
+        jdbc.update("UPDATE native_submission SET status='FAILED' WHERE idempotency_key=?", failedKey);
+
+        send(token, mailboxId, "Failed intent", "body");
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=?", Integer.class, mailboxId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM native_submission WHERE mailbox_id=? AND idempotency_key=?",
+                Integer.class, mailboxId, failedKey)).isEqualTo(1);
+        String newKey = jdbc.queryForObject(
+                "SELECT idempotency_key FROM native_submission WHERE mailbox_id=? AND mail_id IS NOT NULL",
+                String.class, mailboxId);
+        assertThat(newKey).isNotEqualTo(failedKey);
+        // 首次请求已创建 1 条 submission，FAILED 后的重试新建了第 2 条。
+        assertThat(SERVER.submissionCount(serverMailboxId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mail_message WHERE subject='Failed intent'", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
     void duplicateAttachmentIdsAreRejectedBeforeRemoteSubmit() throws Exception {
         String token = login(register());
         long mailboxId = createMailbox(token);
@@ -291,6 +374,39 @@ class SqliteNativeSendIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pending_attachment WHERE id=?",
                 Integer.class, pendingId)).isZero();
         assertThat(Files.exists(Path.of(storagePath))).isFalse();
+    }
+
+    @Test
+    void staleClaimIsOnlyReclaimedByItsOwnUploader() throws Exception {
+        // 用户 A：过期 CLAIMED 占用。
+        String ownerEmail = register();
+        String ownerToken = login(ownerEmail);
+        long ownerId = userId(ownerEmail);
+        long ownerAttachment = upload(ownerToken, "owner-stale.txt");
+        jdbc.update("UPDATE pending_attachment SET status='CLAIMED', updated_at=? WHERE id=?",
+                LocalDateTime.now().minusMinutes(30), ownerAttachment);
+
+        // 用户 B：claim 与删除两个入口都应只回收 B 自己的过期占用。
+        String otherEmail = register();
+        String otherToken = login(otherEmail);
+        long otherId = userId(otherEmail);
+        long otherClaimed = upload(otherToken, "other-claimed.txt");
+        attachmentService.claimForSend(otherId, List.of(otherClaimed));
+        long otherDeleted = upload(otherToken, "other-deleted.txt");
+        http.perform(delete("/api/v1/compose/attachments/" + otherDeleted)
+                        .header("Authorization", bearer(otherToken)))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT status FROM pending_attachment WHERE id=?",
+                String.class, ownerAttachment)).isEqualTo("CLAIMED");
+
+        // A 自己触发 claim 时，A 的过期占用才被回收到 UPLOADED。
+        long ownerSecond = upload(ownerToken, "owner-second.txt");
+        attachmentService.claimForSend(ownerId, List.of(ownerSecond));
+        assertThat(jdbc.queryForObject("SELECT status FROM pending_attachment WHERE id=?",
+                String.class, ownerAttachment)).isEqualTo("UPLOADED");
+
+        attachmentService.releaseClaims(otherId, List.of(otherClaimed));
+        attachmentService.releaseClaims(ownerId, List.of(ownerSecond));
     }
 
     @Test

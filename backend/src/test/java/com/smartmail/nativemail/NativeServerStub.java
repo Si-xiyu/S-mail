@@ -39,6 +39,7 @@ public class NativeServerStub implements AutoCloseable {
     private final AtomicInteger createFailures = new AtomicInteger();
     private final AtomicInteger createFailuresAfterCreating = new AtomicInteger();
     private final AtomicInteger submitFailuresAfterCreating = new AtomicInteger();
+    private final AtomicInteger deliverOnSubmit = new AtomicInteger();
     private volatile boolean failEveryDelete;
     private volatile boolean failEveryCreate;
     private volatile boolean failEverySubmit;
@@ -126,6 +127,11 @@ public class NativeServerStub implements AutoCloseable {
     /** 先真实创建 submission，再返回 503，模拟“Server 已接收但响应丢失”。 */
     public void failNextSubmitsAfterCreating(int count) {
         submitFailuresAfterCreating.set(count);
+    }
+
+    /** 提交响应直接返回终态 DELIVERED，模拟“Server 在响应里就给出终态”。 */
+    public void deliverNextSubmits(int count) {
+        deliverOnSubmit.set(count);
     }
 
     public int submissionCount(String mailboxId) {
@@ -413,6 +419,9 @@ public class NativeServerStub implements AutoCloseable {
         var submission = new Submission(id, mailboxId, "QUEUED", recipients, results, 0, null,
                 "<" + UUID.randomUUID() + "@smail.test>", Instant.now().toString(),
                 Instant.now().toString(), null);
+        if (deliverOnSubmit.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
+            submission = submission.withStatus("DELIVERED");
+        }
         submissions.put(id, submission);
         if (key != null) idempotency.put(idempotencyIndex, id);
         Runnable hook = beforeSubmitResponse;

@@ -57,15 +57,18 @@ public interface PendingAttachmentMapper extends BaseMapper<PendingAttachment> {
 
     /**
      * 回收崩溃遗留的过期占用：复用 updated_at 作为占用时间，超过 TTL 的 CLAIMED 回到 UPLOADED。
+     * 只回收当前上传者自己的占用：他人（或其它请求）触发的 claim/删除不能回收在途占用。
      * 只在 claim/删除入口调用，不打断正常的在途提交。
      */
     @Update("""
             UPDATE pending_attachment
             SET status = 'UPLOADED', updated_at = #{now}
             WHERE status = 'CLAIMED'
+              AND uploader_id = #{uploaderId}
               AND updated_at < #{cutoff}
             """)
-    int reclaimStaleClaims(@Param("cutoff") LocalDateTime cutoff, @Param("now") LocalDateTime now);
+    int reclaimStaleClaims(@Param("uploaderId") Long uploaderId,
+                           @Param("cutoff") LocalDateTime cutoff, @Param("now") LocalDateTime now);
 
     /** 原子删除仍未占用的附件行；返回 0 表示已被占用/绑定或无权删除，调用方不得再删文件。 */
     @Delete("""

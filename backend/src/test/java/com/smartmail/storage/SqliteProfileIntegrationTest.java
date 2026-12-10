@@ -285,6 +285,21 @@ class SqliteProfileIntegrationTest {
         assertThat(providerRows).isEqualTo(1);
     }
 
+    @Test
+    void mailboxTreeTreatsHistoricalCredentialsAsDisconnectedUnderSqlite() throws Exception {
+        String email = "tree-credential-" + UUID.randomUUID() + "@example.test";
+        long userId = register(email);
+        String token = login(email);
+        // SQLite 档不会写入上游凭证；模拟旧库残留一个非空 credential。
+        jdbc.update("INSERT INTO mail_account(user_id, provider, email, preset, credential) " +
+                "VALUES(?, 'GMAIL', ?, NULL, 'enc:historical')", userId, email);
+
+        JsonNode accounts = getJson("/api/v1/mailbox/tree", token).path("data").path("accounts");
+        assertThat(accounts).hasSize(1);
+        assertThat(accounts.get(0).path("connected").asBoolean()).isFalse();
+        assertThat(accounts.get(0).path("status").asText()).isEqualTo("DISCONNECTED");
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private long register(String email) throws Exception {

@@ -80,11 +80,14 @@ MyBatis 通过 `DatabaseIdProvider` 选择方言分支（H2 复用 `mysql` 分�
   1. **意图与占用**：拿到互斥后重新读取最新账号；重复附件 ID 在远程提交前直接拒绝；
      原生邮箱用 `UPLOADED→CLAIMED` 条件更新原子占用每个待发附件，再重验邮箱生命周期。
      占用超过 15 分钟的 `CLAIMED` 行在后续 claim/删除入口回收为 `UPLOADED`，防止崩溃后
-     永久占用。
+     永久占用；回收只作用于当前用户自己的附件，他人的在途占用不会被无关请求回收。
   2. **投递**：`NativeSubmissionRepository` 在独立事务（`REQUIRES_NEW`）中先落库
      submission 意图，网络提交期间不持有本地数据库事务；失败或结果未知时释放本次附件占用。
      `findReusable` 只复用 `mail_id IS NULL` 的未绑定意图：同一意图可恢复，已绑定后的
-     独立发送即使内容相同也会创建新意图。
+     独立发送即使内容相同也会创建新意图。复用条件是
+     `status NOT IN ('FAILED','CANCELLED')`：只有 FAILED/CANCELLED 才允许新建意图；
+     DELIVERED 等终态说明 Server 可能已经投递，必须复用同一 Idempotency-Key 由 Server
+     幂等去重，否则本地落地失败后的重试会重复投递。
   3. **本地落地**：短事务内锁定并重读账号与原生邮箱行，重验 `ACTIVE` 与 revision 后才
      按已存在的 Provider 映射对账；同一远端 submission 已落地时返回既有本地邮件并释放
      多余占用，否则写入本地邮件、已占用附件、`SENT` 条目、收件人、映射与账号 revision。
@@ -107,9 +110,22 @@ Idempotency-Key，而不是外层事务。
   `mail_account.credential` 保持 `NULL`。
 - 旧库残留的 `credential` 值在读取时被屏蔽：`accounts()` 返回 `secret = NULL`，
   账号列表不显示为已连接，定时同步的 `due()` 不再选中这些历史行，避免旧凭证被读出或复用。
+  邮箱树的 `connected/status` 使用同一口径：SQLite 档下非 NATIVE 账号即使残留 `credential`
+  也一律显示为断开（`connected=false`、`status=DISCONNECTED`），NATIVE 账号仍按
+  `native_status` 展示。MySQL/H2 保持原有行为。
 - Gmail OAuth 回调与 IMAP/SMTP 连接仍走既有服务端代码，但本地 SQLite 不会落盘凭证；
   `AccountController` / `GmailProvider` 未改动。
 - 连通性检查、真实 Gmail/QQ 收发未在本地 SQLite 上执行，也不在本工作包声称已执行。
+
+**部署约束：一个 SQLite 数据库文件只允许单 Core、单写者进程。** 本档的默认回环绑定、
+Hikari 单连接、`busy_timeout` 与写事务模型都建立在这一前提上；原生发信的互斥是进程内
+条纹锁（`NativeSendMutex`），多进程或多实例共享同一文件时既不生效，也无法保证发信幂等
+重试与附件占用的边界。如需多实例部署，必须改用 MySQL 档。
+
+**已知限制（本次不修，留作后续）：**
+
+1. 邮件已在 Server 落地但响应丢失时，用户携带原 `pendingAttachmentIds` 重试会因附件已是
+   `BOUND` 而得到 400；需要重新上传附件后再发送。
 
 **尚未有契约、因此没有实现的部分：**
 
@@ -123,19 +139,21 @@ Idempotency-Key，而不是外层事务。
 
 自动化（`backend/`）：
 
-- `mvn -o test`：241 个测试全部通过，其中新增
-  `SqliteProfileIntegrationTest`（6 项）、`SqliteCredentialBoundaryTest`（2 项）、
+- `mvn -o test`：245 个测试全部通过，其中新增
+  `SqliteProfileIntegrationTest`（7 项）、`SqliteCredentialBoundaryTest`（2 项）、
   `SqliteSchemaInitializerTest`（4 项）、`SqliteSecurityGuardTest`（2 项）与
-  `SqliteNativeSendIntegrationTest`（10 项）。
+  `SqliteNativeSendIntegrationTest`（13 项）。
 - `SqliteProfileIntegrationTest` 覆盖：真实 schema 初始化、WAL、外键、UTC 默认时间、
   注册/登录、站内本地投递、列表、详情、原生邮箱缓存同步（进程内 `NativeServerStub`，
   不访问真实上游）、JSON 文本、`AUTOINCREMENT` 生成 ID、窗口函数、读写一致性、
-  精确文件夹大小写、`FOR UPDATE` 兼容查询。
+  精确文件夹大小写、`FOR UPDATE` 兼容查询、SQLite 下历史 credential 账号在邮箱树中显示断开。
 - `SqliteNativeSendIntegrationTest` 覆盖：Hikari 连接池为 1、原生邮箱真实发信与投递状态、
-  响应丢失后的同 Idempotency-Key 重试只恢复未绑定意图、绑定完成后的独立同内容请求创建
-  新意图、同账号并发被有界互斥串行化后不重复落地、落地前邮箱被删除/状态变化时拒绝插入
-  `SENT`；重复附件 ID 在远程提交前被拒绝；同一附件并发提交只有一个成功占用；删除已
-  CLAIMED 附件被拒绝且文件保留，过期 CLAIMED 可回收后删除。SMail Server 由进程内替身提供。
+  响应丢失后的同 Idempotency-Key 重试只恢复未绑定意图、Server 提交响应即终态 `DELIVERED`
+  且本地落地失败后重试仍复用同 Idempotency-Key 且只投递一次、`FAILED` 意图重试创建新意图、
+  绑定完成后的独立同内容请求创建新意图、同账号并发被有界互斥串行化后不重复落地、落地前
+  邮箱被删除/状态变化时拒绝插入 `SENT`；重复附件 ID 在远程提交前被拒绝；同一附件并发提交
+  只有一个成功占用；删除已 CLAIMED 附件被拒绝且文件保留，过期 CLAIMED 可回收后删除；
+  过期 CLAIMED 只由上传者本人触发回收，他人 claim/删除不回收。SMail Server 由进程内替身提供。
 - `SqliteCredentialBoundaryTest` 覆盖：拒绝上游密钥、凭证列保持 `NULL`、SQLite upsert 分支、
   旧 credential 残留读取时被屏蔽。
 - `SqliteSchemaInitializerTest` 覆盖：通知迁移 v2 与可选 Bot 绑定 v3 资源存在时执行且可
