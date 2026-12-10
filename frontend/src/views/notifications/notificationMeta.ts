@@ -55,12 +55,6 @@ export const NOTIFICATION_CATEGORIES: NotificationCategoryMeta[] = [
     label: '安全与访问',
     description: '已归属当前用户的 Key 访问被拒绝的记录。',
     source: 'events'
-  },
-  {
-    id: 'all',
-    label: '全部',
-    description: '当前已接入数据源中的全部通知。',
-    source: 'approvals'
   }
 ]
 
