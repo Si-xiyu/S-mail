@@ -52,7 +52,7 @@ npm run dev
 
 ## MySQL 8 持久化运行
 
-在目标 MySQL 实例初始化数据库时只执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)：新装库已包含全部表（含 `bot_session`、`bot_message` 和 `notification_state`），无需再执行增量脚本。已初始化的旧 MySQL 库先备份，再按脚本编号从小到大补齐该库实际缺少的增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`、`09_native_address_width.sql`、`10_bot_sessions.sql`、`11_notification_state.sql`。这些脚本只新增或调整结构，不删除表和既有数据；升级必须在原库增量执行，不要删库重建，已有 `agent_send_request` 审批记录和邮件数据必须保留。已应用的非幂等脚本（如 `03_mail_accounts.sql`）按脚本注释跳过，其余脚本可重复执行。所有脚本都在连接时选定的目标库内执行；`11_notification_state.sql` 为同时供 SQLite v2 迁移与 H2 开发态复用的跨方言脚本，不含 `USE` 语句，MySQL 必须在命令中连接 `smartmail` 库。
+在目标 MySQL 实例初始化数据库时只执行 [01_schema.sql](./backend/src/main/resources/db/mysql/01_schema.sql)：新装库已包含全部表（含 `bot_session`、`bot_message` 和 `notification_state`），无需再执行增量脚本。已初始化的旧 MySQL 库先备份，再按脚本编号从小到大补齐该库实际缺少的增量脚本：`03_mail_accounts.sql`、`04_agent_send_approval.sql`（含早期审批表的 `ALTER TABLE` 升级）、`05_provider_connections.sql`、`06_agent_keys.sql`、`07_native_mail.sql`、`08_provider_body_retry.sql`、`09_native_address_width.sql`、`10_bot_sessions.sql`、`11_notification_state.sql`、`12_agent_key_bot_binding.sql`、`13_agent_trigger.sql`。这些脚本只新增或调整结构，不删除表和既有数据；升级必须在原库增量执行，不要删库重建，已有 `agent_send_request` 审批记录和邮件数据必须保留。已应用的非幂等脚本（如 `03_mail_accounts.sql`）按脚本注释跳过，其余脚本可重复执行。所有脚本都在连接时选定的目标库内执行；`11_notification_state.sql` 为同时供 SQLite v2 迁移与 H2 开发态复用的跨方言脚本，不含 `USE` 语句，MySQL 必须在命令中连接 `smartmail` 库。
 
 ```bash
 # 在仓库根目录执行；新装只跑 01，旧库按编号补齐实际缺少的增量脚本。
@@ -66,6 +66,12 @@ mysql -u root -p smartmail < backend/src/main/resources/db/mysql/11_notification
 
 ```bash
 mysql -u root -p smartmail < backend/src/main/resources/db/mysql/12_agent_key_bot_binding.sql
+```
+
+触发引擎表 `agent_trigger` 已包含在全新安装的 `01_schema.sql` 中；旧库执行 `13_agent_trigger.sql`。该脚本同样不含 `USE`，SQLite v4 使用对应的 `db/sqlite/04_agent_trigger.sql`：
+
+```bash
+mysql -u root -p smartmail < backend/src/main/resources/db/mysql/13_agent_trigger.sql
 ```
 
 ```bash
@@ -153,6 +159,20 @@ curl -sS -X DELETE http://127.0.0.1:8080/api/v1/native-mailboxes/$MAILBOX_ID \
 | `SMARTMAIL_NATIVE_DELIVERY_MAX_ATTEMPTS`、`SMARTMAIL_NATIVE_DELIVERY_POLL_MS`、`SMARTMAIL_NATIVE_DELIVERY_LEASE_MS` | 临时失败重试次数、轮询间隔与投递租约 |
 | `SMARTMAIL_NATIVE_MAX_MESSAGE_BYTES`、`SMARTMAIL_NATIVE_MAX_ATTACHMENTS` | 邮件大小和附件数量上限 |
 | `SMARTMAIL_NATIVE_DELIVERY_RETRY_DELAY_MS`、`SMARTMAIL_NATIVE_CLEANUP_ORPHANS` | 临时失败退避间隔与启动孤儿目录清理开关（默认关闭） |
+
+## MCP 与触发 Hook
+
+Core 在 `POST /mcp` 暴露 MCP Streamable HTTP（JSON-RPC 2.0），鉴权与 REST Agent API 相同：`X-SMail-Key: smk_...` 或 `Authorization: Bearer smk_...`。工具为 `smail_whoami`、`smail_list_messages`、`smail_search_messages`、`smail_get_message`、`smail_send_email`，邮箱范围由 Key 决定。协议与示例见 [Core MCP 网关与触发 Hook](./docs/api/mcp.md)。
+
+触发器通过登录会话管理：`GET/POST /api/v1/agent-triggers`、`PATCH/DELETE /api/v1/agent-triggers/{id}`、`POST /api/v1/agent-triggers/{id}/test`。`MAIL_RECEIVED` 在 Core 把新 INBOX 邮件写入库并提交后触发；`SCHEDULE` 用 6 段 cron，由 `smartmail.agent-triggers.tick-ms` 控制轮询间隔（默认 15 秒）。目标可以是内置 Bot（生成 `kind=run` 会话）或 Webhook（带 `X-SMail-Signature` 的 HMAC 投递）。
+
+本机一键演示（需要 Core、Server、Python Agent 已启动；Core 必须设置 `SMARTMAIL_AGENT_KEY_STUB_ENABLED=false`，否则发信校验走 stub 不认真实 Key）：
+
+```powershell
+powershell -NoProfile -File scripts/demo/run-demo.ps1
+```
+
+演示脚本与独立 MCP 客户端的说明见 [scripts/demo/README.md](./scripts/demo/README.md)。
 
 ## 真实邮箱联调
 

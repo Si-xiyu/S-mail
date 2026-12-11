@@ -235,7 +235,8 @@ public class MailService {
     }
 
     private boolean isProjectAddress(String email) {
-        return !projectMailDomain.isBlank()
+        return email != null && !email.isBlank()
+                && !projectMailDomain.isBlank()
                 && email.toLowerCase(java.util.Locale.ROOT).endsWith("@" + projectMailDomain.toLowerCase(java.util.Locale.ROOT));
     }
 

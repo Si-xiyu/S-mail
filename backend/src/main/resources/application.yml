@@ -79,6 +79,11 @@ smartmail:
     max-attachment-bytes: ${SMARTMAIL_NATIVE_MAX_ATTACHMENT_BYTES:26214400}
     sync-page-size: ${SMARTMAIL_NATIVE_SYNC_PAGE_SIZE:100}
     sync-max-pages: ${SMARTMAIL_NATIVE_SYNC_MAX_PAGES:10}
+  mcp:
+    # MCP 请求体上限（JSON-RPC），与发信 32MB 上限分开，避免匿名大包占用堆。
+    max-request-bytes: ${SMARTMAIL_MCP_MAX_REQUEST_BYTES:1048576}
+    # 允许的浏览器 Origin，逗号分隔；支持 http://host:* 通配端口。无 Origin 的本地 Agent 直接放行。
+    allowed-origins: ${SMARTMAIL_MCP_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
   agent-keys:
     stub:
       enabled: ${SMARTMAIL_AGENT_KEY_STUB_ENABLED:false}
@@ -87,3 +92,10 @@ smartmail:
     submitting-timeout-seconds: ${SMARTMAIL_AGENT_SUBMITTING_TIMEOUT_SECONDS:600}
     max-attachment-total-bytes: ${SMARTMAIL_AGENT_MAX_ATTACHMENT_TOTAL_BYTES:20971520}
     max-request-bytes: ${SMARTMAIL_AGENT_MAX_REQUEST_BYTES:33554432}
+  agent-triggers:
+    # 定时/收信 hook 的轮询间隔与历史邮件去噪窗口。
+    tick-ms: ${SMARTMAIL_AGENT_TRIGGERS_TICK_MS:15000}
+    mail-max-age-minutes: ${SMARTMAIL_AGENT_TRIGGERS_MAIL_MAX_AGE_MINUTES:60}
+    # 默认只允许回环 Webhook；局域网/公网目标必须显式列在这里（逗号分隔）。
+    webhook-allowed-hosts: ${SMARTMAIL_AGENT_TRIGGERS_WEBHOOK_ALLOWED_HOSTS:}
+    webhook-timeout-ms: ${SMARTMAIL_AGENT_TRIGGERS_WEBHOOK_TIMEOUT_MS:5000}

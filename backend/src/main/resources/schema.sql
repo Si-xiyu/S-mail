@@ -1,5 +1,6 @@
 -- Development schema for the in-memory H2 profile. Persistent MySQL deployments
 -- must manage schema changes separately and keep spring.sql.init.mode=never.
+DROP TABLE IF EXISTS agent_trigger;
 DROP TABLE IF EXISTS notification_state;
 DROP TABLE IF EXISTS bot_message;
 DROP TABLE IF EXISTS bot_session;
@@ -381,3 +382,27 @@ CREATE TABLE IF NOT EXISTS bot_message (
     FOREIGN KEY (session_id) REFERENCES bot_session(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_bot_message_session ON bot_message(session_id, created_at);
+
+-- 触发引擎：收信/定时事件 → 内置 Bot 自动运行或本地外部 Agent Webhook。
+CREATE TABLE IF NOT EXISTS agent_trigger (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    trigger_type VARCHAR(24) NOT NULL,
+    target_type VARCHAR(16) NOT NULL,
+    bot_id VARCHAR(64),
+    webhook_url VARCHAR(512),
+    webhook_secret VARCHAR(128),
+    cron_expression VARCHAR(64),
+    mailbox_id BIGINT,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    last_fired_at TIMESTAMP NULL,
+    last_status VARCHAR(24),
+    last_detail VARCHAR(512),
+    last_session_id BIGINT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_agent_trigger_user ON agent_trigger(user_id, enabled);
+CREATE INDEX idx_agent_trigger_schedule ON agent_trigger(trigger_type, enabled);
