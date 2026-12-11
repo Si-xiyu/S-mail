@@ -160,7 +160,7 @@ class McpEndpointTest {
         assertThat(pending.path("structuredContent").path("sendRequest").path("status").asText())
                 .isEqualTo("PENDING");
         assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM agent_send_request WHERE user_id=? AND status='PENDING'",
+                "SELECT COUNT(*) FROM agent_send_request WHERE user_id=? AND status='PENDING' AND subject='MCP send'",
                 Integer.class, userId)).isEqualTo(1);
 
         ObjectNode forbiddenArgs = json.createObjectNode();
@@ -214,6 +214,78 @@ class McpEndpointTest {
                 .andReturn();
         assertThat(json.readTree(invalid.getResponse().getContentAsString())
                 .path("error").path("code").asInt()).isEqualTo(-32602);
+    }
+
+    @Test
+    void rejectsOversizedBodiesAndForeignOrigins() throws Exception {
+        String token = login("demo@smartmail.local");
+        long userId = userId("demo@smartmail.local");
+        long account = account(userId, "mcp-guard@example.test");
+        String key = issueKey(token, account, "mcp-guard", true, "FORBIDDEN");
+
+        // 超过 MCP 请求体上限直接在过滤器拒绝，不进入鉴权与 JSON 解析。
+        String huge = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"pad\":\""
+                + "x".repeat(1_100_000) + "\"}";
+        http.perform(post("/mcp").header("X-SMail-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(huge))
+                .andExpect(status().isPayloadTooLarge());
+
+        http.perform(post("/mcp").header("X-SMail-Key", key)
+                        .header("Origin", "https://evil.example")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(request(31, "ping", json.createObjectNode()))))
+                .andExpect(status().isForbidden());
+
+        // 本机 UI 的 Origin 仍然放行。
+        http.perform(post("/mcp").header("X-SMail-Key", key)
+                        .header("Origin", "http://localhost:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(request(32, "ping", json.createObjectNode()))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validatesSendArgumentsAndAuditsSendDecisions() throws Exception {
+        String token = login("demo@smartmail.local");
+        long userId = userId("demo@smartmail.local");
+        long account = account(userId, "mcp-send-audit@example.test");
+        String approvalKey = issueKey(token, account, "mcp-send-audit", true, "APPROVAL_REQUIRED");
+        String forbiddenKey = issueKey(token, account, "mcp-send-audit-forbidden", true, "FORBIDDEN");
+
+        // MCP 绕过 REST 的 @Valid，这里必须自己按同一个 DTO 校验。
+        ObjectNode tooMany = json.createObjectNode();
+        ArrayNode recipients = tooMany.putArray("to");
+        for (int i = 0; i <= 100; i++) {
+            recipients.add("user" + i + "@example.test");
+        }
+        tooMany.put("subject", "too many recipients");
+        tooMany.put("text", "x");
+        JsonNode invalid = call(approvalKey, "smail_send_email", tooMany);
+        assertThat(invalid.path("isError").asBoolean()).isTrue();
+        assertThat(invalid.path("content").get(0).path("text").asText())
+                .contains("400").contains("to").contains("between 0 and 100");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_send_request WHERE user_id=? AND subject='too many recipients'
+                """, Integer.class, userId)).isZero();
+
+        ObjectNode ok = json.createObjectNode();
+        ok.putArray("to").add("target@example.test");
+        ok.put("subject", "audited send");
+        ok.put("text", "body");
+        JsonNode pending = call(approvalKey, "smail_send_email", ok);
+        assertThat(pending.path("isError").asBoolean()).isFalse();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE mailbox_id=? AND action='SEND_MAIL' AND decision='ALLOW'
+                """, Integer.class, account)).isEqualTo(1);
+
+        JsonNode denied = call(forbiddenKey, "smail_send_email", ok);
+        assertThat(denied.path("isError").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_access_audit
+                WHERE mailbox_id=? AND action='SEND_MAIL' AND decision='DENY'
+                """, Integer.class, account)).isEqualTo(1);
     }
 
     private JsonNode call(String key, String tool, JsonNode arguments) throws Exception {

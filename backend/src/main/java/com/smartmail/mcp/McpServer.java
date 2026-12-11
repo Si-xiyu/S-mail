@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartmail.agentkey.service.AgentKeyContext;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -21,6 +23,8 @@ import java.util.Set;
  */
 @Component
 public class McpServer {
+
+    private static final Logger log = LoggerFactory.getLogger(McpServer.class);
 
     public static final String LATEST_PROTOCOL_VERSION = "2025-06-18";
     private static final Set<String> SUPPORTED_PROTOCOLS =
@@ -148,9 +152,11 @@ public class McpServer {
             textNode.put("text", "SMail 错误 " + ex.getCode() + ": " + ex.getMessage());
             result.put("isError", true);
         } catch (Exception ex) {
+            // 只把稳定文案回给外部 Agent，异常细节留在服务端日志，避免泄露 SQL/列名/路径。
+            log.warn("MCP 工具执行失败: tool={}", name, ex);
             ObjectNode textNode = content.addObject();
             textNode.put("type", "text");
-            textNode.put("text", "SMail 工具执行失败: " + ex.getMessage());
+            textNode.put("text", "SMail 工具执行失败，请稍后重试");
             result.put("isError", true);
         }
         return result(id, result);

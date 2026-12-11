@@ -4,10 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.smartmail.agent.dto.AgentSendAcceptResponse;
 import com.smartmail.agent.dto.AgentSendMailRequest;
 import com.smartmail.agent.send.AgentSendService;
+import com.smartmail.agentkey.service.AgentAccessAuditService;
 import com.smartmail.agentkey.service.AgentKeyContext;
 import com.smartmail.agentkey.service.AgentMailReadService;
 import com.smartmail.common.exception.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -15,7 +18,9 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Executes the MCP tool surface with the authenticated Agent Key. Tool arguments are
@@ -27,10 +32,15 @@ public class McpToolService {
 
     private final AgentMailReadService read;
     private final AgentSendService sends;
+    private final AgentAccessAuditService audit;
+    private final Validator validator;
 
-    public McpToolService(AgentMailReadService read, AgentSendService sends) {
+    public McpToolService(AgentMailReadService read, AgentSendService sends,
+                          AgentAccessAuditService audit, Validator validator) {
         this.read = read;
         this.sends = sends;
+        this.audit = audit;
+        this.validator = validator;
     }
 
     public Map<String, Object> invoke(String name, JsonNode args, AgentKeyContext key,
@@ -84,9 +94,21 @@ public class McpToolService {
                         List.of(),
                         stringArg(arguments, "clientRequestId", null)
                 );
+                validate(sendRequest);
                 Map<String, Object> output = new LinkedHashMap<>();
-                AgentSendAcceptResponse response = sends.send(rawKey, sendRequest);
-                if ("FAILED".equalsIgnoreCase(response.status()) || "UNKNOWN".equalsIgnoreCase(response.status())) {
+                AgentSendAcceptResponse response;
+                try {
+                    response = sends.send(rawKey, sendRequest);
+                } catch (BusinessException ex) {
+                    audit.record(key, "SEND_MAIL", "mailbox:" + key.mailboxAddress(),
+                            false, "SEND_REJECTED_" + ex.getCode(), request);
+                    throw ex;
+                }
+                String status = response.status() == null ? "UNKNOWN" : response.status().toUpperCase(Locale.ROOT);
+                boolean accepted = !Set.of("FORBIDDEN", "REJECTED", "CANCELLED", "FAILED", "UNKNOWN")
+                        .contains(status);
+                audit.record(key, "SEND_MAIL", "request:" + response.requestId(), accepted, status, request);
+                if ("FAILED".equals(status) || "UNKNOWN".equals(status)) {
                     throw new BusinessException(502, "发信未成功，状态: " + response.status()
                             + (response.message() == null ? "" : "，" + response.message()));
                 }
@@ -95,6 +117,14 @@ public class McpToolService {
             }
             default:
                 throw new BusinessException(400, "未知工具: " + name);
+        }
+    }
+
+    private void validate(AgentSendMailRequest request) {
+        Set<ConstraintViolation<AgentSendMailRequest>> violations = validator.validate(request);
+        if (!violations.isEmpty()) {
+            ConstraintViolation<AgentSendMailRequest> first = violations.iterator().next();
+            throw new BusinessException(400, "参数不合法: " + first.getPropertyPath() + " " + first.getMessage());
         }
     }
 

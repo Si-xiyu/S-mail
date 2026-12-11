@@ -107,6 +107,22 @@ dsh 独立复审结论为「修后合入」，指出 3 个 P1 与 11 个 P2。�
 
 新增回归：`AgentTriggerApiTest` 覆盖 DISABLED 状态、历史邮件去噪、内网 Webhook 拒绝、跨用户邮箱绑定拒绝；`McpEndpointTest` 增加空批量/坏参数/解析错误与 `KEY_SELF` 审计断言。
 
+## 4.2 外部 Agent 实测后的边界修复（2026-12-11）
+
+用本地 `dsh` 以 Streamable HTTP + `X-SMail-Key` 真实调用 `/mcp` 后，按独立复审意见修复：
+
+| 级别 | 问题 | 修复 |
+| --- | --- | --- |
+| P1 | `/mcp` 在鉴权前解析无上限请求体，`AgentBodySizeFilter` 只覆盖发信接口 | 过滤器同时覆盖 `/mcp`，MCP 单独 1 MiB 上限（`SMARTMAIL_MCP_MAX_REQUEST_BYTES`），超限 413 |
+| P2 | MCP 发信绕过 REST 的 Bean Validation | `McpToolService` 注入 `Validator`，按同一 `AgentSendMailRequest` 校验后才提交 |
+| P2 | MCP 发信不写 `agent_access_audit` | 每次发信记 `SEND_MAIL`：通过/待审批 `ALLOW`，拒绝 `DENY` |
+| P2 | 未校验 `Origin`，CORS 全局通配 | `/mcp` 增加 Origin 白名单，默认只放行 localhost/127.0.0.1 任意端口，其余 403 |
+| P2 | 工具层把异常 `getMessage()` 回给客户端 | 改为固定文案 + 服务端日志 |
+
+回归：`McpEndpointTest` 增至 6 项，新增超大请求体 413、外源 Origin 403、本机 Origin 放行、发信参数校验不落库、发信 `ALLOW`/`DENY` 审计断言。`mvn -B test -Dtest=McpEndpointTest` 6/6 通过。
+
+仍未处理：批量通知返回 `[]` 而非 202、`jsonrpc`/`id` 严格校验、`page` 上限、`folder` 枚举、`REJECTED/CANCELLED` 语义、测试中的真实第二用户隔离。
+
 仍未处理（P2/后续）：Bot run 会话没有自动清理/保留策略；定时唤醒会反复摘要同一封未读邮件，且未读查询缺 `(user_id, folder, read_flag, deleted_flag, received_at)` 复合索引；触发审计只有数据、未做管理界面展示；多实例定时调度仍建议分布式锁；Webhook 密钥仍明文存库、投递为 at-most-once。
 
 ## 5. 发现与限制

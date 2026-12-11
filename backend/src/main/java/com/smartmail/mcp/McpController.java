@@ -13,6 +13,7 @@ import com.smartmail.common.security.UserContext;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * MCP Streamable HTTP endpoint at {@code /mcp}.
@@ -40,13 +45,20 @@ public class McpController {
     private final AgentKeyService keys;
     private final AgentAccessAuditService audit;
     private final ObjectMapper json;
+    private final List<String> allowedOrigins;
 
     public McpController(McpServer server, AgentKeyService keys, AgentAccessAuditService audit,
-                         ObjectMapper json) {
+                         ObjectMapper json,
+                         @Value("${smartmail.mcp.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
+                         String allowedOrigins) {
         this.server = server;
         this.keys = keys;
         this.audit = audit;
         this.json = json;
+        this.allowedOrigins = Arrays.stream(allowedOrigins.split(","))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .toList();
     }
 
     @PostMapping(value = "/mcp",
@@ -57,6 +69,9 @@ public class McpController {
             @RequestHeader(value = KEY_HEADER, required = false) String headerKey,
             @RequestHeader(value = "Authorization", required = false) String authorization,
             HttpServletRequest request) {
+        if (!originAllowed(request.getHeader("Origin"))) {
+            return error(HttpStatus.FORBIDDEN, null, -32600, "Origin 不被允许");
+        }
         JsonNode root;
         try {
             root = body == null || body.isBlank() ? null : json.readTree(body);
@@ -108,6 +123,26 @@ public class McpController {
             AgentKeyContextHolder.clear();
             UserContext.clear();
         }
+    }
+
+    private boolean originAllowed(String origin) {
+        if (origin == null || origin.isBlank()) {
+            // 非浏览器客户端（dsh、Codex、curl）不带 Origin，直接放行。
+            return true;
+        }
+        String candidate = origin.trim().toLowerCase(Locale.ROOT);
+        for (String configured : allowedOrigins) {
+            String pattern = configured.toLowerCase(Locale.ROOT);
+            if (pattern.endsWith(":*")) {
+                String prefix = pattern.substring(0, pattern.length() - 2);
+                if (candidate.equals(prefix) || candidate.startsWith(prefix + ":")) {
+                    return true;
+                }
+            } else if (pattern.equals(candidate)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String extractRawKey(String headerKey, String authorization) {

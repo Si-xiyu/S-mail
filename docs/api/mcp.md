@@ -174,3 +174,11 @@ Webhook 默认只允许回环地址（`localhost`、`127.0.0.1`、`::1`）。局
 - 内置 Bot 自动运行依赖 Python Agent 插件；插件不可用时 run 会话会记录失败原因，但不会重试。
 - 收信 hook 的触发点是 Core 完成入库时（同步或手动同步），不是 SMTP `RCPT TO` 瞬间。
 - 同一事件可以配置多个触发器；每个触发器独立异步执行，互不阻塞。
+
+### MCP 入口的额外边界（2026-12-11 补齐）
+
+- **请求体上限**：`/mcp` 单独限制 1 MiB（`SMARTMAIL_MCP_MAX_REQUEST_BYTES`），超过直接在过滤器返回 413，不进入鉴权与 JSON 解析。发信接口仍是 32 MiB（`SMARTMAIL_AGENT_MAX_REQUEST_BYTES`）。
+- **Origin 校验**：不带 `Origin` 的本地 Agent 直接放行；浏览器请求的 `Origin` 必须命中 `SMARTMAIL_MCP_ALLOWED_ORIGINS`（默认 `http://localhost:*,http://127.0.0.1:*`，逗号分隔，支持 `:*` 通配端口），否则返回 403 + JSON-RPC `-32600`。用于阻断 DNS rebinding 与恶意页面跨源调用。
+- **发信参数校验**：MCP 与 REST 共用 `AgentSendMailRequest` 的约束（收件人/抄送/密送各 ≤100、主题 ≤255、正文 ≤1,000,000 字符、`clientRequestId` ≤128）。违反时返回 `result.isError=true`，文本包含 `400`，不会落库。
+- **发信审计**：`smail_send_email` 每次调用写一条 `agent_access_audit`，`action=SEND_MAIL`；成功/待审批记 `ALLOW`（resource=`request:<id>`），`FORBIDDEN` 等拒绝记 `DENY`（resource=`mailbox:<address>`），reason 为发信状态或错误码。
+- **异常脱敏**：工具内非业务异常只回 `SMail 工具执行失败，请稍后重试`，堆栈与消息只进服务端日志。

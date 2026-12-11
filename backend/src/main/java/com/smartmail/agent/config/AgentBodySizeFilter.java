@@ -18,23 +18,33 @@ import java.nio.charset.StandardCharsets;
 @Component
 public class AgentBodySizeFilter extends OncePerRequestFilter {
 
+    private static final String SEND_PATH = "/api/v1/agent/mail/send";
+    private static final String MCP_PATH = "/mcp";
+
     private final long maxRequestBytes;
+    private final long maxMcpRequestBytes;
 
     public AgentBodySizeFilter(
-            @Value("${smartmail.agent-approval.max-request-bytes:33554432}") long maxRequestBytes) {
+            @Value("${smartmail.agent-approval.max-request-bytes:33554432}") long maxRequestBytes,
+            @Value("${smartmail.mcp.max-request-bytes:1048576}") long maxMcpRequestBytes) {
         this.maxRequestBytes = maxRequestBytes;
+        this.maxMcpRequestBytes = maxMcpRequestBytes;
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !"POST".equalsIgnoreCase(request.getMethod())
-                || !"/api/v1/agent/mail/send".equals(request.getRequestURI());
+        if (!"POST".equalsIgnoreCase(request.getMethod())) {
+            return true;
+        }
+        String path = request.getRequestURI();
+        return !SEND_PATH.equals(path) && !MCP_PATH.equals(path);
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (maxRequestBytes > 0 && request.getContentLengthLong() > maxRequestBytes) {
+        long limit = MCP_PATH.equals(request.getRequestURI()) ? maxMcpRequestBytes : maxRequestBytes;
+        if (limit > 0 && request.getContentLengthLong() > limit) {
             response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
             response.setContentType("application/json");
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
