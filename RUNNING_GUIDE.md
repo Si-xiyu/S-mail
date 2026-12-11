@@ -174,6 +174,25 @@ powershell -NoProfile -File scripts/demo/run-demo.ps1
 
 演示脚本与独立 MCP 客户端的说明见 [scripts/demo/README.md](./scripts/demo/README.md)。
 
+### Core 在客户端、Server 在云端
+
+按 [架构图](./docs/design/arch.svg) 的边界，Core 属于客户端（桌面/本机），云端只运行 SMail Server（SMTP 收信与原生邮箱存储），不要把 Core 部署到公网服务器。本机 Core 通过 `SMARTMAIL_NATIVE_SERVER_BASE_URL` 访问 Server 的 8090；该端口只绑回环，所以本地开发用 SSH 隧道：
+
+```bash
+ssh -i ~/.ssh/smail_demo -N -L 8090:127.0.0.1:8090 root@<server-ip>
+```
+
+一键跑通「本地 Core + 云端 Server + dsh 调 MCP」：
+
+```powershell
+powershell -NoProfile -File scripts/demo/local-mcp-demo.ps1 `
+  -SshTarget root@<server-ip> -Domain example.com -SmtpHost mail.example.com
+```
+
+脚本会从服务器读取 `SMARTMAIL_NATIVE_SERVER_TOKEN`（也可用 `-ServerToken` 传入），启动 SQLite Core、创建原生邮箱与 Agent Key、投递一封真实 SMTP 邮件、同步，最后用 `dsh headless` 通过 MCP 读取。`dsh headless` 只认 `DEEPSEEK_API_KEY` 环境变量，不读桌面端账号登录态。
+
+MCP 入口边界：请求体上限 1 MiB（`SMARTMAIL_MCP_MAX_REQUEST_BYTES`）；浏览器 `Origin` 默认只允许 localhost/127.0.0.1（`SMARTMAIL_MCP_ALLOWED_ORIGINS`）；发信按 REST 同一套约束校验，并写入 `agent_access_audit`（`action=SEND_MAIL`）。
+
 ## 真实邮箱联调
 
 先准备一个可用于授权的 Gmail 测试账号和一个可开通 IMAP/SMTP 的 QQ 测试账号。Google Cloud 项目中启用 Gmail API，设置 OAuth 同意屏幕并加入测试用户，创建 Web OAuth 客户端。回调地址须与应用配置相同，本地联调可先登记回环地址。本地回调可登记为 `http://127.0.0.1:5173/api/v1/mail-accounts/gmail/callback`，并作为 `SMARTMAIL_GMAIL_CALLBACK` 配置到后端，同时设置 `SMARTMAIL_GMAIL_CLIENT_ID` 和 `SMARTMAIL_GMAIL_CLIENT_SECRET`。从与回调相同的地址打开工作台，以便浏览器保留授权会话。QQ 通过邮箱设置开通 IMAP/SMTP 并生成邮箱授权码。通用连接可填写另一套 IMAP/SMTP 服务器的主机、端口和 TLS 方式，先调用连接测试再绑定。QQ 与通用连接会校验 SMTP 是否提供 `AUTH`，项目邮箱按部署配置处理。用户自填主机默认只能访问公网地址；内网邮件服务需要加入 `SMARTMAIL_PROVIDER_ALLOWED_HOSTS`，或在受控开发环境显式开启私网访问。凭据只通过本机或服务器的受限配置提供。

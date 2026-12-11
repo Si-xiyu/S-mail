@@ -7,6 +7,38 @@
 - SMail Server 已启动，Core 配好 `SMARTMAIL_NATIVE_SERVER_BASE_URL`、`SMARTMAIL_NATIVE_SERVER_TOKEN`、`SMARTMAIL_NATIVE_MAIL_DOMAIN`；
 - Python Agent 插件在 Core 的 `agent-base-url`（默认 `127.0.0.1:8000`）上运行，用于给内置 Bot 一个真实回复。
 
+## 本地 Core + 云端 Server + dsh
+
+课堂演示用这个脚本：它按架构图把 Core 放在客户端本机，云端只跑 SMail Server。
+
+```powershell
+powershell -NoProfile -File scripts/demo/local-mcp-demo.ps1 `
+  -SshTarget root@<server-ip> -Domain example.com -SmtpHost mail.example.com
+```
+
+它会：开 SSH 隧道到 Server 的 8090 → 以 sqlite profile 启动本地 Core → 创建原生邮箱和
+`APPROVAL_REQUIRED` Key → 从本机向公网 25 投一封真实邮件 → 同步 → 用 `dsh headless`
+通过 MCP 读信并汇报。
+
+前提：`java`、`node`、`dsh`、`ssh` 可用；`dsh headless` 只认 `DEEPSEEK_API_KEY`，不读桌面端
+登录态，脚本会先读环境变量，再尝试 `~/.dsh/.credentials.yaml`。
+
+已有 Core 在跑、只想跑后半段时：
+
+```powershell
+powershell -NoProfile -File scripts/demo/local-mcp-demo.ps1 -ExistingCoreUrl http://127.0.0.1:8282
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-SshTarget` | `root@124.71.82.20` | 云端 Server 的 SSH 目标 |
+| `-SshKey` | `~/.ssh/smail_demo` | SSH 私钥 |
+| `-SshRemoteEnv` | `/etc/smail/server.env` | 读 `SMARTMAIL_NATIVE_SERVER_TOKEN` 的文件 |
+| `-ServerToken` | 空 | 直接传入 token，跳过 SSH 读取 |
+| `-Domain` / `-SmtpHost` | `9178smail.top` / `mail.9178smail.top` | 原生邮箱域名与入站 SMTP |
+| `-CorePort` | `8280` | 本地 Core 端口 |
+| `-ExistingCoreUrl` | 空 | 非空时不再启动 Core，直接复用 |
+
 ## 一键演示
 
 ```powershell
