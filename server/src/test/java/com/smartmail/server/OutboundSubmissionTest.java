@@ -2,10 +2,15 @@ package com.smartmail.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartmail.server.config.NativeServerProperties;
+import com.smartmail.server.service.SmtpSender;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -52,6 +57,23 @@ class OutboundSubmissionTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void warnsOnlyWhenLocalRelayUsesTheInboundPort(CapturedOutput output) {
+        var config = new NativeServerProperties();
+        config.getSmtp().setHost("0.0.0.0");
+        config.getSmtp().setPort(25);
+        config.getDelivery().setMode("relay");
+        config.getDelivery().setRelayHost("127.0.0.1");
+        config.getDelivery().setRelayPort(587);
+        new SmtpSender(config);
+        assertThat(output.getAll()).doesNotContain("SMARTMAIL_NATIVE_RELAY_HOST");
+
+        config.getDelivery().setRelayPort(25);
+        new SmtpSender(config);
+        assertThat(output.getAll()).contains("SMARTMAIL_NATIVE_RELAY_HOST", "inbound SMTP");
+    }
 
     @Test
     void submitDeliversThroughRelayAndRecipientReadsMail() throws Exception {
@@ -268,6 +290,9 @@ class OutboundSubmissionTest {
         JsonNode status = awaitStatus(senderId, submissionId, "PARTIAL");
         assertThat(status.get("recipientResults").size()).isEqualTo(2);
         assertThat(status.get("recipientResults").findValuesAsText("status")).contains("DELIVERED", "FAILED");
+        assertThat(status.get("recipientResults").findValuesAsText("lastError"))
+                .anySatisfy(error -> assertThat(error).contains("SMARTMAIL_NATIVE_RELAY_HOST", "inbound SMTP"));
+        assertThat(status.path("attempts").asInt()).isEqualTo(1);
         mvc.perform(get(BASE + "/" + recipient.get("id").asText() + "/messages")
                         .header("X-SMail-Server-Token", TOKEN))
                 .andExpect(jsonPath("$.total").value(1));

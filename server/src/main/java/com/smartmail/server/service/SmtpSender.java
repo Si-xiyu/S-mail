@@ -11,6 +11,8 @@ import jakarta.mail.internet.MimeMessage;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSenderFailedException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import javax.naming.NamingException;
@@ -30,10 +32,37 @@ import java.util.Properties;
 
 @Component
 public class SmtpSender {
+    private static final Logger log = LoggerFactory.getLogger(SmtpSender.class);
+    private static final String SELF_RELAY_ERROR = "SMTP relay points to SMail's inbound SMTP listener. "
+            + "For external recipients, set SMARTMAIL_NATIVE_RELAY_HOST and SMARTMAIL_NATIVE_RELAY_PORT "
+            + "to an upstream relay or use SMARTMAIL_NATIVE_DELIVERY_MODE=direct.";
+
     private final NativeServerProperties properties;
+    private final boolean selfRelay;
 
     public SmtpSender(NativeServerProperties properties) {
         this.properties = properties;
+        this.selfRelay = targetsInboundListener(properties.getSmtp(), properties.getDelivery());
+        if (selfRelay) log.warn(SELF_RELAY_ERROR);
+    }
+
+    private static boolean targetsInboundListener(NativeServerProperties.Smtp smtp,
+                                                  NativeServerProperties.Delivery delivery) {
+        if (!smtp.isEnabled() || !"relay".equalsIgnoreCase(delivery.getMode().trim())
+                || smtp.getPort() == 0 || smtp.getPort() != delivery.getRelayPort()
+                || delivery.getRelayHost() == null || delivery.getRelayHost().isBlank()) {
+            return false;
+        }
+        String bind = smtp.getHost().trim();
+        String host = delivery.getRelayHost().trim();
+        if (bind.equalsIgnoreCase(host)) return true;
+        // Check loopback targets without resolving a remote relay during startup.
+        return switch (bind) {
+            case "0.0.0.0" -> host.equals("127.0.0.1") || host.equalsIgnoreCase("localhost");
+            case "::", "0:0:0:0:0:0:0:0" -> host.equals("::1") || host.equals("[::1]")
+                    || host.equalsIgnoreCase("localhost");
+            default -> false;
+        };
     }
 
     public void send(Submission submission, byte[] raw, List<String> recipients) throws DeliveryFailure {
@@ -53,6 +82,11 @@ public class SmtpSender {
         String host = properties.getDelivery().getRelayHost();
         if (host == null || host.isBlank()) {
             throw new DeliveryFailure("relay host is not configured", false);
+        }
+        // Local loopback is intentional in same-domain delivery tests.
+        if (selfRelay && recipients.stream().anyMatch(address ->
+                !properties.getDomain().equalsIgnoreCase(OutboundSubmissionService.domainOf(address)))) {
+            throw new DeliveryFailure(SELF_RELAY_ERROR, true);
         }
         try {
             MimeMessage message = message(raw);

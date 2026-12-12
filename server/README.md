@@ -84,7 +84,12 @@ java -cp "target/classes:$(cat target/cp.txt)" com.smartmail.server.NativeMailSe
 | `SMARTMAIL_NATIVE_CONNECTION_TIMEOUT_MS` | `10000` | 出站连接超时 |
 | `SMARTMAIL_NATIVE_TIMEOUT_MS` | `30000` | 出站读写超时 |
 
-生产推荐 `SMARTMAIL_NATIVE_DELIVERY_MODE=relay`。`direct` 会按收件域解析 MX 并连 25 端口，云主机常被封禁，且没有 DKIM 签名；Relay 通常同时解决送达率、TLS 和 DKIM。
+公网发信可选以下两种方式。
+
+- **直投**。设置 `SMARTMAIL_NATIVE_DELIVERY_MODE=direct`，由 Server 查询收件域的 MX 记录并连接对方的 TCP 25 端口。先确认云主机允许出站连接，并为发件域配置身份认证。当前直投实现不签署 DKIM。
+- **上游中继**。设置 `SMARTMAIL_NATIVE_DELIVERY_MODE=relay`，按服务商提供的主机、端口、认证和 TLS 参数配置。使用本机独立中继时，确认该地址和端口实际由中继进程监听。
+
+例如 SMail 监听 `0.0.0.0:25` 时，指向 `127.0.0.1:25` 的中继会把邮件送回自己的收信端口。该配置可用于本域回环测试，外部收件人会被拒绝。Server 检出此配置时会在启动日志中告警，并在外部收件人的 `lastError` 中提示检查中继地址和端口。切换投递方式后请重启 Server，分别验证本域和外域收件情况。
 
 ### MySQL 8
 
