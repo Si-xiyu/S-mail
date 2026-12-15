@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "requestId": "asr_1f2e3d4c5b6a79880716253443526170",
+    "status": "SUBMITTED",
+    "sendPolicy": "DIRECT",
+    "mailboxEmail": "agent@example.net",
+    "result": {
+      "status": "SUBMITTED",
+      "mailId": 99,
+      "messageNo": "SM-agent-99",
+      "submitted": [
+        "alice@example.com"
+      ],
+      "error": null
+    },
+    "message": "邮件已提交"
+  }
+}

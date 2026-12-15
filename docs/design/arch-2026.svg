@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="720" viewBox="0 0 1800 720" role="img" aria-labelledby="title desc">
+  <title id="title">SMail 课堂部署与组件调用关系</title>
+  <desc id="desc">Vue 工作台和外部 Agent 分别通过 REST、MCP 或 Agent REST 访问本机 Core。Core 读写 SQLite，调用 Python Agent，向外部 Agent 发送签名 Webhook，直接连接第三方邮箱或经 SSH 隧道访问云端 SMail Server。原生邮箱服务器独立保存邮件并通过 SMTP 收发。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#386686"/>
+    </marker>
+    <style>
+      text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:26px;fill:#314e65;text-anchor:middle}
+      .title{font-size:32px;font-weight:700;fill:#102f4b}
+      .zone{font-size:25px;font-weight:700;fill:#007968}
+      .node{fill:white;stroke:#91a8b9;stroke-width:2}
+      .edge{fill:none;stroke:#386686;stroke-width:3;marker-end:url(#arrow)}
+      .label{font-size:23px;fill:#175883}
+    </style>
+  </defs>
+  <rect width="1800" height="720" fill="#fff"/>
+  <rect x="370" y="10" width="827" height="697" rx="22" fill="#eff9f7" stroke="#138574" stroke-width="2"/>
+  <rect x="1420" y="335" width="370" height="372" rx="20" fill="#eef4fa" stroke="#789bb6" stroke-width="2"/>
+  <text x="782" y="52" class="zone">用户设备</text>
+  <text x="1605" y="378" class="zone">云端 VPS</text>
+  <g class="node">
+    <rect x="12" y="115" width="219" height="126" rx="13"/>
+    <rect x="12" y="387" width="219" height="131" rx="13"/>
+    <rect x="395" y="127" width="220" height="130" rx="13"/>
+    <rect x="395" y="537" width="220" height="123" rx="13"/>
+    <rect x="730" y="530" width="433" height="130" rx="13"/>
+    <rect x="1440" y="37" width="333" height="118" rx="13"/>
+    <rect x="1440" y="186" width="333" height="119" rx="13"/>
+    <rect x="1440" y="400" width="333" height="131" rx="13"/>
+    <rect x="1440" y="594" width="333" height="91" rx="13"/>
+  </g>
+  <text x="121" y="167" class="title">邮箱用户</text>
+  <text x="121" y="208">阅读与审批</text>
+  <text x="121" y="441" class="title">外部 Agent</text>
+  <text x="121" y="485">邮箱级密钥</text>
+  <text x="505" y="181" class="title">Web 工作台</text>
+  <text x="505" y="225">Vue 3</text>
+  <text x="505" y="587" class="title">SQLite</text>
+  <text x="505" y="630">缓存与任务表</text>
+  <rect x="730" y="77" width="433" height="345" rx="16" fill="#fff" stroke="#007968" stroke-width="3"/>
+  <text x="946" y="130" class="title">SMail Core</text>
+  <text x="946" y="172">Java / Spring Boot</text>
+  <path d="M755 197H1138" stroke="#aed4cd" stroke-width="2"/>
+  <text x="946" y="245">邮箱同步与聚合查询</text>
+  <text x="946" y="310">密钥、审批与审计</text>
+  <text x="946" y="375">收信触发与定时调度</text>
+  <text x="946" y="582" class="title">Python Agent（可选）</text>
+  <text x="946" y="626">FastAPI 与本地规则</text>
+  <text x="1606" y="85" class="title">Gmail</text>
+  <text x="1606" y="126">Gmail API / OAuth</text>
+  <text x="1606" y="235" class="title">QQ 与通用邮箱</text>
+  <text x="1606" y="275">IMAP / SMTP</text>
+  <text x="1606" y="455" class="title">SMail Server</text>
+  <text x="1606" y="499">原生地址与 SMTP 收发</text>
+  <text x="1606" y="649">独立邮件库与投递记录</text>
+  <rect x="12" y="552" width="219" height="122" rx="13" class="node"/>
+  <text x="121" y="603" class="title">模型服务</text>
+  <text x="121" y="643">按配置调用</text>
+  <g class="edge">
+    <path d="M231 185H395"/>
+    <path d="M615 185H730"/>
+    <path d="M231 414H298V309H730"/>
+    <path d="M730 369H340V475H231" stroke-dasharray="10 7"/>
+    <path d="M730 399H662V596H615" marker-start="url(#arrow)"/>
+    <path d="M946 422V530"/>
+    <path d="M730 630H693V693H282V615H231"/>
+    <path d="M1163 105H1440"/>
+    <path d="M1163 240H1440"/>
+    <path d="M1163 352H1280V465H1440"/>
+    <path d="M1606 531V594" marker-start="url(#arrow)"/>
+  </g>
+  <text x="672" y="166" class="label">REST</text>
+  <text x="505" y="297" class="label">MCP / Agent REST</text>
+  <text x="505" y="356" class="label">签名 Webhook</text>
+  <text x="1051" y="485" class="label">分析与 Bot 运行</text>
+  <text x="1300" y="89" class="label">直接连接</text>
+  <text x="1300" y="223" class="label">直接连接</text>
+  <text x="1355" y="425" class="label">SSH 隧道</text>
+  <text x="1355" y="452" class="label">HTTP</text>
+</svg>

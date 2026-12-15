@@ -1,0 +1,12 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "requestId": "asr_8b7c4b9d6f1e4c0a9d3e2f5a7b1c8d4e",
+    "status": "PENDING",
+    "sendPolicy": "APPROVAL_REQUIRED",
+    "mailboxEmail": "approval@example.net",
+    "result": null,
+    "message": "已创建待审批请求，用户批准后才会提交"
+  }
+}

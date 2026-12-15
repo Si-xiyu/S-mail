@@ -1,0 +1,18 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "requestId": "asr_8b7c4b9d6f1e4c0a9d3e2f5a7b1c8d4e",
+    "status": "REJECTED",
+    "rejectReason": "内容不合适",
+    "rejectedAt": "2026-12-07T21:32:00",
+    "completedAt": "2026-12-07T21:32:00",
+    "result": {
+      "status": "REJECTED",
+      "mailId": null,
+      "messageNo": null,
+      "submitted": [],
+      "error": null
+    }
+  }
+}

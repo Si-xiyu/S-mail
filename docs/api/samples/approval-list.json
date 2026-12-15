@@ -1,0 +1,29 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "records": [
+      {
+        "requestId": "asr_8b7c4b9d6f1e4c0a9d3e2f5a7b1c8d4e",
+        "mailboxId": 22,
+        "mailboxEmail": "approval@example.net",
+        "keyId": "key_approval_01",
+        "subject": "周报确认",
+        "recipients": {
+          "to": ["alice@example.com"],
+          "cc": [],
+          "bcc": []
+        },
+        "status": "PENDING",
+        "attachmentCount": 1,
+        "attempts": 0,
+        "createdAt": "2026-12-07T21:30:00",
+        "updatedAt": "2026-12-07T21:30:00",
+        "submittedAt": null
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20
+  }
+}

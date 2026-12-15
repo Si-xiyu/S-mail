@@ -1,0 +1,44 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "requestId": "asr_8b7c4b9d6f1e4c0a9d3e2f5a7b1c8d4e",
+    "mailboxId": 22,
+    "mailboxKind": "CONNECTED",
+    "mailboxEmail": "approval@example.net",
+    "keyId": "key_approval_01",
+    "sendPolicy": "APPROVAL_REQUIRED",
+    "status": "PENDING",
+    "recipients": {
+      "to": ["alice@example.com"],
+      "cc": ["bob@example.com"],
+      "bcc": []
+    },
+    "subject": "周报确认",
+    "contentText": "请查收本周周报。",
+    "contentHtml": null,
+    "attachments": [
+      {
+        "id": 11,
+        "name": "report.txt",
+        "mimeType": "text/plain",
+        "fileSize": 5,
+        "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        "downloadUrl": "/api/v1/agent/approvals/asr_8b7c4b9d6f1e4c0a9d3e2f5a7b1c8d4e/attachments/11"
+      }
+    ],
+    "result": null,
+    "errorMessage": null,
+    "rejectReason": null,
+    "cancelReason": null,
+    "attempts": 0,
+    "createdAt": "2026-12-07T21:30:00",
+    "updatedAt": "2026-12-07T21:30:00",
+    "approvedAt": null,
+    "rejectedAt": null,
+    "cancelledAt": null,
+    "submittingAt": null,
+    "submittedAt": null,
+    "completedAt": null
+  }
+}
