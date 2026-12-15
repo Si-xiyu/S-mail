@@ -1,0 +1,16 @@
+{
+  "seed": 1213,
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:12:50) [MSC v.1942 64 bit (AMD64)]",
+  "sqlite": "3.51.2",
+  "os": "Windows-11-10.0.26200-SP0",
+  "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "pydantic": "2.13.2",
+  "revision": "1691dafcb6b3105dd384dbdec31c668719c0f22a",
+  "sha256": {
+    "backend/src/main/resources/db/sqlite/01_schema.sql": "3b2c81fcd03e4add7d979e6d5e65898df5c6a960b12f42ce3ce7e34feea2f11a",
+    "backend/src/main/java/com/smartmail/analysis/mapper/AiAnalysisTaskMapper.java": "132d718c7a4b43b7c4017d9704fa0d502b8e4f7fbecd81a6676c06a403fd107c",
+    "agent/app/services/rule_engine.py": "94b98de91fb217e270bafce38891f1d004bf452c1ce65d71f933832cbd9f99be",
+    "agent/app/services/analysis_provider.py": "f78ed38836c85b77c6cd2ff1c63f9e09a4cbbdac50d3c0e1bf2c29df10900499",
+    "scripts/architecture/measure.py": "c81258e701338b4a80aad65b57a597338e266fe67a08d9a0b140f4c76b06c67d"
+  }
+}

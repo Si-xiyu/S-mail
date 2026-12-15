@@ -1,0 +1,7 @@
+case,http,http_ok,model_ok,rules,valid
+valid,200,1,1,0,1
+invalid_json,200,1,0,1,1
+empty,200,1,0,1,1
+limited,429,0,0,1,1
+server,503,0,0,1,1
+timeout,timeout,0,0,1,1

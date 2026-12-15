@@ -1,0 +1,121 @@
+id,subject,signal,score,priority,junk
+0,请确认项目进度,none,58,NORMAL,0
+0,请确认项目进度,frequentSender,70,HIGH,0
+0,请确认项目进度,repliedSender,68,NORMAL,0
+0,请确认项目进度,directToUser,66,NORMAL,0
+0,请确认项目进度,recentJunkSender,0,LOW,1
+0,请确认项目进度,combined,88,HIGH,0
+1,周一会议通知,none,60,NORMAL,0
+1,周一会议通知,frequentSender,72,HIGH,0
+1,周一会议通知,repliedSender,70,HIGH,0
+1,周一会议通知,directToUser,68,NORMAL,0
+1,周一会议通知,recentJunkSender,0,LOW,1
+1,周一会议通知,combined,90,URGENT,0
+2,紧急审批,none,76,HIGH,0
+2,紧急审批,frequentSender,88,HIGH,0
+2,紧急审批,repliedSender,86,HIGH,0
+2,紧急审批,directToUser,84,HIGH,0
+2,紧急审批,recentJunkSender,11,LOW,1
+2,紧急审批,combined,100,URGENT,0
+3,本周简报,none,50,NORMAL,0
+3,本周简报,frequentSender,62,NORMAL,0
+3,本周简报,repliedSender,60,NORMAL,0
+3,本周简报,directToUser,58,NORMAL,0
+3,本周简报,recentJunkSender,0,LOW,1
+3,本周简报,combined,80,HIGH,0
+4,免费优惠促销折扣,none,20,LOW,1
+4,免费优惠促销折扣,frequentSender,32,LOW,1
+4,免费优惠促销折扣,repliedSender,30,LOW,1
+4,免费优惠促销折扣,directToUser,28,LOW,1
+4,免费优惠促销折扣,recentJunkSender,0,LOW,1
+4,免费优惠促销折扣,combined,50,NORMAL,1
+5,课程作业提交,none,58,NORMAL,0
+5,课程作业提交,frequentSender,70,HIGH,0
+5,课程作业提交,repliedSender,68,NORMAL,0
+5,课程作业提交,directToUser,66,NORMAL,0
+5,课程作业提交,recentJunkSender,0,LOW,1
+5,课程作业提交,combined,88,HIGH,0
+6,Invoice attached,none,58,NORMAL,0
+6,Invoice attached,frequentSender,70,HIGH,0
+6,Invoice attached,repliedSender,68,NORMAL,0
+6,Invoice attached,directToUser,66,NORMAL,0
+6,Invoice attached,recentJunkSender,0,LOW,1
+6,Invoice attached,combined,88,HIGH,0
+7,Project meeting,none,68,NORMAL,0
+7,Project meeting,frequentSender,80,HIGH,0
+7,Project meeting,repliedSender,78,HIGH,0
+7,Project meeting,directToUser,76,HIGH,0
+7,Project meeting,recentJunkSender,3,LOW,1
+7,Project meeting,combined,98,URGENT,0
+8,Urgent deadline,none,68,NORMAL,0
+8,Urgent deadline,frequentSender,80,HIGH,0
+8,Urgent deadline,repliedSender,78,HIGH,0
+8,Urgent deadline,directToUser,76,HIGH,0
+8,Urgent deadline,recentJunkSender,3,LOW,1
+8,Urgent deadline,combined,98,URGENT,0
+9,Lunch tomorrow,none,50,NORMAL,0
+9,Lunch tomorrow,frequentSender,62,NORMAL,0
+9,Lunch tomorrow,repliedSender,60,NORMAL,0
+9,Lunch tomorrow,directToUser,58,NORMAL,0
+9,Lunch tomorrow,recentJunkSender,0,LOW,1
+9,Lunch tomorrow,combined,80,HIGH,0
+10,Weekly newsletter,none,50,NORMAL,0
+10,Weekly newsletter,frequentSender,62,NORMAL,0
+10,Weekly newsletter,repliedSender,60,NORMAL,0
+10,Weekly newsletter,directToUser,58,NORMAL,0
+10,Weekly newsletter,recentJunkSender,0,LOW,1
+10,Weekly newsletter,combined,80,HIGH,0
+11,Travel itinerary,none,50,NORMAL,0
+11,Travel itinerary,frequentSender,62,NORMAL,0
+11,Travel itinerary,repliedSender,60,NORMAL,0
+11,Travel itinerary,directToUser,58,NORMAL,0
+11,Travel itinerary,recentJunkSender,0,LOW,1
+11,Travel itinerary,combined,80,HIGH,0
+12,文件已归档,none,50,NORMAL,0
+12,文件已归档,frequentSender,62,NORMAL,0
+12,文件已归档,repliedSender,60,NORMAL,0
+12,文件已归档,directToUser,58,NORMAL,0
+12,文件已归档,recentJunkSender,0,LOW,1
+12,文件已归档,combined,80,HIGH,0
+13,版本发布,none,50,NORMAL,0
+13,版本发布,frequentSender,62,NORMAL,0
+13,版本发布,repliedSender,60,NORMAL,0
+13,版本发布,directToUser,58,NORMAL,0
+13,版本发布,recentJunkSender,0,LOW,1
+13,版本发布,combined,80,HIGH,0
+14,请核对预算,none,50,NORMAL,0
+14,请核对预算,frequentSender,62,NORMAL,0
+14,请核对预算,repliedSender,60,NORMAL,0
+14,请核对预算,directToUser,58,NORMAL,0
+14,请核对预算,recentJunkSender,0,LOW,1
+14,请核对预算,combined,80,HIGH,0
+15,账户通知,none,50,NORMAL,0
+15,账户通知,frequentSender,62,NORMAL,0
+15,账户通知,repliedSender,60,NORMAL,0
+15,账户通知,directToUser,58,NORMAL,0
+15,账户通知,recentJunkSender,0,LOW,1
+15,账户通知,combined,80,HIGH,0
+16,Team review,none,60,NORMAL,0
+16,Team review,frequentSender,72,HIGH,0
+16,Team review,repliedSender,70,HIGH,0
+16,Team review,directToUser,68,NORMAL,0
+16,Team review,recentJunkSender,0,LOW,1
+16,Team review,combined,90,URGENT,0
+17,Conference update,none,50,NORMAL,0
+17,Conference update,frequentSender,62,NORMAL,0
+17,Conference update,repliedSender,60,NORMAL,0
+17,Conference update,directToUser,58,NORMAL,0
+17,Conference update,recentJunkSender,0,LOW,1
+17,Conference update,combined,80,HIGH,0
+18,New offer,none,50,NORMAL,0
+18,New offer,frequentSender,62,NORMAL,0
+18,New offer,repliedSender,60,NORMAL,0
+18,New offer,directToUser,58,NORMAL,0
+18,New offer,recentJunkSender,0,LOW,1
+18,New offer,combined,80,HIGH,0
+19,Schedule change,none,60,NORMAL,0
+19,Schedule change,frequentSender,72,HIGH,0
+19,Schedule change,repliedSender,70,HIGH,0
+19,Schedule change,directToUser,68,NORMAL,0
+19,Schedule change,recentJunkSender,0,LOW,1
+19,Schedule change,combined,90,URGENT,0

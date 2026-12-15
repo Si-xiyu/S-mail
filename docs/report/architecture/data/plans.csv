@@ -1,0 +1,25 @@
+n,query,variant,plan
+1000,pending,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_pending (status=?)
+1000,pending,pending,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+1000,mail,mail,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+1000,mail,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_mail_user (mail_id=? AND user_id=?) / USE TEMP B-TREE FOR ORDER BY
+1000,item,item,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+1000,item,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_item (item_id=? AND user_id=?) / USE TEMP B-TREE FOR ORDER BY
+1000,pending20,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_pending (status=?)
+1000,pending20,pending,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+10000,pending,pending,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+10000,pending,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_pending (status=?)
+10000,mail,mail,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+10000,mail,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_mail_user (mail_id=? AND user_id=?) / USE TEMP B-TREE FOR ORDER BY
+10000,item,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_item (item_id=? AND user_id=?) / USE TEMP B-TREE FOR ORDER BY
+10000,item,item,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+10000,pending20,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_pending (status=?)
+10000,pending20,pending,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+100000,pending,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_pending (status=?)
+100000,pending,pending,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+100000,mail,mail,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+100000,mail,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_mail_user (mail_id=? AND user_id=?) / USE TEMP B-TREE FOR ORDER BY
+100000,item,item,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+100000,item,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_item (item_id=? AND user_id=?) / USE TEMP B-TREE FOR ORDER BY
+100000,pending20,pending,SCAN ai_analysis_task / USE TEMP B-TREE FOR ORDER BY
+100000,pending20,full,SEARCH ai_analysis_task USING INDEX idx_analysis_task_pending (status=?)
