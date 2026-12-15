@@ -1,0 +1,426 @@
+<script setup lang="ts">
+import { ElMessage } from 'element-plus'
+import { computed, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
+import * as apiClient from '../api/client'
+import { useMailboxAdminStore } from '../stores/mailboxAdminStore'
+import { useMailStore } from '../stores/mailStore'
+import type {
+  BotSummary,
+  MailApiKey,
+  SendPolicy
+} from '../types/mail'
+
+const props = withDefaults(defineProps<{
+  modelValue: boolean
+  embedded?: boolean
+  initialAccountId?: number
+}>(), {
+  initialAccountId: undefined
+})
+
+const dialog = resolveComponent('el-dialog')
+const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const mailStore = useMailStore()
+const adminStore = useMailboxAdminStore()
+
+onBeforeUnmount(() => {
+  if (props.embedded) adminStore.clearLastIssuedKey()
+})
+
+const selectedAccountId = ref<number | undefined>(undefined)
+const keyName = ref('')
+const readEnabled = ref(true)
+const sendPolicy = ref<SendPolicy>('APPROVAL_REQUIRED')
+const bots = ref<BotSummary[]>([])
+const selectedBotId = ref('')
+const issuing = ref(false)
+const revokingKeyId = ref<number | null>(null)
+
+const accounts = computed(() => mailStore.mailAccounts)
+const selectedAccount = computed(() =>
+  accounts.value.find(account => account.id === selectedAccountId.value) || null)
+const selectedKeys = computed(() =>
+  selectedAccountId.value === undefined ? [] : adminStore.keysForAccount(selectedAccountId.value))
+const activeKeys = computed(() => selectedKeys.value.filter(key => key.status === 'ACTIVE'))
+const revokedKeys = computed(() => selectedKeys.value.filter(key => key.status !== 'ACTIVE'))
+const initialAccountMissing = computed(() =>
+  props.initialAccountId !== undefined
+  && accounts.value.length > 0
+  && !accounts.value.some(account => account.id === props.initialAccountId))
+const issuedKeyForSelection = computed(() => {
+  const issued = adminStore.lastIssuedKey
+  if (!issued || selectedAccountId.value === undefined) return null
+  return issued.key.accountId === selectedAccountId.value ? issued : null
+})
+const canIssue = computed(() =>
+  Boolean(selectedAccount.value && keyName.value.trim() && !issuing.value))
+
+const sendPolicyLabels: Record<SendPolicy, string> = {
+  FORBIDDEN: '禁止发信',
+  APPROVAL_REQUIRED: '逐封审批',
+  ALLOWED: '允许直接发信'
+}
+
+const isNativeAccount = (account: { provider?: string; isNative?: boolean }): boolean =>
+  account.provider === 'NATIVE' || account.isNative === true
+
+const providerLabel = (provider: string) => ({
+  GMAIL: 'Gmail',
+  QQ: 'QQ 邮箱',
+  PROJECT: '项目邮箱',
+  CUSTOM: 'IMAP / SMTP',
+  NATIVE: '原生邮箱'
+} as Record<string, string>)[provider] || provider
+
+const formatTime = (value?: string | null) =>
+  value ? new Date(value).toLocaleString() : '—'
+
+const loadKeys = async () => {
+  if (selectedAccountId.value === undefined) return
+  try {
+    await adminStore.loadApiKeys(selectedAccountId.value)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '无法读取 API Key')
+  }
+}
+
+const loadBots = async () => {
+  try {
+    bots.value = await apiClient.listBots()
+  } catch {
+    // Bot 列表不可用时保持默认「外部使用」，不臆造内置 Bot。
+    bots.value = []
+  }
+  // 取消、换邮箱或 Bot 列表变化后，不保留已经不合法的选择。
+  if (selectedBotId.value && !bots.value.some(bot => bot.id === selectedBotId.value)) {
+    selectedBotId.value = ''
+  }
+}
+
+watch(() => props.modelValue, open => {
+  if (!open) return
+  const preferred = props.initialAccountId
+  selectedAccountId.value = preferred !== undefined
+    ? (accounts.value.some(account => account.id === preferred) ? preferred : undefined)
+    : accounts.value[0]?.id
+  revokingKeyId.value = null
+  adminStore.clearLastIssuedKey()
+  void loadBots()
+  void loadKeys()
+}, { immediate: true })
+
+watch(() => props.modelValue, open => {
+  if (!open) {
+    adminStore.clearLastIssuedKey()
+    revokingKeyId.value = null
+    selectedBotId.value = ''
+  }
+})
+
+watch(accounts, list => {
+  if (selectedAccountId.value !== undefined && list.some(account => account.id === selectedAccountId.value)) return
+  if (props.initialAccountId !== undefined) {
+    selectedAccountId.value = list.some(account => account.id === props.initialAccountId)
+      ? props.initialAccountId
+      : undefined
+    return
+  }
+  if (list[0]) selectedAccountId.value = list[0].id
+})
+
+watch(selectedAccountId, () => {
+  selectedBotId.value = ''
+  adminStore.clearLastIssuedKey()
+  void loadKeys()
+})
+
+const issueKey = async () => {
+  if (selectedAccountId.value === undefined) {
+    ElMessage.warning('请先选择邮箱')
+    return
+  }
+  if (!keyName.value.trim()) {
+    ElMessage.warning('请填写 Key 名称，便于区分不同 Agent')
+    return
+  }
+  if (selectedBotId.value && !bots.value.some(bot => bot.id === selectedBotId.value)) {
+    selectedBotId.value = ''
+    ElMessage.warning('所选 Bot 已不可用，已恢复为外部使用，请确认后重新签发')
+    return
+  }
+  issuing.value = true
+  try {
+    await adminStore.issueApiKey(selectedAccountId.value, {
+      name: keyName.value.trim(),
+      readEnabled: readEnabled.value,
+      sendPolicy: sendPolicy.value,
+      ...(selectedBotId.value ? { botId: selectedBotId.value } : {})
+    })
+    keyName.value = ''
+    readEnabled.value = true
+    sendPolicy.value = 'APPROVAL_REQUIRED'
+    selectedBotId.value = ''
+    ElMessage.success('API Key 已签发，请立即复制并妥善保存')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '签发 API Key 失败')
+  } finally {
+    issuing.value = false
+  }
+}
+
+const copyIssuedKey = async () => {
+  const value = issuedKeyForSelection.value?.plaintextKey
+  if (!value) return
+  try {
+    await navigator.clipboard.writeText(value)
+    ElMessage.success('已复制完整 Key')
+  } catch {
+    ElMessage.info('无法自动复制，请手动选择完整 Key')
+  }
+}
+
+const confirmRevoke = async (key: MailApiKey) => {
+  revokingKeyId.value = key.id
+}
+
+const cancelRevoke = () => {
+  revokingKeyId.value = null
+}
+
+const revokeKey = async (key: MailApiKey) => {
+  if (selectedAccountId.value === undefined) return
+  try {
+    await adminStore.revokeApiKey(selectedAccountId.value, key.id)
+    ElMessage.success(`已撤销 ${key.name}`)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '撤销 API Key 失败')
+  } finally {
+    revokingKeyId.value = null
+  }
+}
+</script>
+
+<template>
+  <component
+    :is="embedded ? 'section' : dialog"
+    v-bind="embedded ? {} : { modelValue, title: 'API Key', width: 'min(820px, 96vw)' }"
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+
+    <p v-if="accounts.length === 0" class="empty-hint">
+      还没有可用邮箱。请先在「邮箱账号」连接外部邮箱或创建一个原生邮箱。
+    </p>
+    <p v-else-if="initialAccountMissing" class="error-text">
+      目标邮箱还没有出现在账号列表中。请刷新邮箱账号后再签发 Key，避免误操作其他邮箱。
+    </p>
+
+    <template v-else>
+      <section class="key-section">
+        <label class="account-picker">
+          <span>选择邮箱</span>
+          <select v-model="selectedAccountId" aria-label="选择要管理 Key 的邮箱">
+            <option v-for="account in accounts" :key="account.id" :value="account.id">
+              {{ account.email }}（{{ providerLabel(account.provider) }}）
+            </option>
+          </select>
+        </label>
+        <p v-if="selectedAccount && !selectedAccount.connected && !isNativeAccount(selectedAccount)" class="warning-text">
+          该邮箱当前未连接，已签发的 Key 仍会保留，但在重新连接前无法读取或发信。
+        </p>
+
+        <div class="issue-card">
+          <h3>签发新 Key</h3>
+          <p class="hint">每把 Key 只属于当前邮箱，可独立设置读取权限和发信规则。完整 Key 只在签发时显示一次。</p>
+          <div class="key-form">
+            <label>
+              <span>Key 名称</span>
+              <input v-model.trim="keyName" maxlength="64" placeholder="例如 review-agent" :disabled="issuing" />
+            </label>
+            <label>
+              <span>绑定内置 Bot（可选）</span>
+              <select v-model="selectedBotId" :disabled="issuing" aria-label="绑定内置 Bot">
+                <option value="">外部使用（默认）</option>
+                <option v-for="bot in bots" :key="bot.id" :value="bot.id">{{ bot.name }}</option>
+              </select>
+            </label>
+            <p class="hint">绑定只用于邮件头归因显示，不改变读取或发信权限；未绑定时按外部使用显示。</p>
+            <label class="checkbox-label">
+              <input v-model="readEnabled" type="checkbox" :disabled="issuing" />
+              <span>允许读取邮箱</span>
+            </label>
+            <fieldset class="send-policy" :disabled="issuing">
+              <legend>发信权限</legend>
+              <label><input v-model="sendPolicy" type="radio" value="FORBIDDEN" /> 禁止发信</label>
+              <label><input v-model="sendPolicy" type="radio" value="APPROVAL_REQUIRED" /> 逐封审批</label>
+              <label><input v-model="sendPolicy" type="radio" value="ALLOWED" /> 允许直接发信</label>
+            </fieldset>
+            <button type="button" class="primary-btn" :disabled="!canIssue" @click="issueKey">
+              {{ issuing ? '签发中…' : '签发 Key' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="issuedKeyForSelection" class="new-key-panel" role="status">
+          <div class="new-key-head">
+            <strong>新 Key 已创建：{{ issuedKeyForSelection.key.name }}</strong>
+            <button type="button" class="link-btn" @click="adminStore.clearLastIssuedKey()">关闭</button>
+          </div>
+          <p>这是完整 Key，关闭后无法再次查看。请复制到 Agent 的安全配置中。</p>
+          <div class="plain-key-row">
+            <code class="plain-key">{{ issuedKeyForSelection.plaintextKey }}</code>
+            <button type="button" class="secondary-btn" @click="copyIssuedKey">复制</button>
+          </div>
+        </div>
+
+        <div class="key-list">
+          <div class="list-head">
+            <h3>该邮箱的 Key（{{ activeKeys.length }} 把有效）</h3>
+            <button type="button" class="link-btn" :disabled="adminStore.keysLoading" @click="loadKeys">
+              {{ adminStore.keysLoading ? '读取中…' : '刷新' }}
+            </button>
+          </div>
+          <p v-if="adminStore.keysError" class="error-text">{{ adminStore.keysError }}</p>
+          <p v-else-if="activeKeys.length === 0" class="empty-hint">该邮箱还没有有效的 Key。</p>
+          <ul v-else class="key-rows">
+            <li v-for="key in activeKeys" :key="key.id" class="key-row">
+              <div class="key-main">
+                <strong>{{ key.name }}</strong>
+                <code>{{ key.keyPrefix }}…</code>
+                <span v-if="embedded" class="tag">{{ selectedAccount?.email }}</span>
+                <span class="tag">{{ key.bot?.name || '外部' }}</span>
+                <span class="tag">{{ key.readEnabled ? '可读取' : '禁止读取' }}</span>
+                <span class="tag" :class="`policy-${key.sendPolicy.toLowerCase()}`">{{ sendPolicyLabels[key.sendPolicy] }}</span>
+                <small>签发于 {{ formatTime(key.createdAt) }} · 最近使用 {{ formatTime(key.lastUsedAt) }}</small>
+              </div>
+              <div class="key-actions">
+                <template v-if="revokingKeyId === key.id">
+                  <span class="confirm-text">撤销后立即失效</span>
+                  <button
+                    type="button"
+                    class="danger-btn"
+                    :disabled="adminStore.revokingKeyIds.includes(key.id)"
+                    @click="revokeKey(key)"
+                  >{{ adminStore.revokingKeyIds.includes(key.id) ? '撤销中…' : '确认撤销' }}</button>
+                  <button type="button" class="link-btn" @click="cancelRevoke">取消</button>
+                </template>
+                <button v-else type="button" class="secondary-btn" @click="confirmRevoke(key)">撤销</button>
+              </div>
+            </li>
+          </ul>
+          <details v-if="revokedKeys.length" class="revoked-group">
+            <summary>已撤销的 Key（{{ revokedKeys.length }}）</summary>
+            <ul class="key-rows">
+              <li v-for="key in revokedKeys" :key="key.id" class="key-row revoked">
+                <div class="key-main">
+                  <strong>{{ key.name }}</strong>
+                  <code>{{ key.keyPrefix }}…</code>
+                  <template v-if="embedded">
+                    <span class="tag">{{ selectedAccount?.email }}</span>
+                    <span class="tag">{{ key.bot?.name || '外部' }}</span>
+                    <span class="tag">{{ key.readEnabled ? '可读取' : '禁止读取' }}</span>
+                    <span class="tag">{{ sendPolicyLabels[key.sendPolicy] }}</span>
+                    <small>最近使用 {{ formatTime(key.lastUsedAt) }}</small>
+                  </template>
+                  <small>撤销于 {{ formatTime(key.revokedAt) }}</small>
+                </div>
+              </li>
+            </ul>
+          </details>
+        </div>
+      </section>
+    </template>
+
+  </component>
+</template>
+
+<style scoped>
+.empty-hint { color: var(--text-secondary); font-size: 13px; }
+.hint { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 0 0 10px; }
+.warning-text { color: var(--warning-strong); font-size: 12px; }
+.error-text { color: var(--danger); font-size: 12px; }
+.account-picker { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); margin-bottom: 12px; }
+.account-picker select {
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  min-height: 34px;
+  padding: 4px 8px;
+  font: inherit;
+  background: var(--bg-surface);
+}
+.issue-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--bg-panel); }
+.issue-card h3 { margin: 0 0 4px; font-size: 14px; color: var(--text-primary); }
+.key-form { display: grid; gap: 10px; }
+.key-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.key-form input[type="text"], .key-form input:not([type]), .key-form select {
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  min-height: 34px;
+  padding: 4px 8px;
+  font: inherit;
+}
+.checkbox-label { display: flex !important; grid-auto-flow: column; justify-content: start; align-items: center; gap: 6px; }
+.send-policy { border: 0; display: flex; flex-wrap: wrap; gap: 12px; padding: 0; }
+.send-policy legend { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+.send-policy label { display: inline-flex; align-items: center; gap: 4px; }
+.primary-btn, .secondary-btn, .danger-btn {
+  border-radius: 8px;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.primary-btn { border: 0; background: var(--text-primary); color: var(--bg-surface); justify-self: start; }
+.secondary-btn { border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-secondary); }
+.danger-btn { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); }
+.primary-btn:disabled, .secondary-btn:disabled, .danger-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.new-key-panel { border: 1px solid var(--success); background: var(--success-soft); border-radius: 10px; padding: 12px; margin-top: 12px; }
+.new-key-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.new-key-panel p { margin: 6px 0; font-size: 12px; color: var(--success-strong); }
+.plain-key-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.plain-key {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--success);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.key-list { margin-top: 18px; }
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.list-head h3 { margin: 0; font-size: 14px; color: var(--text-primary); }
+.link-btn { border: 0; background: transparent; color: var(--text-primary); font-size: 12px; cursor: pointer; padding: 0; }
+.key-rows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.key-row.revoked { opacity: 0.65; }
+.key-main { display: grid; gap: 3px; min-width: 0; }
+.key-main code { font-size: 11px; color: var(--text-secondary); }
+.key-main small { font-size: 11px; color: var(--text-tertiary); }
+.key-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.confirm-text { font-size: 11px; color: var(--danger); }
+.tag {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.tag.policy-forbidden { background: var(--danger-soft); color: var(--danger); }
+.tag.policy-approval_required { background: var(--warning-soft); color: var(--warning-strong); }
+.tag.policy-allowed { background: var(--success-soft); color: var(--success-strong); }
+.revoked-group { margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
+.revoked-group summary { cursor: pointer; }
+</style>

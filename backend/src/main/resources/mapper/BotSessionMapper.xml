@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  会话行锁：MySQL/H2 使用 SELECT ... FOR UPDATE；SQLite 单写者事务本身串行化，
+  不支持也不需要在 SELECT 上追加 FOR UPDATE。业务 Service 不感知本差异。
+-->
+<mapper namespace="com.smartmail.bot.mapper.BotSessionMapper">
+
+    <select id="selectByIdForUpdate" databaseId="mysql"
+            resultType="com.smartmail.bot.entity.BotSession">
+        SELECT * FROM bot_session WHERE id = #{sessionId} FOR UPDATE
+    </select>
+
+    <select id="selectByIdForUpdate" databaseId="sqlite"
+            resultType="com.smartmail.bot.entity.BotSession">
+        SELECT * FROM bot_session WHERE id = #{sessionId}
+    </select>
+
+</mapper>

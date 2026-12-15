@@ -1,0 +1,73 @@
+# Java / Maven
+target/
+*.class
+
+# Node / Vite
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+.claude
+/%SystemDrive%/
+
+
+# Runtime storage
+backend/storage/
+storage/attachments/*
+!storage/attachments/.gitkeep
+
+# Native mail server runtime
+server/storage/
+
+# Local Core runtime (client-side Core data, keys, logs)
+.local-core/
+
+# Browser regression artifacts and local temp
+frontend/e2e/.artifacts/
+frontend/.tmp/
+frontend/.npm-cache/
+
+# Demo runtime logs
+scripts/demo/*.log
+
+# Local code-review notes
+.review/
+
+# Local-only artifacts
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.pem
+*.key
+*.p12
+*.zip
+*.pptx
+*.docx
+*.pdf
+.dsh-mcp-demo/
+.tmp/
+agent/log/
+backend/log/
+docs/report/architecture/paper/
+docs/report/architecture/slides/

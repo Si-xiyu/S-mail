@@ -1,0 +1,59 @@
+# 客户端 SQLite 存储配置档（本地 Core）
+#
+# 启动方式: java -jar target/smartmail-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=sqlite
+# 独立端口段 8280，避免与本机 8080 的 H2/MySQL 实例冲突。
+#
+# 存储边界见 docs/design/storage-architecture.md 与 docs/design/sqlite-profile.md：
+#   * 本档只保存本地与缓存数据；上游 Gmail OAuth / IMAP / SMTP 凭证不写入 SQLite；
+#   * 业务代码不按存储分支，方言差异集中在 SQLite 建表脚本与 StorageDialect/SQL 映射层。
+server:
+  # 客户端 Core 默认只监听回环地址；需要局域网访问时必须显式配置。
+  address: ${SMARTMAIL_SQLITE_BIND:127.0.0.1}
+  port: ${SMARTMAIL_SQLITE_PORT:8280}
+
+spring:
+  datasource:
+    # journal_mode=WAL / foreign_keys=on 等 PRAGMA 通过连接参数在每条连接上生效。
+    url: jdbc:sqlite:${SMARTMAIL_SQLITE_PATH:./storage/smartmail.db}?journal_mode=WAL&busy_timeout=5000&foreign_keys=on&synchronous=NORMAL
+    driver-class-name: org.sqlite.JDBC
+    username: ""
+    password: ""
+    hikari:
+      # 设计约定客户端只有一个写者：单连接串行化写入，避免 SQLITE_BUSY 与读写竞争。
+      maximum-pool-size: 1
+      minimum-idle: 1
+      pool-name: smartmail-sqlite
+      connection-test-query: SELECT 1
+  sql:
+    init:
+      # SQLite 建表与版本迁移由 SqliteSchemaInitializer 执行，不使用 Spring 的 schema.sql。
+      mode: never
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+smartmail:
+  auth:
+    # 禁止固定默认签名密钥：sqlite 档必须由运行时提供足够熵的随机密钥。
+    token-secret: ${SMARTMAIL_TOKEN_SECRET:}
+    token-ttl-seconds: 86400
+  internal-token: ${SMARTMAIL_INTERNAL_TOKEN:}
+  demo-seed:
+    enabled: ${SMARTMAIL_DEMO_SEED:false}
+  ai:
+    enabled: ${SMARTMAIL_AI_ENABLED:false}
+    llm-enabled: false
+  storage:
+    attachment-path: ${SMARTMAIL_STORAGE_PATH:./storage/sqlite-attachments}
+  # 客户端不保存上游凭据，连接邮箱的定时同步不会命中可同步账号；保留配置以便未来接服务端。
+  provider-sync-delay-ms: ${SMARTMAIL_PROVIDER_SYNC_DELAY_MS:3600000}
+  agent-keys:
+    stub:
+      enabled: false
+      keys: []
+  # 客户端不保存上游 Gmail/IMAP/SMTP 凭证，也不会在本地运行真实上游抓取；
+  # 服务端委托与系统钥匙串契约尚未落地，见 docs/design/sqlite-profile.md。
